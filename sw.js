@@ -1,5 +1,5 @@
 // sw.js — cache versionado leve (offline). Ao mudar arquivos, incremente VERSAO.
-const VERSAO = 'v42';   // manter igual a js/versao.js
+const VERSAO = 'v43';   // manter igual a js/versao.js
 const CACHE = `calorias-${VERSAO}`;
 const ARQUIVOS = [
   './', 'index.html', 'css/app.css', 'css/treino.css', 'css/nutri.css', 'manifest.webmanifest', 'foods.json', 'porcoes.json',

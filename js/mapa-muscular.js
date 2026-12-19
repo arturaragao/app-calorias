@@ -195,7 +195,7 @@ export function renderAvatarMuscular(def, tamanho = 44) {
 }
 
 /** Agrupa sub-regiões nos grandes grupos musculares (lista limpa estilo Hevy). */
-export function resumirPorGrupoMuscular(estadoFadiga, seriesSessao = null) {
+export function resumirPorGrupoMuscular(estadoFadiga, seriesSessao = null, { porGrupoSessao = null, porGrupo7d = null } = {}) {
   const grupos = {};
   for (const s of SUBMUSCULOS) {
     if (!grupos[s.grupo]) {
@@ -205,18 +205,23 @@ export function resumirPorGrupoMuscular(estadoFadiga, seriesSessao = null) {
     const rec = f ? f.recuperacao : 100;
     grupos[s.grupo].recSoma += rec;
     grupos[s.grupo].qtd += 1;
-    grupos[s.grupo].series7d += f?.series7d || 0;
+    // Se não vier contagem exata por grupo, usa o maior valor das sub-regiões (nunca soma sub-regiões do mesmo grupo!)
+    grupos[s.grupo].series7d = Math.max(grupos[s.grupo].series7d, f?.series7d || 0);
     grupos[s.grupo].piorRec = Math.min(grupos[s.grupo].piorRec, rec);
     if (seriesSessao && seriesSessao[s.id]) {
-      grupos[s.grupo].seriesSessao += seriesSessao[s.id];
+      grupos[s.grupo].seriesSessao = Math.max(grupos[s.grupo].seriesSessao, seriesSessao[s.id]);
     }
   }
-  return Object.values(grupos).map((g) => ({
-    grupo: g.grupo,
-    recuperacao: Math.round(g.recSoma / Math.max(1, g.qtd)),
-    piorRec: g.piorRec,
-    series7d: Math.round(g.series7d * 10) / 10,
-    seriesSessao: Math.round(g.seriesSessao * 10) / 10,
-    status: g.piorRec < 55 ? 'fadigado' : g.piorRec < 85 ? 'recuperando' : 'fresco',
-  }));
+  return Object.values(grupos).map((g) => {
+    const s7 = porGrupo7d && g.grupo in porGrupo7d ? porGrupo7d[g.grupo] : g.series7d;
+    const sSes = porGrupoSessao && g.grupo in porGrupoSessao ? porGrupoSessao[g.grupo] : g.seriesSessao;
+    return {
+      grupo: g.grupo,
+      recuperacao: Math.round(g.recSoma / Math.max(1, g.qtd)),
+      piorRec: g.piorRec,
+      series7d: Math.round(s7 * 10) / 10,
+      seriesSessao: Math.round(sSes * 10) / 10,
+      status: g.piorRec < 55 ? 'fadigado' : g.piorRec < 85 ? 'recuperando' : 'fresco',
+    };
+  });
 }

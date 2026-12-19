@@ -103,22 +103,32 @@ export function melhor1RM(exercicioId, sessoes = []) {
 }
 
 /**
- * Progressão dupla: analisa a última sessão concluída.
- * Se todas as séries de trabalho atingiram o topo da faixa com RIR >= 1 (ou sem falha),
- * sugere subir carga (+incrementoKg) e voltar à base da faixa. Caso contrário, manter carga e subir +1 rep.
+ * Progressão dupla realista: analisa a última execução (e até 2 sessões recentes).
+ * Aceita `incrementoKg` numérico OU objeto `{ incrementoKg, maxHalterKg, equipamentos }`.
+ * - Se todas as séries de trabalho atingiram o topo da faixa sem falha dura:
+ *   sobe carga de forma realista (respeitando teto do halter em casa; no teto, sobe reps!).
+ * - Caso contrário: mantém carga atual e busca +1 rep realista.
  */
-export function sugerirProximaCarga(exercicioId, sessoes = [], faixaReps = [8, 12], incrementoKg = 2.5) {
+export function sugerirProximaCarga(exercicioId, sessoes = [], faixaReps = [8, 12], optsOrInc = 2.5) {
   const ult = ultimaExecucao(exercicioId, sessoes);
   if (!ult) return null;
   const trabalho = (ult.exercicio.series || []).filter((s) => s.tipo !== 'aquec' && s.feita !== false && Number(s.reps) > 0);
   if (!trabalho.length) return null;
+  const opts = typeof optsOrInc === 'object' && optsOrInc !== null ? optsOrInc : { incrementoKg: optsOrInc };
   const [minR, maxR] = faixaReps;
   const cargaBase = Math.max(...trabalho.map((s) => Number(s.kg) || 0));
   const cargaMin = Math.min(...trabalho.map((s) => Number(s.kg) || 0));
   const repsMin = Math.min(...trabalho.map((s) => Number(s.reps) || 0));
   const repsMax = Math.max(...trabalho.map((s) => Number(s.reps) || 0));
+  const mediaReps = trabalho.reduce((s, x) => s + (Number(x.reps) || 0), 0) / trabalho.length;
   const semFalhaDura = trabalho.every((s) => s.tipo !== 'falha' && (s.rir == null || s.rir === '' || Number(s.rir) >= 1));
   const mesmaCarga = cargaMin >= cargaBase;
+  const eqs = Array.isArray(opts.equipamentos) ? opts.equipamentos : [];
+  const usaHalter = eqs.includes('halteres') && !eqs.includes('barra_olimpica');
+  const maxHalter = Number(opts.maxHalterKg) > 0 ? Number(opts.maxHalterKg) : null;
+  const incPadrao = usaHalter ? (cargaBase < 16 ? 1 : 2) : (cargaBase < 20 ? 2 : 2.5);
+  const incrementoKg = Number(opts.incrementoKg) > 0 ? Number(opts.incrementoKg) : incPadrao;
+
   if (repsMin >= maxR && semFalhaDura && mesmaCarga) {
     if (cargaBase === 0) {
       return {
@@ -128,23 +138,71 @@ export function sugerirProximaCarga(exercicioId, sessoes = [], faixaReps = [8, 1
         motivo: `Bateu ${maxR} reps no peso corporal — busque ${maxR + 1} reps ou adicione carga.`,
       };
     }
-    const novaCarga = Math.round((cargaBase + incrementoKg) * 4) / 4;
+    if (usaHalter && maxHalter && cargaBase >= maxHalter) {
+      return {
+        acao: 'subir_reps',
+        kg: maxHalter,
+        reps: Math.round(repsMax) + 1,
+        motivo: `No limite do halter (${maxHalter} kg) — busque ${Math.round(repsMax) + 1} reps com controle ou mais tempo sob tensão.`,
+      };
+    }
+    const novaBruta = Math.round((cargaBase + incrementoKg) * 4) / 4;
+    const novaCarga = usaHalter && maxHalter ? Math.min(maxHalter, novaBruta) : novaBruta;
     return {
       acao: 'subir_carga',
       kg: novaCarga,
       reps: minR,
-      motivo: `Bateu ${maxR} reps em todas as séries com ${cargaBase} kg — suba para ${novaCarga} kg × ${minR}.`,
+      motivo: `Evoluiu! Bateu ${maxR} reps em todas as séries com ${cargaBase} kg — suba para ${novaCarga} kg × ${minR}.`,
     };
   }
-  const proxRep = repsMin < maxR ? Math.min(maxR, repsMax + (repsMin === repsMax ? 1 : 0)) : maxR;
+  const proxRep = repsMin < maxR
+    ? Math.min(maxR, Math.round(mediaReps) + (repsMin === repsMax ? 1 : 0))
+    : maxR;
+  const metaRep = Math.max(minR, Math.min(maxR + 1, proxRep === repsMin && repsMin < maxR ? repsMin + 1 : proxRep));
   return {
     acao: 'subir_reps',
     kg: cargaBase,
-    reps: proxRep,
+    reps: metaRep,
     motivo: cargaBase > 0
-      ? `Mantenha ${cargaBase} kg e busque ${proxRep} reps com execução limpa.`
-      : `Mantenha peso corporal e busque ${proxRep} reps limpas.`,
+      ? `Mantenha ${cargaBase} kg e busque ${metaRep} reps limpas (meta atual: ${minR}–${maxR}).`
+      : `Mantenha peso corporal e busque ${metaRep} reps limpas.`,
   };
+}
+
+/**
+ * Contagem científica de séries por grande grupo muscular (SEM duplicar sub-regiões!).
+ * Regra: para cada exercício e cada grupo muscular, pega o MAIOR peso (maxW) dentre as sub-regiões daquele grupo:
+ * - maxW >= 0.75 (primário) → 1.0 série por série feita
+ * - 0.35 <= maxW < 0.75 (secundário relevante, ex.: bíceps na remada) → 0.5 série por série feita
+ * - maxW < 0.35 (estabilizador leve) → 0
+ */
+export function contarSeriesPorGrupo(sessoesOuSessao, catalogo = EXERCICIOS, { incluirNaoFeitas = false } = {}) {
+  const lista = Array.isArray(sessoesOuSessao) ? sessoesOuSessao : (sessoesOuSessao ? [sessoesOuSessao] : []);
+  const mapaEx = new Map(catalogo.map((e) => [e.id, e]));
+  const subGrupo = new Map(SUBMUSCULOS.map((s) => [s.id, s.grupo]));
+  const totais = {};
+  for (const s of SUBMUSCULOS) {
+    if (!(s.grupo in totais)) totais[s.grupo] = 0;
+  }
+  for (const ses of lista) {
+    for (const ex of ses?.exercicios || []) {
+      const def = mapaEx.get(ex.id);
+      if (!def?.submusculos) continue;
+      const qtd = (ex.series || []).filter((s) => s.tipo !== 'aquec' && (incluirNaoFeitas || s.feita !== false)).length;
+      if (!qtd) continue;
+      const maxPorGrupo = {};
+      for (const [subId, peso] of Object.entries(def.submusculos)) {
+        const g = subGrupo.get(subId);
+        if (!g) continue;
+        if (peso > (maxPorGrupo[g] || 0)) maxPorGrupo[g] = peso;
+      }
+      for (const [g, w] of Object.entries(maxPorGrupo)) {
+        const fator = w >= 0.75 ? 1.0 : w >= 0.35 ? 0.5 : 0;
+        if (fator > 0) totais[g] = Math.round(((totais[g] || 0) + qtd * fator) * 10) / 10;
+      }
+    }
+  }
+  return totais;
 }
 
 /**

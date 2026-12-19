@@ -35,6 +35,7 @@ export const sinal = (v, f = f1) => (v > 0 ? '+' : v < 0 ? '−' : '') + f(Math.
 const dd5 = (c) => fmtData(c).slice(0, 5);
 
 export async function render(tela, opts = {}) {
+  const seqNav = tela?.dataset?.navSeq || '';
   if (!opts.semTopo) topo('<h1 class="esq">Progresso</h1>');
   estado.periodoProg ||= '30';
   const hoje = chaveData();
@@ -66,6 +67,7 @@ export async function render(tela, opts = {}) {
   let topModo = 'kcal';
 
   const desenhar = () => {
+    if (seqNav && tela.dataset.navSeq !== seqNav) return;
     const n = Number(estado.periodoProg) || null;
     const dP = P.noPeriodo(dias, n, hoje), pP = P.noPeriodo(pesos, n, hoje);
     const ad = P.aderencia(dP), mm = P.mediasMacros(dP);

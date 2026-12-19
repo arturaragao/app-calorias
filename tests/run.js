@@ -1697,12 +1697,15 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
       throw new Error('graficoExercicioSVG sem pontos/tooltip interativos');
     }
     const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-    if (!sw.includes("const VERSAO = 'v42'")) throw new Error('sw.js não está em v42');
+    if (!sw.includes("const VERSAO = 'v43'")) throw new Error('sw.js não está em v43');
     if (sw.includes("calorias-midia-v1") || sw.includes("resp.type === 'opaque'")) {
       throw new Error('sw.js ainda faz cache opaco pesado!');
     }
     const appJs = readFileSync(new URL('../js/app.js', import.meta.url), 'utf8');
     if (!appJs.includes('data-rota="adicionar"')) throw new Error('app.js não liga long-press no botão Adicionar');
+    if (!appJs.includes('let navSeq = 0;') || !appJs.includes('treinoEmCurso')) {
+      throw new Error('app.js sem proteção contra corrida de abas ou reload durante treino');
+    }
     const diarioJs = readFileSync(new URL('../js/views/diario.js', import.meta.url), 'utf8');
     if (diarioJs.includes('data-treino')) throw new Error('diario.js ainda tem botão manual data-treino');
 
@@ -1725,6 +1728,43 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
     eq(c2.nome, 'Tríceps na Polia');
     eq(c2.categoria, 'Braços');
     if (!c2.equipamentos.includes('polia_cabo')) throw new Error('c2 deveria exigir polia_cabo');
+
+    // v43: contagem científica de séries por grupo (3 séries de remada = 3 Costas, nunca 8.4)
+    const sesCostas = {
+      id: 'w-costas', data: '2026-12-19', inicioMs: Date.now(),
+      exercicios: [{
+        id: 'remada-curvada-barra',
+        series: [
+          { tipo: 'trabalho', kg: 60, reps: 8, feita: true },
+          { tipo: 'trabalho', kg: 60, reps: 8, feita: true },
+          { tipo: 'trabalho', kg: 60, reps: 8, feita: true },
+        ],
+      }],
+    };
+    const grpCostas = TR.contarSeriesPorGrupo(sesCostas, EX.EXERCICIOS);
+    eq(grpCostas.Costas, 3);
+    eq(grpCostas.Braços, 1.5);
+
+    // v43: progressão respeita teto do halter (24 kg -> sobe reps em vez de sugerir 26 kg)
+    const sugTeto = TR.sugerirProximaCarga('rosca-alternada-halter', [{
+      id: 'w-h', data: '2026-12-18', inicioMs: Date.now() - 86400000,
+      exercicios: [{
+        id: 'rosca-alternada-halter',
+        series: [
+          { tipo: 'trabalho', kg: 24, reps: 12, feita: true },
+          { tipo: 'trabalho', kg: 24, reps: 12, feita: true },
+        ],
+      }],
+    }], [8, 12], { equipamentos: ['halteres'], maxHalterKg: 24 });
+    eq(sugTeto.acao, 'subir_reps');
+    eq(sugTeto.kg, 24);
+    eq(sugTeto.reps, 13);
+
+    const treinoView = readFileSync(new URL('../js/views/treino.js', import.meta.url), 'utf8');
+    if (!treinoView.includes('propagarParaProximasSeries') || !treinoView.includes("db.put('kv', CHAVE_ATIVO")) {
+      throw new Error('views/treino.js sem replicação automática ou espelho IndexedDB');
+    }
+    if (treinoView.includes('id="tr-vol"')) throw new Error('views/treino.js ainda exibe volume na barra limpa');
   });
 }
 

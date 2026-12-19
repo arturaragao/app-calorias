@@ -59,11 +59,13 @@ async function calcularSaude(dias = periodoSaude) {
 }
 
 export async function render(tela) {
+  const seqNav = tela?.dataset?.navSeq || '';
   telaEl = tela;
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
   const abaQ = q.get('aba');
   if (abaQ && ABAS.some(([id]) => id === abaQ)) abaAtual = abaQ;
   await carregarDespensa();
+  if (seqNav && tela.dataset.navSeq !== seqNav) return;
   if (abaAtual === 'despensa') {
     await desenhar();
     Promise.all([
@@ -431,6 +433,7 @@ function ligarEventos() {
         aviso(`${novo.nome} adicionado à lista/despensa.`);
       }
       await carregarDespensa();
+  if (seqNav && tela.dataset.navSeq !== seqNav) return;
       return desenhar();
     }
     const lcO = e.target.closest('[data-lancar-orac]');
@@ -496,6 +499,7 @@ function folhaItemDespensa(existente) {
     it.validade = $('#dp-val', p).value || '';
     await db.put('pantry', it.id, it);
     await carregarDespensa();
+  if (seqNav && tela.dataset.navSeq !== seqNav) return;
     fecharFolha();
     desenhar();
   };
@@ -503,6 +507,7 @@ function folhaItemDespensa(existente) {
   if (ap) ap.onclick = async () => {
     await db.del('pantry', it.id);
     await carregarDespensa();
+  if (seqNav && tela.dataset.navSeq !== seqNav) return;
     fecharFolha();
     desenhar();
     aviso(`${it.nome} removido`, { acao: async () => { await db.put('pantry', it.id, it); await carregarDespensa(); desenhar(); } });
@@ -538,6 +543,7 @@ async function folhaFotoDespensa() {
           adicionados += 1;
         }
         await carregarDespensa();
+  if (seqNav && tela.dataset.navSeq !== seqNav) return;
         fecharFolha();
         aviso(`${adicionados} ${adicionados === 1 ? 'item adicionado' : 'itens adicionados'} à despensa.`);
         desenhar();

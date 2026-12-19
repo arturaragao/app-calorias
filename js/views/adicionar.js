@@ -29,6 +29,7 @@ const ABAS = [['recentes', 'Recentes'], ['favoritos', 'Favoritos'], ['meus', 'Me
 let ultimaBusca = '';
 
 export async function render(tela) {
+  const seqNav = tela?.dataset?.navSeq || '';
   const params = new URLSearchParams(location.hash.split('?')[1] || '');
   const aba = params.get('aba');
   if (aba) estado.abaAdicionar = aba;
@@ -76,6 +77,7 @@ export async function render(tela) {
   }
   const ini30 = somarDias(chaveData(), -30), ini60 = somarDias(chaveData(), -60);
   let [cat, diaryRows] = await Promise.all([catalogo(), db.getAll('diary')]);
+  if (seqNav && tela.dataset.navSeq !== seqNav) return;
   const diarios60 = diaryRows.map(([, d]) => d).filter((d) => d.data >= ini60);
   const recentesDiario = diarios60.filter((d) => d.data >= ini30);
   let bonus = pesosBusca(diarios60, { refId: estado.refeicaoAlvo, hoje: chaveData() });

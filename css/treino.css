@@ -189,6 +189,15 @@
   padding: 10px 2px 12px; border-bottom: 1px solid var(--borda);
   margin: -4px 0 4px;
 }
+.hv-metricas-limpa { align-items: center; gap: 12px; }
+.hv-met-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.hv-dist-btn {
+  flex: none; display: inline-flex; flex-direction: column; align-items: center; gap: 3px;
+  padding: 6px 10px; border-radius: 12px; border: 1px solid var(--borda);
+  background: var(--sup); color: var(--acento); font: inherit; font-size: 11px; font-weight: 600;
+  cursor: pointer;
+}
+.hv-dist-btn:active { background: var(--acento-suave); border-color: var(--acento); }
 .hv-met-item { display: flex; flex-direction: column; gap: 2px; font-variant-numeric: tabular-nums; }
 .hv-met-item span { font-size: 12px; color: var(--txt2); }
 .hv-met-item b { font-size: 1rem; font-weight: 600; color: var(--txt); }

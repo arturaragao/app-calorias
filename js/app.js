@@ -68,8 +68,11 @@ async function carregarModulo(rota) {
   return mod;
 }
 
+let navSeq = 0;
+
 export async function navegar() {
   fecharFolha(true);
+  const minha = ++navSeq;
   let rota = location.hash.slice(1).split('?')[0] || 'diario';
   if (!estado.perfil && rota !== 'perfil') rota = 'perfil';
   if (!ROTAS[rota]) rota = 'diario';
@@ -83,18 +86,23 @@ export async function navegar() {
   const antes = tela.firstElementChild;
   let pronta = false;
   const tEsq = emCache ? null : setTimeout(() => {
-    if (!pronta && (!tela.firstElementChild || tela.firstElementChild === antes)) tela.innerHTML = esqueleto();
+    if (minha === navSeq && !pronta && (!tela.firstElementChild || tela.firstElementChild === antes)) tela.innerHTML = esqueleto();
   }, 150);
   try {
     const mod = await carregarModulo(rota);
+    if (minha !== navSeq) { if (tEsq) clearTimeout(tEsq); return; }
     limparHandlers(tela);
+    tela.dataset.navSeq = String(minha);
+    tela.dataset.rotaAtual = rota;
     if (tela.firstElementChild === antes && !emCache) tela.innerHTML = '';
     await mod.render(tela, rota);
     pronta = true; if (tEsq) clearTimeout(tEsq);
+    if (minha !== navSeq) return;
     window.scrollTo(0, 0);
     if (!emCache) { tela.classList.remove('entrando'); tela.classList.add('entrando'); }
   } catch (e) {
     pronta = true; if (tEsq) clearTimeout(tEsq);
+    if (minha !== navSeq) return;
     console.error(e);
     tela.innerHTML = `<div class="card"><p>Erro ao abrir a tela.</p><p class="mudo">${String(e.message || e)}</p></div>`;
   }
@@ -115,8 +123,15 @@ function registrarSW() {
     if (!tinhaControle || recarregou) return;          // 1ª instalação não precisa recarregar
     recarregou = true;
     try { sessionStorage.setItem('atualizado', '1'); } catch {}
-    // não interrompe uma folha aberta (ex.: lançando um alimento): espera fechar
-    const recarregar = () => ($('#folha').hidden ? location.reload() : setTimeout(recarregar, 1000));
+    // não interrompe uma folha aberta nem um treino em andamento: espera terminar
+    const treinoEmCurso = () => { try { return !!localStorage.getItem('treinoAtivo'); } catch { return false; } };
+    if (treinoEmCurso()) {
+      aviso('Nova versão pronta — será aplicada ao concluir o treino.', { ms: 6000 });
+      const esperarFim = () => (!treinoEmCurso() && $('#folha').hidden ? location.reload() : setTimeout(esperarFim, 4000));
+      esperarFim();
+      return;
+    }
+    const recarregar = () => ($('#folha').hidden && !treinoEmCurso() ? location.reload() : setTimeout(recarregar, 1500));
     recarregar();
   });
   try {
@@ -212,7 +227,8 @@ function atualizarIndicadorSync() {
 
 async function aoAtualizarRemoto() {
   await carregarEstado();
-  if ($('#folha')?.hidden) await navegar();
+  const temTreino = (() => { try { return !!localStorage.getItem('treinoAtivo'); } catch { return false; } })();
+  if ($('#folha')?.hidden && !temTreino) await navegar();
   aviso('Sincronizado com o Google Drive.');
 }
 

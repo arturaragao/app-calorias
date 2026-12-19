@@ -197,6 +197,7 @@ async function mudarDia(chave) {
 }
 
 async function desenhar() {
+  const seqNav = tela?.dataset?.navSeq || '';
   desenharTopo();
   const [diaLido, peso, fotosLidas, dias, bk, ativos, agua, ontem, recentes, workouts] = await Promise.all([
     lerDia(estado.dataAtual),
@@ -210,6 +211,7 @@ async function desenhar() {
     diariosRecentes(30).catch(() => []),
     db.getAll('workouts').catch(() => []),
   ]);
+  if (seqNav && tela.dataset.navSeq !== seqNav) return;
   dia = diaLido;
   treinouNoDia = workouts.some(([, w]) => w && w.data === estado.dataAtual);
   meta = metaDoDia(estado.metas, estado.dataAtual, peso, { treino: ehTreino(dia) || treinouNoDia });
@@ -238,6 +240,7 @@ async function desenhar() {
   const restMacros = { kcal: restante, prot: meta.prot - tot.prot, carb: meta.carb - tot.carb, gord: meta.gord - tot.gord };
   agoraRestante = restMacros;
   const sits = await situacoesSemana(somarDias(estado.dataAtual, -diaSemana(estado.dataAtual)), ativos, peso);
+  if (seqNav && tela.dataset.navSeq !== seqNav) return;
   // itens novos desde o último desenho do mesmo dia entram deslizando
   const idsAgora = new Set(Object.values(dia.refeicoes).flat().map((i) => i.id));
   novos = idsAntes?.data === estado.dataAtual ? new Set([...idsAgora].filter((id) => !idsAntes.ids.has(id))) : new Set();

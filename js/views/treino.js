@@ -16,7 +16,7 @@ import {
   calcular1RM, calcularAnilhas, volumeSessao, ordenarSessoes, ultimaExecucao,
   sugerirProximaCarga, calcularFadigaSubmusculos, detectarNegligenciados,
   gerarSugestaoTreino, resumoSessao, importarHevyCSV, extrairRotinasDoHistorico,
-  decodificarCsvBytes, limparTextoCorrompido,
+  decodificarCsvBytes, limparTextoCorrompido, contarSeriesPorGrupo,
 } from '../treino.js';
 import { lerSessaoAuth } from '../auth.js';
 import { renderMapaMuscular, renderMiniMapa, renderAvatarMuscular, resumirPorGrupoMuscular } from '../mapa-muscular.js';
@@ -77,10 +77,57 @@ function ligarFallbackAvatares(raiz) {
 // ---------- Helpers de persistência ----------
 
 const lerAtivo = () => { try { return JSON.parse(localStorage.getItem(CHAVE_ATIVO) || 'null'); } catch { return null; } };
+let saveListenersAtivo = false;
 const gravarAtivo = (s) => {
-  sessaoAtiva = s;
-  try { if (s) localStorage.setItem(CHAVE_ATIVO, JSON.stringify(s)); else localStorage.removeItem(CHAVE_ATIVO); } catch {}
+  const payload = s ? { ...s, _salvoEm: Date.now() } : null;
+  sessaoAtiva = payload;
+  try {
+    if (payload) localStorage.setItem(CHAVE_ATIVO, JSON.stringify(payload));
+    else localStorage.removeItem(CHAVE_ATIVO);
+  } catch {}
+  // Espelho offline no IndexedDB para sobreviver a reload/limpeza de cache do app
+  try {
+    if (payload) db.put('kv', CHAVE_ATIVO, payload).catch(() => {});
+    else db.del('kv', CHAVE_ATIVO).catch(() => {});
+  } catch {}
 };
+
+function garantirListenersSaida() {
+  if (saveListenersAtivo || typeof window === 'undefined') return;
+  saveListenersAtivo = true;
+  const persistir = () => {
+    if (!sessaoAtiva) return;
+    try { localStorage.setItem(CHAVE_ATIVO, JSON.stringify({ ...sessaoAtiva, _salvoEm: Date.now() })); } catch {}
+    try { db.put('kv', CHAVE_ATIVO, { ...sessaoAtiva, _salvoEm: Date.now() }).catch(() => {}); } catch {}
+  };
+  window.addEventListener('pagehide', persistir);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') persistir(); });
+}
+
+function propagarParaProximasSeries(ex, ei, si, campo, valor) {
+  if (!ex?.series?.length) return;
+  const flag = campo === 'kg' ? '_editKg' : '_editReps';
+  for (let j = si + 1; j < ex.series.length; j += 1) {
+    const prox = ex.series[j];
+    if (!prox || prox.feita || prox.tipo === 'aquec' || prox[flag]) continue;
+    prox[campo] = valor;
+    const inp = telaEl?.querySelector?.(`[data-campo="${campo}:${ei}:${j}"]`);
+    if (inp) inp.value = valor === '' ? '' : (campo === 'kg' ? fmtKg(valor) : String(valor));
+  }
+}
+
+function renderResumoGruposSessao(sessao, cat) {
+  const porGrupoFeitas = contarSeriesPorGrupo(sessao, cat, { incluirNaoFeitas: false });
+  const porGrupoTotal = contarSeriesPorGrupo(sessao, cat, { incluirNaoFeitas: true });
+  return Object.entries(porGrupoTotal)
+    .filter(([, tot]) => tot > 0)
+    .sort((a, b) => b[1] - a[1])
+    .map(([g, tot]) => {
+      const f = porGrupoFeitas[g] || 0;
+      const gCurto = g.replace('Peitoral', 'Peito');
+      return `<span class="hv-grp-chip"><b>${fmtKg(f)}/${fmtKg(tot)}</b> ${esc(gCurto)}</span>`;
+    }).join('');
+}
 
 const equipsUsuario = () => (Array.isArray(estado.config.equipamentosCasa) && estado.config.equipamentosCasa.length
   ? estado.config.equipamentosCasa : EQUIPAMENTOS_PADRAO);
@@ -178,9 +225,19 @@ function calcularDestaquesSessao(sessao, cat) {
 // ---------- Entrypoint ----------
 
 export async function render(tela) {
+  const seqNav = tela?.dataset?.navSeq || '';
   telaEl = tela;
-  sessaoAtiva = lerAtivo();
+  garantirListenersSaida();
+  const localAtivo = lerAtivo();
+  const idbAtivo = await db.get('kv', CHAVE_ATIVO).catch(() => null);
+  sessaoAtiva = (idbAtivo && (!localAtivo || (idbAtivo._salvoEm || 0) > (localAtivo._salvoEm || 0)))
+    ? idbAtivo
+    : localAtivo;
+  if (sessaoAtiva && sessaoAtiva !== localAtivo) {
+    try { localStorage.setItem(CHAVE_ATIVO, JSON.stringify(sessaoAtiva)); } catch {}
+  }
   await carregarDados();
+  if (seqNav && tela.dataset.navSeq !== seqNav) return;
   if (sessaoAtiva) desenharSessao();
   else desenharHome();
 }
@@ -278,7 +335,8 @@ function htmlAbaCorpo() {
   const prios = estado.config.projeto?.prioridades || [];
   const negl = detectarNegligenciados(fadigaAtual, equipsUsuario(), catalogoAtual(), 4, prios, equipOptsUsuario());
   const forca = avaliarForcaRelativa(sessoesCache, pesoRecente, estado.perfil?.sexo || 'M');
-  const grupos = resumirPorGrupoMuscular(fadigaAtual);
+  const porGrupo7d = contarSeriesPorGrupo(sessoesCache.filter((s) => (s.fimMs || s.inicioMs || 0) >= Date.now() - 7 * 86400000), catalogoAtual());
+  const grupos = resumirPorGrupoMuscular(fadigaAtual, null, { porGrupo7d });
   const metas = metasVolumeAtual();
   const destMapa = modoMultiMapa && selecionadosMapa.size
     ? Object.fromEntries([...selecionadosMapa].map((id) => [id, 'prioritario']))
@@ -513,7 +571,10 @@ function iniciarPorRotina(rotinaId) {
   const exercicios = rot.exercicios.map((item) => {
     const def = buscarExercicio(item.id, cat);
     const faixa = item.faixaReps || def?.faixaReps || [8, 12];
-    const sug = sugerirProximaCarga(item.id, sessoesCache, faixa);
+    const sug = sugerirProximaCarga(item.id, sessoesCache, faixa, {
+      equipamentos: def?.equipamentos || [],
+      maxHalterKg: equipOptsUsuario().maxHalterKg,
+    });
     const ult = ultimaExecucao(item.id, sessoesCache);
     const fb = cfgTreino().feedbacksRP?.[item.id];
     const deltaRP = fb?.deltaSeries || 0;
@@ -582,7 +643,8 @@ async function iniciarSessao({ nome, exercicios, rotinaId = null }) {
 function desenharSessao() {
   pararRelogios();
   const cat = catalogoAtual();
-  const { volumeKg, seriesEfetivas } = volumeSessao(sessaoAtiva);
+  const { seriesEfetivas } = volumeSessao(sessaoAtiva);
+  const seriesTotal = sessaoAtiva.exercicios.reduce((s, e) => s + (e.series || []).filter((x) => x.tipo !== 'aquec').length, 0);
   const { destaques } = calcularDestaquesSessao(sessaoAtiva, cat);
 
   topo(`<div class="hv-topo-sessao">
@@ -616,11 +678,15 @@ function desenharSessao() {
   const fbMap = cfgTreino().feedbacksRP || {};
 
   telaEl.innerHTML = `<div class="tr-wrap${timerDescanso ? ' com-timer' : ''}">
-    <div class="hv-metricas">
-      <div class="hv-met-item dur"><span>Duração</span><b id="tr-crono">${fmtDurCurta(Date.now() - sessaoAtiva.inicioMs)}</b></div>
-      <div class="hv-met-item"><span>Volume</span><b id="tr-vol">${fmtNum(volumeKg)} kg</b></div>
-      <div class="hv-met-item"><span>Séries</span><b id="tr-ser">${seriesEfetivas}</b></div>
-      <button type="button" class="mm-mini-btn" data-dist-musc aria-label="Ver distribuição muscular">${renderMiniMapa(destaques)}</button>
+    <div class="hv-metricas hv-metricas-limpa">
+      <div class="hv-met-info">
+        <div class="hv-met-item"><span>Séries</span><b id="tr-ser">${seriesEfetivas}/${seriesTotal}</b></div>
+        <div class="hv-grp-chips" id="tr-grps">${renderResumoGruposSessao(sessaoAtiva, cat)}</div>
+      </div>
+      <button type="button" class="hv-dist-btn" data-dist-musc aria-label="Ver distribuição muscular">
+        ${renderMiniMapa(destaques)}
+        <span>Distribuição</span>
+      </button>
     </div>
 
     ${mesoSt ? `<div style="display:flex;gap:6px;align-items:center"><span class="tp-badge ${mesoSt.ehDeload ? 'warn' : ''}">${mesoSt.ehDeload ? 'Deload · −50% séries / −25% carga' : `${mesoSt.faseLabel} · RIR ${mesoSt.rirAlvo}`}</span></div>` : ''}
@@ -741,10 +807,11 @@ function pararRelogios() {
 }
 
 function atualizarTotaisTopo() {
-  const { volumeKg, seriesEfetivas } = volumeSessao(sessaoAtiva);
-  const v = $('#tr-vol'), s = $('#tr-ser');
-  if (v) v.textContent = `${fmtNum(volumeKg)} kg`;
-  if (s) s.textContent = String(seriesEfetivas);
+  const { seriesEfetivas } = volumeSessao(sessaoAtiva);
+  const seriesTotal = (sessaoAtiva?.exercicios || []).reduce((s, e) => s + (e.series || []).filter((x) => x.tipo !== 'aquec').length, 0);
+  const s = $('#tr-ser'), g = $('#tr-grps');
+  if (s) s.textContent = `${seriesEfetivas}/${seriesTotal}`;
+  if (g) g.innerHTML = renderResumoGruposSessao(sessaoAtiva, catalogoAtual());
 }
 
 let ignorarCliqueRow = false;
@@ -754,8 +821,10 @@ function ligarEventosSessao() {
   telaEl.oninput = (e) => {
     const inp = e.target.closest('[data-campo]');
     if (!inp) return;
-    const [campo, ei, si] = inp.dataset.campo.split(':');
-    const ser = sessaoAtiva.exercicios[Number(ei)]?.series[Number(si)];
+    const [campo, eiS, siS] = inp.dataset.campo.split(':');
+    const ei = Number(eiS), si = Number(siS);
+    const ex = sessaoAtiva.exercicios[ei];
+    const ser = ex?.series[si];
     if (!ser) return;
     const raw = inp.value.trim();
     if (raw === '') ser[campo] = '';
@@ -763,6 +832,8 @@ function ligarEventosSessao() {
       const n = lerNumero(raw);
       if (!Number.isNaN(n) && n >= 0) ser[campo] = n;
     }
+    if (si > 0) ser[campo === 'kg' ? '_editKg' : '_editReps'] = true;
+    propagarParaProximasSeries(ex, ei, si, campo, ser[campo]);
     gravarAtivo(sessaoAtiva);
     atualizarTotaisTopo();
   };
@@ -778,11 +849,14 @@ function ligarEventosSessao() {
     if (stepBtn) {
       const [campo, eiS, siS, deltaS] = stepBtn.dataset.step.split(':');
       const ei = Number(eiS), si = Number(siS), delta = Number(deltaS);
-      const ser = sessaoAtiva.exercicios[ei]?.series[si];
+      const ex = sessaoAtiva.exercicios[ei];
+      const ser = ex?.series[si];
       if (!ser) return;
       const atual = Number(ser[campo]) || 0;
       const novo = Math.max(0, Math.round((atual + delta) * 100) / 100);
       ser[campo] = novo;
+      if (si > 0) ser[campo === 'kg' ? '_editKg' : '_editReps'] = true;
+      propagarParaProximasSeries(ex, ei, si, campo, novo);
       gravarAtivo(sessaoAtiva);
       const inp = telaEl.querySelector(`[data-campo="${campo}:${ei}:${si}"]`);
       if (inp) inp.value = campo === 'kg' ? fmtKg(novo) : String(novo);
@@ -820,8 +894,7 @@ function ligarEventosSessao() {
           || (kg > 0 && repRec && kg > repRec.kg);
         ser.pr = !!(temHist && bateu);
         novoPr = ser.pr;
-        const s = ex.descansoS ?? cfgTreino().cicloPadraoS ?? 180;
-        if (s > 0) timerDescanso = { fimMs: Date.now() + s * 1000, totalS: s };
+        // Timer desativado por padrão: só inicia se o usuário tocar no botão de relógio no topo.
       } else {
         ser.pr = false;
       }
@@ -947,7 +1020,7 @@ async function finalizarSessao() {
     ...sessaoAtiva,
     fimMs: Date.now(),
     exercicios: sessaoAtiva.exercicios
-      .map((e) => ({ ...e, series: e.series.filter((s) => s.feita) }))
+      .map((e) => ({ ...e, series: e.series.filter((s) => s.feita).map(({ _editKg, _editReps, ...s }) => s) }))
       .filter((e) => e.series.length > 0),
   };
   const res = resumoSessao(final, sessoesCache, catalogoAtual());
@@ -972,8 +1045,9 @@ async function finalizarSessao() {
 
 function folhaDistribuicaoMuscular() {
   const cat = catalogoAtual();
-  const { destaques, seriesSub } = calcularDestaquesSessao(sessaoAtiva, cat);
-  const grupos = resumirPorGrupoMuscular(fadigaAtual, seriesSub);
+  const { destaques } = calcularDestaquesSessao(sessaoAtiva, cat);
+  const porGrupoSessao = contarSeriesPorGrupo(sessaoAtiva, cat);
+  const grupos = resumirPorGrupoMuscular(fadigaAtual, null, { porGrupoSessao });
   const p = abrirFolha('Distribuição muscular', `
     <div class="tr-mapa-card" style="margin-bottom:12px">
       ${renderMapaMuscular(fadigaAtual, { destaques })}
