@@ -120,7 +120,10 @@ async function carregarDados(forcar = false) {
   if (!forcar && dadosAlteradoEm !== null && mark === dadosAlteradoEm && rotinasCache.length) return;
   const [ws, rs, pAtual] = await Promise.all([db.getAll('workouts'), db.getAll('routines'), pesoAtual().catch(() => 0)]);
   pesoRecente = pAtual || estado.perfil?.peso || 0;
-  sessoesCache = ordenarSessoes(ws.map(([, v]) => v).filter(Boolean));
+  sessoesCache = ordenarSessoes(ws.map(([, v]) => v).filter(Boolean).map((s) => ({
+    ...s,
+    nome: limparTextoCorrompido(s.nome || 'Treino') || 'Treino',
+  })));
   const salvas = rs.map(([, v]) => v).filter(Boolean);
   if (!salvas.length) {
     const padroes = lerSessaoAuth()?.perfilPadrao === 'inferior' ? ROTINAS_PADRAO_INFERIOR : ROTINAS_PADRAO;
@@ -404,7 +407,7 @@ function htmlAbaHistorico() {
         return `<button type="button" class="tr-cel" data-ver-sessao="${esc(s.id)}">
           <span class="tr-cel-ic">${ic('dumbbell', 'p')}</span>
           <span class="tr-cel-txt">
-            <b>${esc(s.nome || 'Treino')}</b>
+            <b>${esc(limparTextoCorrompido(s.nome || 'Treino'))}</b>
             <small>${fmtData(s.data)} · ${v.seriesEfetivas} séries · ${fmtNum(v.volumeKg)} kg</small>
           </span>
           <span class="tr-cel-fim">${ic('chevron-right', 'p')}</span>
@@ -1039,48 +1042,64 @@ function folhaMenuExercicio(ei) {
   };
 }
 
+function agruparMusculoChip(def, nomeFallback = '') {
+  const subs = Object.entries(def?.submusculos || {}).sort((a, b) => b[1] - a[1]);
+  const topId = subs[0]?.[0] || '';
+  const grp = SUBMUSCULO_POR_ID[topId]?.grupo || def?.categoria || '';
+  const ref = `${grp} ${topId} ${nomeFallback}`;
+  if (/supino|crucifixo|peit|flex[aã]o de bra/i.test(ref)) return 'Peito';
+  if (/tr[ií]c|testa|paralela|mergulho/i.test(ref)) return 'Tríceps';
+  if (/b[ií]c|rosca/i.test(ref)) return 'Bíceps';
+  if (/barra fixa|remada|puxada|pulldown|cost|dors/i.test(ref)) return 'Costas';
+  if (/ombro|delt|desenvolvimento|eleva[çc][aã]o lateral|face pull/i.test(ref)) return 'Ombros';
+  if (/perna|quad|post|glut|pant|agach|terra|leg|stiff|extens|flexor/i.test(ref)) return 'Pernas';
+  if (/core|abd|prancha/i.test(ref)) return 'Core';
+  return grp || 'Geral';
+}
+
 function folhaDetalheRotina(rotinaId) {
   const rot = rotinasCache.find((r) => r.id === rotinaId);
   if (!rot) return;
   const cat = catalogoAtual();
-  let totalSets = 0, totalReps = 0, totalVol = 0;
-  const blocos = (rot.exercicios || []).map((item) => {
+  const nomeRot = limparTextoCorrompido(rot.nome || 'Treino') || 'Treino';
+  let totalSets = 0;
+  const porGrupo = new Map();
+  const itens = (rot.exercicios || []).map((item) => {
     const def = buscarExercicio(item.id, cat);
     const ult = ultimaExecucao(item.id, sessoesCache);
     const ultTrab = (ult?.exercicio?.series || []).filter((s) => s.tipo !== 'aquec');
     const qtd = Math.max(1, Number(item.series) || 3);
     const faixa = item.faixaReps || def?.faixaReps || [8, 12];
-    const linhas = Array.from({ length: qtd }, (_, i) => {
-      const ref = ultTrab[i] || ultTrab.at(-1);
-      const kg = Number(ref?.kg) || 0;
-      const reps = Number(ref?.reps) || faixa[0];
-      totalSets += 1;
-      totalReps += reps;
-      totalVol += kg * reps;
-      return `<tr><td>${i + 1}</td><td>${kg > 0 ? fmtKg(kg) : '—'}</td><td>${reps}</td></tr>`;
-    }).join('');
-    return `<div style="margin-bottom:18px">
-      <div class="hv-hist-ex" style="cursor:pointer" data-det-ex="${esc(item.id)}">
-        ${avatarExHtml(def, item.id, item.nome)}
-        <b style="color:var(--acento)">${esc(formatarNomeExercicio(def?.nome || item.nome || item.id))}</b>
-      </div>
-      <table class="hv-zebra centro">
-        <thead><tr><th>SÉRIE</th><th>KG</th><th>REPS</th></tr></thead>
-        <tbody>${linhas}</tbody>
-      </table>
-    </div>`;
+    const refKg = Math.max(0, ...ultTrab.map((s) => Number(s.kg) || 0));
+    const nomeEx = formatarNomeExercicio(limparTextoCorrompido(def?.nome || item.nome || item.id));
+    const grp = agruparMusculoChip(def, nomeEx);
+    totalSets += qtd;
+    porGrupo.set(grp, (porGrupo.get(grp) || 0) + qtd);
+    const subTxt = `${faixa[0]}–${faixa[1]} reps${refKg > 0 ? ` · último ${fmtKg(refKg)} kg` : ''}`;
+    return `<button type="button" class="hv-prev-card" data-det-ex="${esc(item.id)}">
+      ${avatarExHtml(def, item.id, nomeEx)}
+      <span class="hv-prev-card-txt">
+        <b>${esc(nomeEx)}</b>
+        <small>${esc(grp)} · ${esc(subTxt)}</small>
+      </span>
+      <span class="hv-prev-card-ser">${qtd} sér.</span>
+    </button>`;
   }).join('');
 
-  const p = abrirFolha(rot.nome, `
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-      <div class="tp-chart-pills" style="margin:0">
-        <button type="button" aria-selected="true">${fmtNum(Math.round(totalVol))} kg</button>
-        <button type="button">${totalReps} reps</button>
-        <button type="button">${totalSets} sér.</button>
+  const chips = [...porGrupo.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([g, n]) => `<span class="hv-grp-chip"><b>${n}</b> ${esc(g)}</span>`).join('');
+  const qtdEx = (rot.exercicios || []).length;
+
+  const p = abrirFolha(nomeRot, `
+    <div class="hv-prev-top">
+      <div class="hv-prev-meta">
+        <span class="hv-prev-resumo num">${qtdEx} ${qtdEx === 1 ? 'exercício' : 'exercícios'} · ${totalSets} ${totalSets === 1 ? 'série' : 'séries'}</span>
+        ${chips ? `<div class="hv-grp-chips">${chips}</div>` : ''}
       </div>
       <button type="button" class="tr-link" data-edit-rot-det>Editar treino</button>
     </div>
-    ${blocos || '<div class="tr-vazio">Nenhum exercício neste treino.</div>'}
+    <div class="hv-prev-lista">${itens || '<div class="tr-vazio">Nenhum exercício neste treino.</div>'}</div>
     <button type="button" class="hv-btn-azul" data-start-rot-det>Começar treino</button>`);
   ligarFallbackAvatares(p);
   $('[data-edit-rot-det]', p).onclick = () => folhaEditarRotina(rot.id);
@@ -1088,6 +1107,59 @@ function folhaDetalheRotina(rotinaId) {
   p.querySelectorAll('[data-det-ex]').forEach((el) => {
     el.onclick = () => folhaDetalheExercicio(el.dataset.detEx);
   });
+}
+
+function ligarGraficoExercicio(box) {
+  const svg = box.querySelector('.tp-chart');
+  if (!svg) return;
+  const pts = [...svg.querySelectorAll('.tp-pt')];
+  if (!pts.length) return;
+  const cursor = svg.querySelector('.tp-cursor');
+  const tip = svg.querySelector('.tp-tip');
+  const read = box.querySelector('[data-tp-read]');
+  const un = svg.dataset.un || '';
+  const readOriginal = read ? read.innerHTML : '';
+  const vb = (svg.getAttribute('viewBox') || '0 0 360 178').split(/\s+/).map(Number);
+  const W = vb[2] || 360;
+
+  const mostrar = (e) => {
+    const r = svg.getBoundingClientRect();
+    if (!r.width) return;
+    const xSvg = ((e.clientX - r.left) / r.width) * W;
+    let alvo = pts[0], melhor = Infinity;
+    for (const pt of pts) {
+      const d = Math.abs(Number(pt.dataset.x) - xSvg);
+      if (d < melhor) { melhor = d; alvo = pt; }
+    }
+    pts.forEach((pt) => pt.classList.toggle('ativo', pt === alvo));
+    const px = Number(alvo.dataset.x), py = Number(alvo.dataset.y);
+    const txt = `${alvo.dataset.dt}: ${alvo.dataset.val} ${un}`.trim();
+    if (cursor) { cursor.setAttribute('x1', px); cursor.setAttribute('x2', px); cursor.setAttribute('visibility', 'visible'); }
+    if (read) read.innerHTML = `<span>${esc(alvo.dataset.dt)} · <b class="num">${esc(alvo.dataset.val)} ${esc(un)}</b></span><span class="mudo">Toque/arraste</span>`;
+    if (tip) {
+      const rect = tip.querySelector('rect'), text = tip.querySelector('text');
+      text.textContent = txt;
+      const w = txt.length * 6.3 + 14;
+      const cx = Math.min(Math.max(px - w / 2, 4), W - w - 4);
+      const cy = Math.max(py - 31, 4);
+      rect.setAttribute('x', cx); rect.setAttribute('y', cy); rect.setAttribute('width', w);
+      text.setAttribute('x', cx + 7); text.setAttribute('y', cy + 15);
+      tip.hidden = false;
+    }
+  };
+  let arrastando = false;
+  svg.addEventListener('pointerdown', (e) => { arrastando = true; mostrar(e); });
+  svg.addEventListener('pointermove', (e) => { if (arrastando || e.pointerType === 'mouse') mostrar(e); });
+  const limpar = () => {
+    arrastando = false;
+    pts.forEach((pt) => pt.classList.remove('ativo'));
+    if (cursor) cursor.setAttribute('visibility', 'hidden');
+    if (tip) tip.hidden = true;
+    if (read) read.innerHTML = readOriginal;
+  };
+  svg.addEventListener('pointerup', () => { arrastando = false; });
+  svg.addEventListener('pointercancel', limpar);
+  svg.addEventListener('pointerleave', limpar);
 }
 
 function folhaDetalheExercicio(exId) {
@@ -1108,8 +1180,8 @@ function folhaDetalheExercicio(exId) {
   for (const id of secundariosIds) if (!destaquesMusc[id]) destaquesMusc[id] = 'secundario';
 
   let aba = 'resumo';
-  let metrica = 'maiorCarga';
-  let periodoDias = 90;
+  let metrica = 'melhorVolumeSerie';
+  let periodoDias = 0;
   let modoVisual = midia ? 'demo' : 'musculos';
   let animando = true;
   let quadro = 0;
@@ -1239,6 +1311,7 @@ function folhaDetalheExercicio(exId) {
           </table>
         </div>` : ''}`;
       ligarPalco(box);
+      ligarGraficoExercicio(box);
       $('#hv-per-sel', box).onchange = (e) => { periodoDias = Number(e.target.value); pintar(); };
       const pills = $('#gr-pills', box);
       if (pills) pills.onclick = (e) => {
@@ -1250,7 +1323,7 @@ function folhaDetalheExercicio(exId) {
     } else if (aba === 'historico') {
       box.innerHTML = histDet.length ? histDet.map((h) => `<div class="hv-hist-bloco">
         <div class="hv-hist-top">
-          <div><b>${esc(h.nome)}</b><small>${fmtData(h.data)}</small></div>
+          <div><b>${esc(limparTextoCorrompido(h.nome))}</b><small>${fmtData(h.data)}</small></div>
         </div>
         <div class="hv-hist-ex">${avatarExHtml(def, exId, def?.nome)}<b>${esc(def?.nome || exId)}</b></div>
         <table class="hv-zebra esq">
@@ -1663,7 +1736,8 @@ function folhaDetalheSessao(id) {
   if (!s) return;
   const v = volumeSessao(s);
   const cat = catalogoAtual();
-  const p = abrirFolha(s.nome || 'Treino', `
+  const nomeSes = limparTextoCorrompido(s.nome || 'Treino') || 'Treino';
+  const p = abrirFolha(nomeSes, `
     <p class="mudo" style="margin-top:0">${fmtData(s.data)} · ${v.seriesEfetivas} séries · ${fmtNum(v.volumeKg)} kg</p>
     <div class="tr-grupo" style="margin-bottom:14px">
       ${(s.exercicios || []).map((ex) => {

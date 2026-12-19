@@ -5,7 +5,7 @@
 // - Padrões de força relativa e Strength Score (Hevy Strength Level / Symmetric Strength / Fitbod)
 // - Heatmap de consistência de 12 semanas
 
-import { calcular1RM, ordenarSessoes, volumeSessao } from './treino.js';
+import { calcular1RM, ordenarSessoes, volumeSessao, limparTextoCorrompido } from './treino.js';
 import { chaveData, somarDias } from './utils.js';
 
 const escSvg = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -168,7 +168,7 @@ export function historicoDetalhadoExercicio(exercicioId, sessoes = []) {
     if (!series.length) continue;
     saida.push({
       id: ses.id,
-      nome: ses.nome || 'Treino',
+      nome: limparTextoCorrompido(ses.nome || 'Treino') || 'Treino',
       data: ses.data || chaveData(new Date(ses.inicioMs || Date.now())),
       inicioMs: ses.inicioMs || 0,
       series,
@@ -177,7 +177,7 @@ export function historicoDetalhadoExercicio(exercicioId, sessoes = []) {
   return saida;
 }
 
-export function graficoExercicioSVG(pontos = [], campo = 'melhor1RM', unidade = 'kg') {
+export function graficoExercicioSVG(pontos = [], campo = 'melhorVolumeSerie', unidade = 'kg') {
   if (!pontos.length) {
     return `<div class="hv-empty-chart" role="img" aria-label="Sem dados nesse período">
       <svg class="i g" aria-hidden="true" style="width:36px;height:36px;opacity:.65"><use href="icons/sprite.svg#chart-line"/></svg>
@@ -186,35 +186,62 @@ export function graficoExercicioSVG(pontos = [], campo = 'melhor1RM', unidade = 
   }
   const vals = pontos.map((p) => Number(p[campo]) || 0);
   const minV = Math.min(...vals), maxV = Math.max(...vals);
-  const span = Math.max(1, maxV - minV);
-  const W = 320, H = 150, padX = 18, padT = 18, padB = 26;
-  const uw = W - padX * 2, uh = H - padT - padB;
+  const padV = maxV === minV ? Math.max(1, maxV * 0.1) : (maxV - minV) * 0.15;
+  const yMin = Math.max(0, minV - padV);
+  const yMax = maxV + padV;
+  const span = Math.max(1, yMax - yMin);
+  const W = 360, H = 178, padL = 42, padR = 14, padT = 26, padB = 28;
+  const uw = W - padL - padR, uh = H - padT - padB;
+  const fmtDt = (dt) => {
+    const s = String(dt || '');
+    return /^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s.slice(8, 10)}/${s.slice(5, 7)}` : s.slice(0, 10);
+  };
+  const fmtDtLong = (dt) => {
+    const s = String(dt || '');
+    return /^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(2, 4)}` : s.slice(0, 10);
+  };
+  const fmtVal = (v) => (Math.round(v * 10) / 10).toLocaleString('pt-BR');
   const coords = vals.map((v, i) => {
-    const x = pontos.length === 1 ? W / 2 : padX + (i / (pontos.length - 1)) * uw;
-    const y = maxV === minV ? padT + uh / 2 : padT + uh - ((v - minV) / span) * uh;
-    return [Math.round(x * 10) / 10, Math.round(y * 10) / 10, v];
+    const x = pontos.length === 1 ? padL + uw / 2 : padL + (i / (pontos.length - 1)) * uw;
+    const y = padT + uh - ((v - yMin) / span) * uh;
+    return [Math.round(x * 10) / 10, Math.round(y * 10) / 10, v, fmtDtLong(pontos[i].data)];
   });
   const dLinha = coords.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x} ${y}`).join(' ');
   const dArea = `${dLinha} L${coords.at(-1)[0]} ${padT + uh} L${coords[0][0]} ${padT + uh} Z`;
   const pico = Math.max(...vals);
   const atual = vals.at(-1);
-  const fmtDt = (dt) => {
-    const s = String(dt || '');
-    return /^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s.slice(8, 10)}/${s.slice(5, 7)}` : s.slice(0, 10);
-  };
+  const midV = (yMin + yMax) / 2;
+  const gradId = `tpg-${String(campo).replace(/[^a-z0-9]/gi, '')}`;
   const unSeg = escSvg(unidade);
   const campoSeg = escSvg(campo);
-  return `<svg class="tp-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Evolução de ${campoSeg}: atual ${atual} ${unSeg}, pico ${pico} ${unSeg}">
-    <line x1="${padX}" y1="${padT}" x2="${W - padX}" y2="${padT}" stroke="var(--borda)" stroke-dasharray="3 3"/>
-    <line x1="${padX}" y1="${padT + uh}" x2="${W - padX}" y2="${padT + uh}" stroke="var(--borda)"/>
-    <path d="${dArea}" fill="var(--acento-suave)" opacity=".55"/>
-    <path d="${dLinha}" fill="none" stroke="var(--acento)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
-    ${coords.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3.5" fill="var(--sup)" stroke="var(--acento)" stroke-width="2"/>`).join('')}
-    <text x="${padX}" y="${H - 8}" fill="var(--txt2)" font-size="10">${escSvg(fmtDt(pontos[0].data))}</text>
-    <text x="${W - padX}" y="${H - 8}" text-anchor="end" fill="var(--txt2)" font-size="10">${escSvg(fmtDt(pontos.at(-1).data))}</text>
-    <text x="${padX}" y="12" fill="var(--txt2)" font-size="10">Pico: ${pico} ${unSeg}</text>
-    <text x="${W - padX}" y="12" text-anchor="end" fill="var(--txt)" font-size="10" font-weight="600">Atual: ${atual} ${unSeg}</text>
-  </svg>`;
+  return `<div class="tp-chart-wrap">
+    <div class="tp-chart-read" data-tp-read>
+      <span>Atual: <b class="num">${fmtVal(atual)} ${unSeg}</b></span>
+      <span class="mudo">Pico: <b class="num">${fmtVal(pico)} ${unSeg}</b></span>
+    </div>
+    <svg class="tp-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Evolução de ${campoSeg}: atual ${atual} ${unSeg}, pico ${pico} ${unSeg}" data-un="${unSeg}">
+      <defs>
+        <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="var(--acento)" stop-opacity="0.34"/>
+          <stop offset="100%" stop-color="var(--acento)" stop-opacity="0.02"/>
+        </linearGradient>
+      </defs>
+      ${[yMax, midV, yMin].map((v) => {
+        const y = Math.round((padT + uh - ((v - yMin) / span) * uh) * 10) / 10;
+        return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="var(--borda)" stroke-dasharray="3 3" opacity=".75"/>
+          <text x="${padL - 6}" y="${y + 3.5}" text-anchor="end" fill="var(--txt2)" font-size="10">${escSvg(Math.round(v).toLocaleString('pt-BR'))}</text>`;
+      }).join('')}
+      <line x1="${padL}" y1="${padT + uh}" x2="${W - padR}" y2="${padT + uh}" stroke="var(--borda)"/>
+      ${coords.length > 1 ? `<path d="${dArea}" fill="url(#${gradId})"/>` : ''}
+      <path d="${dLinha}" fill="none" stroke="var(--acento)" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
+      <line class="tp-cursor" x1="0" x2="0" y1="${padT}" y2="${padT + uh}" stroke="var(--acento)" stroke-width="1.2" stroke-dasharray="3 3" visibility="hidden"/>
+      ${coords.map(([x, y, v, dt], i) => `<circle class="tp-pt" data-i="${i}" data-x="${x}" data-y="${y}" data-dt="${escSvg(dt)}" data-val="${escSvg(fmtVal(v))}" cx="${x}" cy="${y}" r="${coords.length > 26 ? 2.6 : 4}" fill="var(--sup)" stroke="var(--acento)" stroke-width="2.1"/>`).join('')}
+      <g class="tp-tip" hidden><rect rx="7" height="22" fill="var(--txt)"/><text fill="var(--bg)" font-size="10.5" font-weight="600"></text></g>
+      <text x="${padL}" y="${H - 8}" fill="var(--txt2)" font-size="10">${escSvg(fmtDt(pontos[0].data))}</text>
+      ${pontos.length > 2 ? `<text x="${padL + uw / 2}" y="${H - 8}" text-anchor="middle" fill="var(--txt2)" font-size="10">${escSvg(fmtDt(pontos[Math.floor(pontos.length / 2)].data))}</text>` : ''}
+      <text x="${W - padR}" y="${H - 8}" text-anchor="end" fill="var(--txt2)" font-size="10">${escSvg(fmtDt(pontos.at(-1).data))}</text>
+    </svg>
+  </div>`;
 }
 
 // ---------- 4. Padrões de Força Relativa & Strength Score ----------

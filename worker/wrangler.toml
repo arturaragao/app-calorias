@@ -1,0 +1,16 @@
+name = "dieta-api"
+main = "src/index.js"
+compatibility_date = "2025-10-01"
+
+# Crie o KV com: npx wrangler kv namespace create DIETA_KV
+# e preencha o id gerado abaixo antes de rodar npx wrangler deploy.
+[[kv_namespaces]]
+binding = "DIETA_KV"
+id = "SUBSTITUIR_PELO_ID_DO_KV"
+
+# Configure todos os segredos via Cloudflare (NUNCA coloque neste arquivo):
+# npx wrangler secret put ALLOWED_EMAILS
+# npx wrangler secret put SESSION_SECRET
+# npx wrangler secret put GOOGLE_CLIENT_ID
+# npx wrangler secret put GOOGLE_CLIENT_SECRET
+# npx wrangler secret put GEMINI_API_KEY

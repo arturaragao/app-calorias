@@ -1,0 +1,80 @@
+// worker-cli.js — cliente opcional do Worker Cloudflare (dieta-api).
+// Guarda apenas o endereço público do Worker e o sessionToken HMAC emitido após login Google.
+
+const URL_LS = 'dietaWorkerUrl';
+const SESSAO_LS = 'dietaWorkerSessao';
+
+const ls = (k, v) => {
+  try {
+    if (v === undefined) return localStorage.getItem(k) || '';
+    if (v) localStorage.setItem(k, v);
+    else localStorage.removeItem(k);
+  } catch { return ''; }
+};
+
+export const lerWorkerUrl = () => ls(URL_LS).trim().replace(/\/+$/, '');
+export const salvarWorkerUrl = (url) => {
+  const limpa = String(url || '').trim().replace(/\/+$/, '');
+  ls(URL_LS, /^https?:\/\//i.test(limpa) ? limpa : '');
+  if (!limpa) ls(SESSAO_LS, '');
+};
+
+export function lerSessaoWorker() {
+  try {
+    const s = JSON.parse(ls(SESSAO_LS) || 'null');
+    return s && s.token && s.exp > Date.now() ? s : null;
+  } catch { return null; }
+}
+
+export function salvarSessaoWorker(token, exp) {
+  ls(SESSAO_LS, token ? JSON.stringify({ token, exp }) : '');
+}
+
+export async function testarWorker() {
+  const url = lerWorkerUrl();
+  if (!url) throw new Error('Informe o endereço do Worker Cloudflare.');
+  const r = await fetch(`${url}/health`);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.ok) throw new Error(`Worker respondeu HTTP ${r.status}`);
+  return j;
+}
+
+export async function autenticarWorker({ accessToken, idToken }) {
+  const url = lerWorkerUrl();
+  if (!url) return null;
+  const r = await fetch(`${url}/auth/google`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ accessToken, idToken }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.sessionToken) throw new Error(j.erro || 'Falha ao autenticar no Worker.');
+  salvarSessaoWorker(j.sessionToken, j.exp);
+  return j;
+}
+
+export async function renovarDrivePeloWorker() {
+  const url = lerWorkerUrl();
+  const ses = lerSessaoWorker();
+  if (!url || !ses) return null;
+  const r = await fetch(`${url}/drive/token`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${ses.token}` },
+  });
+  if (!r.ok) return null;
+  const j = await r.json().catch(() => ({}));
+  return j?.access_token ? { t: j.access_token, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000 } : null;
+}
+
+export async function chamarGeminiPeloWorker(modelo, payload) {
+  const url = lerWorkerUrl();
+  const ses = lerSessaoWorker();
+  if (!url || !ses) return null;
+  const r = await fetch(`${url}/ia/gemini`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ses.token}` },
+    body: JSON.stringify({ modelo, payload }),
+  });
+  const j = await r.json().catch(() => ({}));
+  return { ok: r.ok, status: r.status, json: j };
+}

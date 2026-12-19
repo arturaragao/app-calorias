@@ -1,9 +1,9 @@
 // sw.js — cache versionado leve (offline). Ao mudar arquivos, incremente VERSAO.
-const VERSAO = 'v39';   // manter igual a js/versao.js
+const VERSAO = 'v40';   // manter igual a js/versao.js
 const CACHE = `calorias-${VERSAO}`;
 const ARQUIVOS = [
   './', 'index.html', 'css/app.css', 'css/treino.css', 'css/nutri.css', 'manifest.webmanifest', 'foods.json', 'porcoes.json',
-  'js/app.js', 'js/auth.js', 'js/db.js', 'js/diary.js', 'js/foods.js', 'js/goals.js', 'js/state.js', 'js/ui.js', 'js/utils.js',
+  'js/app.js', 'js/auth.js', 'js/worker-cli.js', 'js/db.js', 'js/diary.js', 'js/foods.js', 'js/goals.js', 'js/state.js', 'js/ui.js', 'js/utils.js',
   'js/exercicios.js', 'js/exercicios-midia.js', 'exercicios-repcount.json', 'js/treino.js', 'js/treino-pro.js', 'js/mapa-muscular.js', 'js/views/treino.js', 'js/views/corpo.js',
   'icons/corpo-anatomia.png',
   'js/nutri-plus.js', 'js/projetos.js', 'js/views/nutri.js', 'js/views/projeto-ui.js',
@@ -91,25 +91,9 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(receberCompartilhado(e.request));
     return;
   }
-  if (e.request.method === 'GET' && url.origin === 'https://www.repcountapp.com'
-    && /^\/(images|videos)\/exercises\//.test(url.pathname)) {
-    e.respondWith(
-      caches.open('calorias-midia-v1').then(async (c) => {
-        const hit = await c.match(e.request);
-        if (hit) return hit;
-        try {
-          const resp = await fetch(e.request);
-          if (resp && (resp.ok || resp.type === 'opaque')) c.put(e.request, resp.clone()).catch(() => {});
-          return resp;
-        } catch {
-          return Response.error();
-        }
-      })
-    );
-    return;
-  }
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
-  // Cache-first com gravação sob demanda: evita mistura de CSS/JS de versões diferentes (cache da v35 é limpo no activate).
+  // Respostas opacas cross-origin (ex.: repcountapp.com) sofrem padding de ~7 MB cada no Chromium e inflam o armazenamento.
+  // Cache-first apenas para arquivos da própria origem (caches antigos, incluindo calorias-midia-v1, são limpos no activate).
   e.respondWith(
     caches.match(e.request, { ignoreSearch: true }).then((r) => {
       if (r) return r;

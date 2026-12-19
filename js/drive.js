@@ -6,6 +6,7 @@
 
 import { exportar, importar, montarBackup, mesclarBackup } from './backup.js';
 import { lerSessaoAuth } from './auth.js';
+import { lerWorkerUrl, lerSessaoWorker, renovarDrivePeloWorker } from './worker-cli.js';
 
 export const CLIENT_ID_PADRAO = '52135680165-osm3mvv6adf2id28e67u5s67rs1kf6js.apps.googleusercontent.com';   // mesmo ID OAuth público do Rádio/Pato (origem https://arturaragao.github.io)
 export const NOME_ARQUIVO = 'app-calorias-backup.json';
@@ -62,6 +63,12 @@ export function tokenValido() {
 export async function obterToken({ interativo = false, consentir = false } = {}) {
   const val = tokenValido();
   if (val) return val;
+  if (lerWorkerUrl() && lerSessaoWorker()) {
+    try {
+      const novo = await renovarDrivePeloWorker();
+      if (novo?.t) { gravarLS('driveToken', novo); return novo.t; }
+    } catch {}
+  }
   if (!interativo) return null;
   const id = clientId();
   if (!id) throw new Error('Falta o ID do cliente do Google (Ajustes › Backup no Google Drive).');
@@ -158,6 +165,19 @@ export async function renovarNoClique({ aoAtualizar = null } = {}) {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
   const falhouEm = Number(lerLS('driveFalhouEm', 0)) || 0;
   if (Date.now() - falhouEm < PAUSA_RENOVAR_MS) return false;
+  if (lerWorkerUrl() && lerSessaoWorker()) {
+    renovandoNoClique = true;
+    notificarStatus();
+    try {
+      const novo = await renovarDrivePeloWorker();
+      if (novo?.t) {
+        gravarLS('driveToken', novo);
+        gravarLS('driveFalhouEm', 0);
+        await puxarSeMaisNovo({ aoAtualizar, forcar: true, tokenExplicito: novo.t });
+        return true;
+      }
+    } catch {} finally { renovandoNoClique = false; notificarStatus(); }
+  }
   if (!window.google?.accounts?.oauth2) return false;
   renovandoNoClique = true;
   notificarStatus();

@@ -26,7 +26,7 @@ import { coachSemanal, motorIA, rotuloCota } from '../ia.js';
 import { topo, esc, $, seg, aviso, abrirFolha, fecharFolha, ICONES, confirmar } from '../ui.js';
 import { chaveData, fmtData, fmtKcal, fmtMacro, fmtMg, fmtNum, lerNumero, somarDias, DIAS_CURTOS } from '../utils.js';
 
-const PERIODOS = [['7', '7 dias'], ['30', '30 dias'], ['90', '90 dias'], ['0', 'Tudo']];
+const PERIODOS = [['7', '1S'], ['30', '1M'], ['90', '3M'], ['180', '6M'], ['365', '1A'], ['0', 'Tudo']];
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 const f1 = (v) => fmtNum(Math.round(v * 10) / 10);
 const f2 = (v) => fmtNum(Math.round(v * 100) / 100);
@@ -87,10 +87,10 @@ export async function render(tela, opts = {}) {
         <div class="kpi"><b>${seq}</b><span>${seq === 1 ? 'dia seguido' : 'dias seguidos'}</span><small>registrando</small></div>
       </div>
       <div class="card" id="c-padroes" data-bloco="padroes" hidden></div>
-      ${cardPeso(tAtual, ritmo)}
+      ${cardPeso(tAtual, ritmo, dTend)}
       ${cardGasto()}
       <div class="card" id="c-checkins" data-bloco="checkins"></div>
-      <div class="card" data-bloco="semanas"><h2 style="margin-bottom:4px">Calorias por semana</h2>
+      <div class="card mf-card mf-kcal" data-bloco="semanas"><div class="mf-head"><h2><span class="mf-dot"></span>Calorias por semana</h2><span class="mf-badge-cor">${mm.n ? fk(mm.consumo.kcal) + ' kcal' : '—'}</span></div>
         <p class="mudo" style="margin:0 0 6px">Média dos dias com registro × meta (traço). Âmbar = mais de 10% acima.</p><div id="g-sem"></div></div>
       <div class="card" id="c-cal" data-bloco="calendario"></div>
       <div class="card" id="c-rel" data-bloco="relatorio"></div>
@@ -99,7 +99,7 @@ export async function render(tela, opts = {}) {
       ${cardMacros(mm)}
       <div class="card" id="c-lacuna" data-bloco="lacuna" hidden></div>
       <div class="card" id="c-orig" data-bloco="origem"></div>
-      <div class="card" data-bloco="composicao"><div class="card-tit"><h2>Composição corporal</h2>
+      <div class="card mf-card mf-comp" data-bloco="composicao"><div class="card-tit"><h2><span class="mf-dot"></span>Composição corporal</h2>
         <select id="s-prot" style="width:auto;min-height:44px">${Object.entries(PROTOCOLOS).map(([k, p]) => `<option value="${k}" ${k === protSel ? 'selected' : ''}>${esc(p.nome)}</option>`).join('')}</select></div>
         <div id="comp-resumo"></div><div id="g-dobra"></div><div id="g-comp" style="margin-top:10px"></div></div>
       <div class="card" data-bloco="circ"><div class="card-tit"><h2>Circunferências</h2>
@@ -127,23 +127,34 @@ export async function render(tela, opts = {}) {
           : '<p class="mudo" style="margin:0">Sem treinos nos últimos 7 dias. Toque em Abrir Treino para iniciar ou ver o mapa de fadiga.</p>'}`;
     }).catch(() => {});
 
-    // peso: pontos = pesagens; linha 2 = tendência nas mesmas datas
+    // peso: pontos = balança; linha 2 = tendência suavizada (MacroFactor roxo)
     graficoLinha($('#g-peso', tela), pP.map((p) => ({ data: p.data, y: p.kg })), {
-      unidade: 'kg', linha2: pP.map((p) => tendEm.get(p.data) ?? p.kg), rotulo2: 'tendência (sem oscilações de água)', alvo: estado.config.alvo?.peso ?? null,
+      unidade: 'kg', linha2: pP.map((p) => tendEm.get(p.data) ?? p.kg), rotulo2: 'tendência', alvo: estado.config.alvo?.peso ?? null,
+      cor: '#a78bfa', cor2: '#a78bfa',
     });
     graficoBarras($('#g-sem', tela), P.semanas(dP).map((s) => ({
       rotulo: dd5(s.inicio), y: s.kcal, meta: s.meta,
       dica: `Semana de ${fmtData(s.inicio)}: média ${fk(s.kcal)} kcal (meta ${fk(s.meta)}) · ${s.n} dia(s)`,
-    })), { unidade: 'kcal' });
+    })), { unidade: 'kcal', cor: '#1a8cff' });
     desenharCalendario(); desenharRelatorio(); desenharOrigem(n);
     grafComp(n); grafCirc(n);
     ligar(n);
   };
 
-  // ---------- Peso ----------
-  function cardPeso(tAtual, ritmo) {
+  // ---------- Peso (estilo MacroFactor) ----------
+  function deltaTendenciaDias(diasAtras) {
+    if (tend.length < 2) return null;
+    const corte = somarDias(hoje, -diasAtras);
+    const ult = tend.at(-1).y;
+    const ant = [...tend].reverse().find((p) => p.data <= corte);
+    return ant ? ult - ant.y : null;
+  }
+
+  function cardPeso(tAtual, ritmo, dTend) {
     const alvo = estado.config.alvo, perfil = estado.perfil;
     const ritmoPlan = perfil?.objetivo === 'manter' ? 0 : (perfil?.objetivo === 'ganhar' ? 1 : -1) * (perfil?.ritmo || 0);
+    const d3 = deltaTendenciaDias(3), d7 = deltaTendenciaDias(7), d30 = deltaTendenciaDias(30);
+    const pesoUlt = pesos.at(-1)?.kg ?? null;
     let blocoAlvo = '<button class="btn peq suave" data-alvo style="margin-top:10px">' + ic('target') + ' Definir peso-alvo</button>';
     if (alvo && tAtual != null) {
       const frac = P.fracaoAlvo(alvo.inicio.kg, tAtual, alvo.peso);
@@ -152,17 +163,29 @@ export async function render(tela, opts = {}) {
       blocoAlvo = `<div style="margin-top:12px"><div class="linha" style="justify-content:space-between">
           <span><b>Alvo: ${f1(alvo.peso)} kg</b> <span class="mudo">· início ${f1(alvo.inicio.kg)} kg em ${fmtData(alvo.inicio.data)}</span></span>
           <button class="btn peq suave" data-alvo>Editar</button></div>
-        <div class="progresso-alvo" role="progressbar" aria-valuenow="${Math.round(frac * 100)}" aria-valuemin="0" aria-valuemax="100"><div style="width:${frac * 100}%"></div></div>
+        <div class="progresso-alvo" role="progressbar" aria-valuenow="${Math.round(frac * 100)}" aria-valuemin="0" aria-valuemax="100"><div style="width:${frac * 100}%;background:#a78bfa"></div></div>
         <p class="mudo" style="margin:0">${Math.round(frac * 100)}% do caminho · ${pr?.atingido ? 'alvo atingido!' : `faltam ${f1(Math.abs(falta))} kg`}${
           pr && !pr.atingido ? ` · no ritmo atual, por volta de <b>${fmtData(pr.data)}</b> (${fmtNum(Math.round(pr.semanas))} semanas)` : ''}${
           !pr && Math.abs(falta) >= 0.05 ? ' · no ritmo atual o alvo ainda não se aproxima' : ''}</p></div>`;
     }
-    return `<div class="card" data-bloco="peso"><div class="card-tit"><h2>Peso</h2>${tAtual != null ? `<span class="num mudo">tendência <b style="color:var(--txt)">${f1(tAtual)} kg</b></span>` : ''}</div>
+    return `<div class="card mf-card mf-peso" data-bloco="peso">
+      <div class="mf-head">
+        <h2><span class="mf-dot"></span>Tendência de peso</h2>
+        ${dTend != null ? `<span class="mf-badge-cor">${sinal(dTend)} kg</span>` : ''}
+      </div>
+      ${tAtual != null ? `<div class="mf-kpis">
+        <span class="mf-big">${f1(tAtual)} kg</span>
+        ${pesoUlt != null ? `<span class="mf-sub">balança ${f1(pesoUlt)} kg</span>` : ''}
+      </div>` : ''}
       <div id="g-peso"></div>
-      ${ritmo != null ? `<div class="sub-num num"><span>Ritmo real (4 semanas): <b>${sinal(ritmo, f2)} kg/sem</b></span>
+      ${tAtual != null && (d3 != null || d7 != null || d30 != null) ? `<div class="mf-deltas">
+        <div class="mf-delta-item"><span>3 dias</span><b>${d3 != null ? sinal(d3) + ' kg' : '—'}</b></div>
+        <div class="mf-delta-item"><span>7 dias</span><b>${d7 != null ? sinal(d7) + ' kg' : '—'}</b></div>
+        <div class="mf-delta-item"><span>30 dias</span><b>${d30 != null ? sinal(d30) + ' kg' : '—'}</b></div>
+      </div>` : ''}
+      ${ritmo != null ? `<div class="sub-num num" style="margin-top:8px"><span>Ritmo real (4 sem.): <b>${sinal(ritmo, f2)} kg/sem</b></span>
         <span>Planejado: <b>${sinal(ritmoPlan, f2)} kg/sem</b></span></div>` : ''}
-      ${blocoAlvo}
-      <p class="mudo" style="margin-bottom:0">A tendência suaviza as oscilações diárias de água e sal (média exponencial, método do <i>The Hacker's Diet</i>). Pese-se de manhã, em jejum, de preferência todo dia.</p></div>`;
+      ${blocoAlvo}</div>`;
   }
 
   // ---------- Gasto real ----------
@@ -173,11 +196,10 @@ export async function render(tela, opts = {}) {
     if (!g) {
       const ini = somarDias(hoje, -27);
       const reg = dias.filter((d) => d.data >= ini).length, dPeso = P.noPeriodo(tend, 28, hoje).length;
-      return `<div class="card" data-bloco="gasto"><h2 style="margin-bottom:6px">Gasto real estimado</h2>
-        <p class="mudo" style="margin-top:0">Com 2 a 4 semanas de pesagens e alimentação registradas, o app calcula quanto você <b>realmente</b> gasta por dia
-        — cruzando o que comeu com a tendência do peso — e sugere a meta certa para o seu objetivo.</p>
-        <div class="sub-num num"><span>Dias com registro (28 d): <b>${reg}</b> de 14+</span><span>Dias de tendência de peso: <b>${dPeso}</b> de ${P.TDEE_MIN_DIAS}+</span></div>
-        <p class="mudo" style="margin-bottom:0">Pela fórmula (Mifflin-St Jeor × atividade), seu gasto seria <b>${fk(mc.tdee)} kcal</b>.</p></div>`;
+      return `<div class="card mf-card mf-gasto" data-bloco="gasto"><div class="mf-head"><h2><span class="mf-dot"></span>Gasto real (TDEE)</h2><span class="mf-badge-cor">estimativa</span></div>
+        <div class="mf-kpis"><span class="mf-big">${fk(mc.tdee)}</span><span class="mf-sub">kcal/dia (fórmula)</span></div>
+        <p class="mudo" style="margin-top:0">Com 2 a 4 semanas de pesagens e alimentação registradas, o app calcula quanto você <b>realmente</b> gasta por dia e ajusta a meta.</p>
+        <div class="sub-num num"><span>Dias com registro (28 d): <b>${reg}</b> de 14+</span><span>Tendência de peso: <b>${dPeso}</b> de ${P.TDEE_MIN_DIAS}+</span></div></div>`;
     }
     const sug = P.metaSugerida(g.tdee, mc.ajuste, mc.piso);
     const m = estado.metas;
@@ -185,8 +207,8 @@ export async function render(tela, opts = {}) {
     const emGramas = (m.modo === 'semana' ? m.semana : [m.base]).some((c) => c.macroModo !== 'pct');
     const dif = sug - atual;
     const obj = p.objetivo === 'perder' ? `perder ${f2(p.ritmo)} kg/semana` : p.objetivo === 'ganhar' ? `ganhar ${f2(p.ritmo)} kg/semana` : 'manter o peso';
-    return `<div class="card" data-bloco="gasto"><div class="card-tit"><h2>Gasto real estimado</h2><span class="selo ${g.confianca === 'alta' ? 'alta' : g.confianca === 'baixa' ? 'baixa' : ''}">confiança ${g.confianca}</span></div>
-      <p class="destaque num">${fk(g.tdee)} <span class="mudo" style="font-size:1rem;font-weight:500">kcal/dia</span></p>
+    return `<div class="card mf-card mf-gasto" data-bloco="gasto"><div class="mf-head"><h2><span class="mf-dot"></span>Gasto real (TDEE)</h2><span class="selo ${g.confianca === 'alta' ? 'alta' : g.confianca === 'baixa' ? 'baixa' : ''}">confiança ${g.confianca}</span></div>
+      <div class="mf-kpis"><span class="mf-big">${fk(g.tdee)}</span><span class="mf-sub">kcal/dia</span></div>
       <div class="sub-num num"><span>Comeu em média <b>${fk(g.mediaKcal)}</b></span><span>Tendência <b>${sinal(g.deltaKg, f2)} kg</b> em ${g.periodo} dias</span>
         <span>Fórmula previa <b>${fk(mc.tdee)}</b> (${sinal(g.tdee - mc.tdee, fk)})</span></div>
       <div class="nota" style="margin-top:10px">Para <b>${obj}</b>, a meta sugerida é <b class="num">${fk(sug)} kcal</b>
@@ -360,7 +382,7 @@ export async function render(tela, opts = {}) {
   function grafComp(n) {
     const l = P.noPeriodo(dobras, n, hoje).filter((r) => r.protocolo === protSel);
     const pers = protSel === 'personalizado';
-    graficoLinha($('#g-dobra', tela), l.map((r) => ({ data: r.data, y: pers ? r.soma : r.pct })), { unidade: pers ? 'mm' : '% gordura' });
+    graficoLinha($('#g-dobra', tela), l.map((r) => ({ data: r.data, y: pers ? r.soma : r.pct })), { unidade: pers ? 'mm' : '% gordura', cor: '#34d399', cor2: '#34d399' });
     const cm = l.filter((r) => r.mMagra != null && r.mGorda != null);
     if (pers) $('#g-comp', tela).innerHTML = '';
     else graficoEmpilhado($('#g-comp', tela), cm.map((r) => ({

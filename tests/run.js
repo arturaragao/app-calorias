@@ -1675,6 +1675,33 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
     await DB.db.replaceStore('workouts', [['c', { id: 'c' }]]);
     eq((await DB.db.getAll('workouts')).length, 1);
   });
+
+  t('v40: limparTextoCorrompido, graficoExercicioSVG interativo e sw.js sem cache opaco', async () => {
+    const { readFileSync } = await import('node:fs');
+    const TR = await import('../js/treino.js');
+    const TP = await import('../js/treino-pro.js');
+    eq(TR.limparTextoCorrompido('Peito e Tr铆ceps'), 'Peito e Tríceps');
+    eq(TR.limparTextoCorrompido('Costas e B铆ceps'), 'Costas e Bíceps');
+    eq(TR.limparTextoCorrompido('Peito e TrÃ­ceps'), 'Peito e Tríceps');
+    eq(TR.limparTextoCorrompido('SÃ©rie de GlÃºteo'), 'Série de Glúteo');
+    const hist = TP.historicoDetalhadoExercicio('supino-reto-barra', [{
+      id: 's1', nome: 'Peito e Tr铆ceps', data: '2026-12-10', inicioMs: 1000,
+      exercicios: [{ id: 'supino-reto-barra', series: [{ kg: 60, reps: 8, tipo: 'trabalho', feita: true }] }],
+    }]);
+    eq(hist[0].nome, 'Peito e Tríceps');
+    const svg = TP.graficoExercicioSVG([
+      { data: '2026-11-01', melhorVolumeSerie: 480 },
+      { data: '2026-12-01', melhorVolumeSerie: 560 },
+    ], 'melhorVolumeSerie', 'kg');
+    if (!svg.includes('data-i="0"') || !svg.includes('data-i="1"') || !svg.includes('tp-tip')) {
+      throw new Error('graficoExercicioSVG sem pontos/tooltip interativos');
+    }
+    const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+    if (!sw.includes("const VERSAO = 'v40'")) throw new Error('sw.js não está em v40');
+    if (sw.includes("calorias-midia-v1") || sw.includes("resp.type === 'opaque'")) {
+      throw new Error('sw.js ainda faz cache opaco pesado!');
+    }
+  });
 }
 
 // ---------- Resultado ----------

@@ -1044,7 +1044,26 @@ label.linha:has(> input[type=checkbox]) { min-height: 48px; }
   .topo { max-width: 1180px; margin: 0 auto; padding-left: 28px; padding-right: 28px; }
   .tela { max-width: 1180px; padding: 8px 28px 32px; }
   .folha { align-items: center; }
-  .folha .painel { max-width: 480px; border-radius: 20px; max-height: 88vh; }
+  .folha .painel { max-width: 740px; padding: 20px 26px 28px; border-radius: 20px; max-height: 88vh; }
+  .folha .hv-media-stage { max-height: 360px; }
+  .folha .hv-media-stage video.hv-demo-vid, .folha .hv-media-stage img.hv-demo-img { max-height: 340px; }
+
+  /* Corpo · Evolução (MacroFactor) em 2 colunas no computador */
+  #tela:has([data-bloco="peso"]) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    align-items: start;
+  }
+  #tela:has([data-bloco="peso"]) > .seg,
+  #tela:has([data-bloco="peso"]) > .kpis,
+  #tela:has([data-bloco="peso"]) > [data-bloco="padroes"],
+  #tela:has([data-bloco="peso"]) > [data-bloco="coach"],
+  #tela:has([data-bloco="peso"]) > [data-bloco="pdf"],
+  #tela:has([data-bloco="peso"]) > .organizar,
+  #tela:has([data-bloco="peso"]) > p.mudo,
+  #tela:has([data-bloco="peso"]) > .vazio { grid-column: 1 / -1; }
+  #tela:has([data-bloco="peso"]) > .card { margin-bottom: 0; }
 
   /* Diário em 2 colunas sem quebrar a ordem do Organizar */
   #tela:has([data-bloco="refeicoes"]) {
@@ -1151,3 +1170,40 @@ label.linha:has(> input[type=checkbox]) { min-height: 48px; }
   .nav-lbl-desk { display: inline; }
   .nav-lbl-mob { display: none; }
 }
+
+/* ---------- MacroFactor + Apple aesthetic (Corpo · Evolução) ---------- */
+.mf-card {
+  position: relative;
+  border-top: 3px solid var(--mf-cor, var(--acento));
+  border-radius: 16px;
+}
+.mf-peso { --mf-cor: #a78bfa; }
+.mf-gasto { --mf-cor: #fb923c; }
+.mf-kcal { --mf-cor: #1a8cff; }
+.mf-comp { --mf-cor: #34d399; }
+.mf-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.mf-head h2 { margin: 0; font-size: 1rem; font-weight: 700; color: var(--txt); }
+.mf-kpis { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin: 2px 0 8px; }
+.mf-kpis .mf-big { font-size: 1.55rem; font-weight: 700; line-height: 1.05; color: var(--mf-cor, var(--txt)); font-variant-numeric: tabular-nums; }
+.mf-kpis .mf-sub { font-size: 0.9rem; font-weight: 600; color: var(--txt2); font-variant-numeric: tabular-nums; }
+.mf-deltas {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px;
+  margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--borda);
+}
+.mf-delta-item {
+  display: flex; flex-direction: column; gap: 1px;
+  padding: 6px 8px; border-radius: 10px; background: var(--sup2);
+  font-variant-numeric: tabular-nums;
+}
+.mf-delta-item span { font-size: 11px; color: var(--txt2); font-weight: 600; }
+.mf-delta-item b { font-size: 13.5px; color: var(--txt); }
+.mf-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--mf-cor, var(--acento)); vertical-align: middle; }
+.mf-badge-cor {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
+  background: color-mix(in srgb, var(--mf-cor, var(--acento)) 18%, transparent);
+  color: var(--mf-cor, var(--acento));
+  font-variant-numeric: tabular-nums;
+}
+.mf-seg { display: flex; gap: 4px; flex-wrap: nowrap; overflow-x: auto; }
+.mf-seg button { min-width: 44px; flex: 1 0 auto; font-weight: 600; font-size: 13px; }

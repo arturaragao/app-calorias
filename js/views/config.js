@@ -13,6 +13,7 @@ import { uid, chaveData, fmtNum, fmtKcal, lerNumero, fmtData } from '../utils.js
 import { exportar, apagarTudo } from '../backup.js';
 import { cartaoDrive, ligarCartaoDrive, confirmarEImportar } from './drive-ui.js';
 import { lerChave, salvarChave, chaveValida, rotuloCota, lerPonte, salvarPonte, testarPonte, lerPerfilModelo, salvarPerfilModelo } from '../ia.js';
+import { lerWorkerUrl, salvarWorkerUrl, testarWorker } from '../worker-cli.js';
 import { limiteDiario, definirLimite, LIMITE_PADRAO } from '../ia-cota.js';
 import { localDisponivel } from '../ia-local.js';
 import { abrirTour } from './tour.js';
@@ -138,7 +139,15 @@ export async function render(tela) {
         </select></label>
         <div class="grade2"><button class="btn prim">Salvar ponte</button><button type="button" class="btn suave" data-testar-ponte>Testar conexão</button></div>
       </form>
-      <p class="mudo" id="ponte-status" style="margin:8px 0 0"></p></div></details></div>
+      <p class="mudo" id="ponte-status" style="margin:8px 0 0"></p></div></details>
+      <details class="cfg-det inner" style="margin-top:10px"><summary>Servidor Cloudflare (Drive permanente + IA compartilhada)</summary>
+      <div class="cfg-det-corpo">
+      <p class="mudo" style="margin:0 0 8px">Opcional: cole o endereço do Worker <code>dieta-api</code> para compartilhar <b>uma única chave do Gemini</b> entre você e a Juliana (sem precisar do PC ligado) e renovar o Google Drive automaticamente.</p>
+      <form id="f-worker" novalidate>
+        <label class="campo"><span>Endereço do Worker</span><input type="url" name="workerUrl" value="${esc(lerWorkerUrl())}" placeholder="https://dieta-api.seu-usuario.workers.dev" autocomplete="off"></label>
+        <div class="grade2"><button class="btn prim">Salvar Worker</button><button type="button" class="btn suave" data-testar-worker>Testar Worker</button></div>
+      </form>
+      <p class="mudo" id="worker-status" style="margin:8px 0 0"></p></div></details></div>
     <div class="card"><h2 style="margin-bottom:6px">Exportar diário (planilha)</h2>
       <p class="mudo" style="margin-top:0">Arquivo CSV que abre no Excel ou no Planilhas Google (separador “;”, vírgula decimal).</p>
       <div class="grade2"><button class="btn" data-csv="itens">Item por item</button><button class="btn" data-csv="totais">Totais por dia</button></div></div>
@@ -197,6 +206,24 @@ export async function render(tela) {
       st.textContent = `Conectado! Motores: ${(r.motores || []).join(', ') || 'nenhum'}${r.modelo ? ` · modelo padrão: ${r.modelo}` : ''}.`;
     } catch (err) {
       st.textContent = err.message || 'Falha ao conectar à ponte.';
+    }
+  };
+  $('#f-worker', tela).onsubmit = (e) => {
+    e.preventDefault();
+    const u = e.target.workerUrl.value.trim();
+    salvarWorkerUrl(u);
+    aviso(u ? 'Worker Cloudflare salvo neste aparelho.' : 'Worker Cloudflare desativado.');
+  };
+  $('[data-testar-worker]', tela).onclick = async () => {
+    const f = $('#f-worker', tela);
+    salvarWorkerUrl(f.workerUrl.value.trim());
+    const st = $('#worker-status', tela);
+    st.textContent = 'Testando Worker…';
+    try {
+      const r = await testarWorker();
+      st.textContent = `Conectado! IA compartilhada: ${r.ia ? 'ativa' : 'pendente'} · Drive permanente: ${r.drive ? 'ativo' : 'pendente'}.`;
+    } catch (err) {
+      st.textContent = err.message || 'Falha ao conectar ao Worker.';
     }
   };
 

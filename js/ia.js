@@ -6,6 +6,7 @@
 
 import { localDisponivel, promptLocal } from './ia-local.js';
 import { restantesHoje, registrarUso, limiteDiario } from './ia-cota.js';
+import { lerWorkerUrl, lerSessaoWorker, chamarGeminiPeloWorker } from './worker-cli.js';
 
 const CHAVE_LS = 'geminiChave', MODELO_LS = 'geminiModelo';
 const PONTE_URL_LS = 'ponteIaUrl', PONTE_TOKEN_LS = 'ponteIaToken', PONTE_MODO_LS = 'ponteIaModo';
@@ -242,14 +243,16 @@ async function chamar(partes, esquema, { preferirPrivada = false, permitirExtern
 
 /** API do Gemini: tenta os modelos em ordem (404 = próximo). Respeita o limite diário do app. */
 async function chamarGemini(partes, esquema) {
+  const usaWorker = !!(lerWorkerUrl() && lerSessaoWorker());
   const chave = lerChave();
-  if (!chave) throw new Error('Cadastre sua chave do Gemini primeiro (Ajustes › IA).');
+  if (!usaWorker && !chave) throw new Error('Cadastre sua chave do Gemini ou conecte o Worker Cloudflare (Configurações › IA).');
   if (!navigator.onLine) throw new Error('Sem internet: a IA precisa de conexão.');
-  if (restantesHoje() <= 0) throw new Error(`Limite diário do app atingido (${limiteDiario()} chamadas). Zera à meia-noite; dá para ajustar em Ajustes › IA.`);
-  const corpo = JSON.stringify({
+  if (restantesHoje() <= 0) throw new Error(`Limite diário do app atingido (${limiteDiario()} chamadas). Zera à meia-noite; dá para ajustar em Configurações › IA.`);
+  const payloadObj = {
     contents: [{ parts: partes }],
     generationConfig: { responseMimeType: 'application/json', responseSchema: esquema, temperature: 0.2 },
-  });
+  };
+  const corpo = JSON.stringify(payloadObj);
   const lembrado = ls(MODELO_LS);
   const baseOrdem = lerPerfilModelo() === 'rapido'
     ? ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-3-flash-preview']
@@ -258,13 +261,27 @@ async function chamarGemini(partes, esquema) {
     ? [lembrado, ...baseOrdem.filter((m) => m !== lembrado)]
     : baseOrdem;
   for (const modelo of ordem) {
-    let r;
-    try {
-      r = await fetch(URL_API(modelo), { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': chave }, body: corpo });
-    } catch { throw new Error('Não foi possível falar com o Gemini (rede).'); }
-    const j = await r.json().catch(() => ({}));
-    if (r.status === 404) continue;
-    if (!r.ok) throw new Error(mensagemErro(r.status, j?.error?.message));
+    let status = 0, j = {};
+    if (usaWorker) {
+      try {
+        const resp = await chamarGeminiPeloWorker(modelo, payloadObj);
+        if (!resp) throw new Error('Worker sem sessão.');
+        status = resp.status; j = resp.json || {};
+      } catch (e) {
+        if (!chave) throw new Error(e?.message || 'Não foi possível falar com o Worker Cloudflare.');
+        usaWorker && console.warn('Worker falhou; tentando chave local', e);
+      }
+    }
+    if (!status && chave) {
+      let r;
+      try {
+        r = await fetch(URL_API(modelo), { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': chave }, body: corpo });
+      } catch { throw new Error('Não foi possível falar com o Gemini (rede).'); }
+      status = r.status;
+      j = await r.json().catch(() => ({}));
+    }
+    if (status === 404) continue;
+    if (status < 200 || status >= 300) throw new Error(mensagemErro(status, j?.error?.message));
     registrarUso();
     ls(MODELO_LS, modelo);
     const txt = j?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';

@@ -1,5 +1,6 @@
 // auth.js — login Google obrigatório com allowlist por hash SHA-256 e conexão automática ao Google Drive individual.
 // Nenhum e-mail é armazenado em texto puro no repositório público.
+import { lerWorkerUrl, autenticarWorker, salvarSessaoWorker } from './worker-cli.js';
 
 export const SALT_AUTH = 'dieta-auth-v1:';
 export const HASHES_AUTORIZADOS = [
@@ -54,6 +55,7 @@ export function salvarSessaoAuth(sessao) {
 
 export function sairConta() {
   salvarSessaoAuth(null);
+  salvarSessaoWorker('', 0);
   try {
     localStorage.removeItem('driveToken');
     const drv = JSON.parse(localStorage.getItem('drive') || '{}');
@@ -124,6 +126,9 @@ export async function entrarComGoogle(clientId) {
     const drv = JSON.parse(localStorage.getItem('drive') || '{}');
     localStorage.setItem('drive', JSON.stringify({ ...drv, conectado: true, auto: true }));
   } catch {}
+  if (lerWorkerUrl()) {
+    try { await autenticarWorker({ accessToken }); } catch (e) { console.warn('Worker auth opcional falhou:', e?.message); }
+  }
   return { sessao, accessToken };
 }
 

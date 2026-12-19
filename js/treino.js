@@ -547,6 +547,11 @@ export function decodificarCsvBytes(buffer) {
 /** Corrige caracteres corrompidos/substituição comuns em nomes importados do Hevy (ex.: Bceps/Trceps). */
 export function limparTextoCorrompido(str) {
   return String(str || '')
+    .replace(/\u00C3\u00A1/g, 'á').replace(/\u00C3\u00A0/g, 'à').replace(/\u00C3\u00A2/g, 'â').replace(/\u00C3\u00A3/g, 'ã')
+    .replace(/\u00C3\u00A9/g, 'é').replace(/\u00C3\u00AA/g, 'ê').replace(/\u00C3\u00AD/g, 'í').replace(/\u00C3\u00B3/g, 'ó')
+    .replace(/\u00C3\u00B4/g, 'ô').replace(/\u00C3\u00B5/g, 'õ').replace(/\u00C3\u00BA/g, 'ú').replace(/\u00C3\u00A7/g, 'ç')
+    .replace(/\u00C3\u0081/g, 'Á').replace(/\u00C3\u0089/g, 'É').replace(/\u00C3\u008D/g, 'Í').replace(/\u00C3\u0093/g, 'Ó')
+    .replace(/\u00C3\u009A/g, 'Ú').replace(/\u00C3\u0087/g, 'Ç')
     .replace(/B[\uFFFD\u4E00-\u9FFF?]+ceps/gi, 'Bíceps')
     .replace(/Tr[\uFFFD\u4E00-\u9FFF?]+ceps/gi, 'Tríceps')
     .replace(/Gl[\uFFFD\u4E00-\u9FFF?]+teo/gi, 'Glúteo')

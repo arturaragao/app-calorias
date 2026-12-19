@@ -15,19 +15,21 @@ function arrastar(svg, fn) {
  * Barras com marca de meta por barra. barras: [{ rotulo, y, meta?, dica }].
  * Barra acima da meta em mais de 10% fica em âmbar.
  */
-export function graficoBarras(el, barras, { unidade = '' } = {}) {
+export function graficoBarras(el, barras, { unidade = '', cor = '' } = {}) {
   if (!barras.length) { el.innerHTML = '<p class="mudo">Sem registros no período.</p>'; return; }
   const W = 340, H = 170, ml = 36, mr = 8, mt = 10, mb = 22;
   const ymax = Math.max(...barras.map((b) => Math.max(b.y, b.meta || 0))) * 1.1 || 1;
   const bw = (W - ml - mr) / barras.length;
   const py = (v) => mt + (1 - v / ymax) * (H - mt - mb);
   const passo = Math.ceil(barras.length / 6);
+  const estiloBar = cor ? ` style="fill:${cor}"` : '';
   el.innerHTML = `<svg class="grafico" viewBox="0 0 ${W} ${H}" role="img" aria-label="Gráfico de barras">
     ${[0, ymax / 2, ymax / 1.1].map((v) => `<line x1="${ml}" x2="${W - mr}" y1="${py(v)}" y2="${py(v)}" class="grade"/>
       <text x="${ml - 4}" y="${py(v) + 3}" text-anchor="end">${fmtNum(Math.round(v))}</text>`).join('')}
     ${barras.map((b, i) => {
       const w = Math.min(bw * 0.7, 36), x = ml + i * bw + (bw - w) / 2;
-      return `<rect x="${x}" y="${py(b.y)}" width="${w}" height="${py(0) - py(b.y)}" rx="2" class="${b.meta && b.y > b.meta * 1.1 ? 'barra-acima' : 'barra'}" data-i="${i}"/>
+      const acima = b.meta && b.y > b.meta * 1.1;
+      return `<rect x="${x}" y="${py(b.y)}" width="${w}" height="${py(0) - py(b.y)}" rx="3" class="${acima ? 'barra-acima' : 'barra'}"${acima ? '' : estiloBar} data-i="${i}"/>
         ${b.meta ? `<line x1="${x - 2}" x2="${x + w + 2}" y1="${py(b.meta)}" y2="${py(b.meta)}" class="meta"/>` : ''}
         ${i % passo === 0 ? `<text x="${x + w / 2}" y="${H - 6}" text-anchor="middle">${escapeHtml(b.rotulo)}</text>` : ''}`;
     }).join('')}
@@ -45,7 +47,7 @@ export function graficoBarras(el, barras, { unidade = '' } = {}) {
  * pontos: [{ data: 'AAAA-MM-DD', y }] em ordem cronológica.
  * opcoes: { unidade, casas = 1, linha2: [y…] (ex.: média móvel, mesmo comprimento), rotulo2 }
  */
-export function graficoLinha(el, pontos, { unidade = '', casas = 1, linha2 = null, rotulo2 = '', alvo = null, rotuloAlvo = 'alvo' } = {}) {
+export function graficoLinha(el, pontos, { unidade = '', casas = 1, linha2 = null, rotulo2 = '', alvo = null, rotuloAlvo = 'alvo', cor = '', cor2 = '' } = {}) {
   if (pontos.length < 2) {
     el.innerHTML = `<p class="mudo">${pontos.length ? 'Registre mais um valor para ver o gráfico.' : 'Sem registros ainda.'}</p>`;
     return;
@@ -60,20 +62,32 @@ export function graficoLinha(el, pontos, { unidade = '', casas = 1, linha2 = nul
   const px = (t) => ml + ((t - x0) / (x1 - x0)) * (W - ml - mr);
   const py = (v) => mt + (1 - (v - ymin) / (ymax - ymin)) * (H - mt - mb);
   const caminho = (ys) => ys.map((y, i) => `${i ? 'L' : 'M'}${px(xs[i]).toFixed(1)},${py(y).toFixed(1)}`).join('');
+  const area = (ys) => `${caminho(ys)} L${px(xs.at(-1)).toFixed(1)},${(H - mb).toFixed(1)} L${px(xs[0]).toFixed(1)},${(H - mb).toFixed(1)} Z`;
   const r = (v) => fmtNum(Math.round(v * 10 ** casas) / 10 ** casas);
+  const corBase = cor || 'var(--acento)';
+  const corTend = cor2 || cor || 'var(--acento)';
+  const gradId = `lg-${Math.random().toString(36).slice(2, 8)}`;
+  const ysBase = linha2 || pontos.map((p) => p.y);
   el.innerHTML = `<svg class="grafico" viewBox="0 0 ${W} ${H}" role="img" aria-label="Gráfico de ${pontos.length} registros">
+    <defs>
+      <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="${corTend}" stop-opacity="0.28"/>
+        <stop offset="100%" stop-color="${corTend}" stop-opacity="0.01"/>
+      </linearGradient>
+    </defs>
     ${[ymin + pad, (ymin + ymax) / 2, ymax - pad].map((v) => `<line x1="${ml}" x2="${W - mr}" y1="${py(v)}" y2="${py(v)}" class="grade"/>
       <text x="${ml - 4}" y="${py(v) + 3}" text-anchor="end">${r(v)}</text>`).join('')}
     <text x="${ml}" y="${H - 6}">${fmtData(pontos[0].data).slice(0, 5)}</text>
     <text x="${W - mr}" y="${H - 6}" text-anchor="end">${fmtData(pontos.at(-1).data).slice(0, 5)}</text>
     ${alvo != null ? `<line x1="${ml}" x2="${W - mr}" y1="${py(alvo)}" y2="${py(alvo)}" class="alvo"/>
       <text x="${W - mr - 2}" y="${py(alvo) - 4}" text-anchor="end" class="alvo-t">${escapeHtml(rotuloAlvo)} ${r(alvo)}</text>` : ''}
-    ${linha2 ? `<path d="${caminho(linha2)}" class="l2"/>` : ''}
-    <path d="${caminho(pontos.map((p) => p.y))}" class="l1"/>
-    ${pontos.map((p, i) => `<circle cx="${px(xs[i])}" cy="${py(p.y)}" r="${pontos.length > 40 ? 2.2 : 3.5}" class="pt"/>`).join('')}
+    <path d="${area(ysBase)}" fill="url(#${gradId})"/>
+    ${linha2 ? `<path d="${caminho(linha2)}" class="l2" style="stroke:${corTend};stroke-width:2.6;stroke-dasharray:none;fill:none;opacity:.98"/>` : ''}
+    <path d="${caminho(pontos.map((p) => p.y))}" class="l1" style="stroke:${linha2 ? 'var(--txt2)' : corBase};${linha2 ? 'stroke-width:1.4;opacity:.62;' : 'stroke-width:2.4;'}"/>
+    ${pontos.map((p, i) => `<circle cx="${px(xs[i])}" cy="${py(p.y)}" r="${pontos.length > 40 ? 2 : 3.2}" class="pt" style="fill:${linha2 ? 'var(--txt2)' : corBase};stroke:none;${linha2 ? 'opacity:.78;' : ''}"/>`).join('')}
     <line class="cursor" y1="${mt}" y2="${H - mb}" visibility="hidden"/>
     <g class="dica" hidden><rect rx="6" height="22"/><text></text></g>
-  </svg>${linha2 ? `<p class="mudo legenda"><span class="sw1"></span> valores <span class="sw2"></span> ${escapeHtml(rotulo2)}</p>` : ''}`;
+  </svg>${linha2 ? `<p class="mudo legenda"><span class="sw1" style="background:var(--txt2);border-color:var(--txt2)"></span> balança <span class="sw2" style="background:${corTend};border-color:${corTend};border-top-style:solid"></span> ${escapeHtml(rotulo2)}</p>` : ''}`;
   const svg = el.querySelector('svg'), dica = svg.querySelector('.dica'), cursor = svg.querySelector('.cursor');
   arrastar(svg, (e) => {
     const b = svg.getBoundingClientRect();
