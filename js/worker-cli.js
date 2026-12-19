@@ -3,6 +3,7 @@
 
 const URL_LS = 'dietaWorkerUrl';
 const SESSAO_LS = 'dietaWorkerSessao';
+export const WORKER_URL_PADRAO = 'https://dieta-api.artur123452010.workers.dev';
 
 const ls = (k, v) => {
   try {
@@ -12,11 +13,15 @@ const ls = (k, v) => {
   } catch { return ''; }
 };
 
-export const lerWorkerUrl = () => ls(URL_LS).trim().replace(/\/+$/, '');
+export const lerWorkerUrl = () => {
+  const salvo = ls(URL_LS).trim();
+  if (salvo === 'off') return '';
+  return (salvo || WORKER_URL_PADRAO).replace(/\/+$/, '');
+};
 export const salvarWorkerUrl = (url) => {
   const limpa = String(url || '').trim().replace(/\/+$/, '');
+  if (!limpa) { ls(URL_LS, 'off'); ls(SESSAO_LS, ''); return; }
   ls(URL_LS, /^https?:\/\//i.test(limpa) ? limpa : '');
-  if (!limpa) ls(SESSAO_LS, '');
 };
 
 export function lerSessaoWorker() {

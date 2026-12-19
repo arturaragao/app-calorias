@@ -6,7 +6,7 @@ compatibility_date = "2025-10-01"
 # e preencha o id gerado abaixo antes de rodar npx wrangler deploy.
 [[kv_namespaces]]
 binding = "DIETA_KV"
-id = "SUBSTITUIR_PELO_ID_DO_KV"
+id = "f30263f46b034151a3eadf824ad3e94b"
 
 # Configure todos os segredos via Cloudflare (NUNCA coloque neste arquivo):
 # npx wrangler secret put ALLOWED_EMAILS

@@ -7,6 +7,7 @@ export const ACOES = [
   ['buscar', 'Buscar alimento', 'search', '#adicionar'],
   ['codigo', 'Código de barras', 'scan-barcode', '#adicionar?scan=1'],
   ['foto', 'Foto do prato', 'camera', '#adicionar?foto=1'],
+  ['rotulo', 'Ler rótulo', 'tag', '#adicionar?rotulo=1'],
   ['falar', 'Falar', 'mic', '#adicionar?falar=1'],
   ['rapida', 'Adição rápida', 'zap', '#diario?acao=rapida'],
   ['agua', 'Água', 'droplet', '#diario?acao=agua'],

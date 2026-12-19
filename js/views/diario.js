@@ -34,7 +34,7 @@ const diasDesdeUltima = () => import('./reg-dobras.js').then((m) => m.diasDesdeU
 const idadePerfil = (p) => (p.nascimento ? idadeEm(p.nascimento) : p.idade);
 
 let tela, dia, meta, fotosCont = {}, ignorarClique = false, alvoProtRef = 0, chips = {}, agoraRestante = null, anelAntes = null;
-let idsAntes = null, novos = new Set();
+let idsAntes = null, novos = new Set(), treinouNoDia = false;
 
 const fmtMicro = (v) => fmtNum(v >= 100 ? Math.round(v) : v >= 10 ? Math.round(v * 10) / 10 : Math.round(v * 100) / 100);
 
@@ -198,7 +198,7 @@ async function mudarDia(chave) {
 
 async function desenhar() {
   desenharTopo();
-  const [diaLido, peso, fotosLidas, dias, bk, ativos, agua, ontem, recentes] = await Promise.all([
+  const [diaLido, peso, fotosLidas, dias, bk, ativos, agua, ontem, recentes, workouts] = await Promise.all([
     lerDia(estado.dataAtual),
     pesoAtual(),
     contagemDoDia(estado.dataAtual).catch(() => ({})),
@@ -208,9 +208,11 @@ async function desenhar() {
     db.get('water', estado.dataAtual),
     lerDia(somarDias(estado.dataAtual, -1)),
     diariosRecentes(30).catch(() => []),
+    db.getAll('workouts').catch(() => []),
   ]);
   dia = diaLido;
-  meta = metaDoDia(estado.metas, estado.dataAtual, peso, { treino: ehTreino(dia) });
+  treinouNoDia = workouts.some(([, w]) => w && w.data === estado.dataAtual);
+  meta = metaDoDia(estado.metas, estado.dataAtual, peso, { treino: ehTreino(dia) || treinouNoDia });
   alvoProtRef = alvoProteinaRefeicao(peso);
   fotosCont = fotosLidas;
   const tot = totalDia(dia);
@@ -516,7 +518,6 @@ async function clique(e) {
   }
   if (e.target.closest('[data-agora-lancar]') && comboAgora) return lancarCombo(estado.dataAtual, comboAgora.refId, comboAgora.combo, desenhar);
   if (e.target.closest('[data-detalhe]')) return abrirDetalhe();
-  if (e.target.closest('[data-treino]')) return alternarTreino();
   if (e.target.closest('[data-nota]')) return folhaNota();
   const dr = e.target.closest('[data-drive]');
   if (dr) { dr.disabled = true; try { await enviarAgora(); dr.remove(); } catch (err) { aviso(err.message, { ms: 8000 }); dr.disabled = false; } return; }
@@ -699,22 +700,12 @@ function abrirDetalhe() {
 function faixaEtiquetas() {
   const tags = dia.tags || [];
   const extra = Number(estado.metas.treinoExtra) || 0;
+  const temTreino = tags.includes('treino') || treinouNoDia;
   const outros = tags.filter((t) => t !== 'treino').map((t) => ETIQUETAS.find(([id]) => id === t)?.[1] || t);
   return `<div class="etiquetas-dia" data-bloco="etiquetas">
-    <button class="chip-tog" data-treino aria-pressed="${tags.includes('treino')}">${ic('dumbbell', 'p')} Treino${extra && tags.includes('treino') ? ` +${fmtKcal(extra)} kcal` : ''}</button>
+    ${temTreino ? `<span class="chip">${ic('dumbbell', 'p')} Treino${extra ? ` +${fmtKcal(extra)} kcal` : ''}</span>` : ''}
     ${outros.map((r) => `<span class="chip">${esc(r)}</span>`).join('')}
     <button class="chip-tog" data-nota aria-label="Nota e etiquetas do dia">${dia.nota ? ic('notebook-pen', 'p') + ' ' + esc(dia.nota.slice(0, 28)) + (dia.nota.length > 28 ? '…' : '') : ic('notebook-pen', 'p') + ' Nota'}</button></div>`;
-}
-
-async function alternarTreino() {
-  const d = structuredClone(dia);
-  d.tags = d.tags || [];
-  if (d.tags.includes('treino')) d.tags = d.tags.filter((t) => t !== 'treino'); else d.tags.push('treino');
-  await gravarDia(d);
-  vibrar(10);
-  await desenhar();
-  const extra = Number(estado.metas.treinoExtra) || 0;
-  if (ehTreino(d) && !extra) aviso('Dia marcado como treino. Para a meta subir nesses dias, defina o extra em Metas.', { ms: 6000, acao: () => { location.hash = '#metas'; }, rotulo: 'Metas' });
 }
 
 function folhaNota() {

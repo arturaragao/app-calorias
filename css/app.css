@@ -1207,3 +1207,17 @@ label.linha:has(> input[type=checkbox]) { min-height: 48px; }
 }
 .mf-seg { display: flex; gap: 4px; flex-wrap: nowrap; overflow-x: auto; }
 .mf-seg button { min-width: 44px; flex: 1 0 auto; font-weight: 600; font-size: 13px; }
+
+/* ---------- Atalhos diretos fixos na aba Adicionar (Foto, Código, Falar, Rótulo) ---------- */
+.add-rapidas {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px;
+  margin: 10px 0 8px;
+}
+.add-rap-btn {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
+  min-height: 60px; padding: 8px 4px; border-radius: 12px;
+  border: 1px solid var(--borda); background: var(--sup); color: var(--txt);
+  font: inherit; font-size: 11.5px; font-weight: 600; text-align: center; cursor: pointer;
+}
+.add-rap-btn svg { width: 20px; height: 20px; color: var(--acento); }
+.add-rap-btn:active { background: var(--acento-suave); border-color: var(--acento); }

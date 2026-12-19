@@ -140,8 +140,8 @@ async function iniciar() {
   aplicarTema(estado.config.tema);
   window.addEventListener('offline', () => aviso('Sem internet: tudo funciona, exceto a consulta ao Open Food Facts.', { ms: 5000 }));
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => aplicarTema(estado.config.tema));
-  // "+" central (se existir em algum layout legado): segurar ou arrastar para cima abre as ações rápidas
-  const fabEl = $('.nav a.fab');
+  // "+" / "Adicionar" da barra: segurar ou arrastar para cima abre as ações rápidas (alimento, água, peso, foto, etc.)
+  const fabEl = $('.nav a[data-rota="adicionar"], .nav a.fab');
   if (fabEl) import('./views/acoes.js').then((m) => m.ligarBotaoMais(fabEl)).catch(() => {});
   // "Organizar" no fim de cada tela (ordem e visibilidade dos blocos)
   document.addEventListener('click', (e) => {

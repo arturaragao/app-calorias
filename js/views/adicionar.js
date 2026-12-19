@@ -49,13 +49,16 @@ export async function render(tela) {
       <button type="button" class="ico" data-scan aria-label="Ler código de barras com a câmera">${ICONES.codigo}</button></div>
       <div class="seg abas" role="tablist" style="margin:8px 0 0">${ABAS.map(([v, r]) =>
         `<button type="button" role="tab" data-bloco="aba-${v}" data-aba="${v}" aria-pressed="${v === estado.abaAdicionar}">${r}</button>`).join('')}</div></div>
+    <div class="add-rapidas" role="group" aria-label="Atalhos rápidos de registro">
+      <button type="button" class="add-rap-btn" data-bloco="foto" data-foto-ia>${ICONES.camera}<span>Foto do prato</span></button>
+      <button type="button" class="add-rap-btn" data-bloco="scan-rap" data-scan>${ICONES.codigo}<span>Código</span></button>
+      <button type="button" class="add-rap-btn" data-bloco="texto" data-texto-ia>${ic('mic')}<span>Falar/texto</span></button>
+      <button type="button" class="add-rap-btn" data-bloco="rotulo" data-rotulo>${ic('tag')}<span>Ler rótulo</span></button>
+    </div>
     <div class="acoes-rolar" role="group" aria-label="Outras formas de adicionar">
-      <button class="btn peq suave" data-bloco="foto" data-foto-ia>${ICONES.camera} Foto do prato</button>
-      <button class="btn peq suave" data-bloco="texto" data-texto-ia>${ic('mic')} Falar ou escrever</button>
       <button class="btn peq suave" data-bloco="cesta" data-cesta-iniciar>${ic('list-checks')} Vários de uma vez</button>
       <button class="btn peq suave" data-bloco="cardapio" data-cardapio-ia>${ic('clipboard-list')} Cardápio/receita</button>
       <button class="btn peq suave" data-bloco="salvas" data-salvas>${ic('star')} Refeições salvas</button>
-      <button class="btn peq suave" data-bloco="rotulo" data-rotulo>${ic('tag')} Ler rótulo</button>
       <button class="btn peq suave" data-bloco="novo" data-novo-alim>+ Novo alimento</button>
       <a class="btn peq suave" data-bloco="receita" href="#receita">+ Nova receita</a>
       <button class="btn peq" data-organizar="adicionar" aria-label="Organizar abas e atalhos">${ic('arrow-up-down')}</button></div>
@@ -192,7 +195,11 @@ export async function render(tela) {
     history.replaceState(null, '', '#adicionar');           // atalho do ícone: abre a foto do prato direto
     folhaFotoIA({ refId: estado.refeicaoAlvo, aoLancar: () => { location.hash = '#diario'; } });
   }
-  if (new URLSearchParams(location.hash.split('?')[1] || '').get('scan')) {
+  if (params.get('rotulo')) {
+    history.replaceState(null, '', '#adicionar');           // "+" › Ler rótulo
+    folhaRotulo({ aoSalvar: async (f) => { await recarregar(); abrir(f); } });
+  }
+  if (params.get('scan')) {
     history.replaceState(null, '', '#adicionar');           // atalho do ícone: abre o leitor direto
     abrirScanner({ aoAlimento: async (f) => { await recarregar(); abrir(f); } });
   }

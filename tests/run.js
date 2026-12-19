@@ -1697,10 +1697,14 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
       throw new Error('graficoExercicioSVG sem pontos/tooltip interativos');
     }
     const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-    if (!sw.includes("const VERSAO = 'v40'")) throw new Error('sw.js não está em v40');
+    if (!sw.includes("const VERSAO = 'v41'")) throw new Error('sw.js não está em v41');
     if (sw.includes("calorias-midia-v1") || sw.includes("resp.type === 'opaque'")) {
       throw new Error('sw.js ainda faz cache opaco pesado!');
     }
+    const appJs = readFileSync(new URL('../js/app.js', import.meta.url), 'utf8');
+    if (!appJs.includes('data-rota="adicionar"')) throw new Error('app.js não liga long-press no botão Adicionar');
+    const diarioJs = readFileSync(new URL('../js/views/diario.js', import.meta.url), 'utf8');
+    if (diarioJs.includes('data-treino')) throw new Error('diario.js ainda tem botão manual data-treino');
   });
 }
 
