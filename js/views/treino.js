@@ -16,6 +16,10 @@ import {
   gerarSugestaoTreino, resumoSessao, importarHevyCSV,
 } from '../treino.js';
 import { renderMapaMuscular } from '../mapa-muscular.js';
+import {
+  criarMesociclo, mesocicloStatus, avaliarFeedbackRP, historicoExercicio,
+  graficoExercicioSVG, avaliarForcaRelativa, gradeConsistenciaTreino,
+} from '../treino-pro.js';
 
 const CHAVE_ATIVO = 'treinoAtivo';
 const TIPOS_SERIE = ['trabalho', 'aquec', 'falha', 'drop'];
@@ -41,7 +45,7 @@ const gravarAtivo = (s) => {
 
 const equipsUsuario = () => (Array.isArray(estado.config.equipamentosCasa) && estado.config.equipamentosCasa.length
   ? estado.config.equipamentosCasa : EQUIPAMENTOS_PADRAO);
-const cfgTreino = () => ({ barraKg: 20, anilhas: [20, 15, 10, 5, 2.5, 1.25], descansoCompostoS: 90, descansoIsoladorS: 60, exerciciosCustom: [], ...(estado.config.treino || {}) });
+const cfgTreino = () => ({ barraKg: 20, anilhas: [20, 15, 10, 5, 2.5, 1.25], descansoCompostoS: 90, descansoIsoladorS: 60, exerciciosCustom: [], mesociclo: null, notasExercicios: {}, feedbacksRP: {}, ...(estado.config.treino || {}) });
 const catalogoAtual = () => montarCatalogo(cfgTreino().exerciciosCustom);
 
 async function carregarDados() {
@@ -102,6 +106,12 @@ function desenharHome() {
   const recentes = sessoesCache.slice(0, 6);
   const temAtivo = !!sessaoAtiva;
 
+  const meso = cfgTreino().mesociclo;
+  const mesoSt = meso ? mesocicloStatus(meso, chaveData()) : null;
+  const forca = avaliarForcaRelativa(sessoesCache, pesoRecente, estado.perfil?.sexo || 'M');
+  const consist = gradeConsistenciaTreino(sessoesCache, chaveData(), 12);
+  const colsHeat = Array.from({ length: 12 }, (_, w) => consist.dias.slice(w * 7, w * 7 + 7));
+
   telaEl.innerHTML = `<div class="tr-wrap">
     <div class="tr-head">
       <div>
@@ -111,6 +121,24 @@ function desenharHome() {
       <button type="button" class="tr-cta" data-iniciar-vazio>${ic('play', 'p')} ${temAtivo ? 'Continuar treino' : 'Iniciar treino'}</button>
     </div>
     ${htmlFaixaProjeto(pesoRecente)}
+
+    <section class="tp-card" aria-label="Mesociclo e autorregulação RP">
+      <div class="tp-card-h">
+        <h2>${mesoSt ? esc(meso.nome) : 'Mesociclo RP'}</h2>
+        ${mesoSt
+          ? `<span class="tp-badge ${mesoSt.ehDeload ? 'warn' : mesoSt.concluido ? 'ok' : ''}">${mesoSt.faseLabel}${mesoSt.rirAlvo ? ` · RIR ${mesoSt.rirAlvo}` : ''}</span>`
+          : `<button type="button" class="tr-cel-acao" data-editar-meso>Iniciar ciclo</button>`}
+      </div>
+      ${mesoSt ? `<div class="tp-meso-sems">${Array.from({ length: mesoSt.totalSemanas }, (_, i) => {
+        const w = i + 1;
+        const deload = w === mesoSt.totalSemanas;
+        const cls = mesoSt.concluido || w < mesoSt.semana ? 'passada' : !mesoSt.naoIniciado && w === mesoSt.semana ? 'atual' : '';
+        return `<span class="tp-sem ${deload ? 'deload' : ''} ${cls}">${deload ? 'Deload' : `S${w}`}</span>`;
+      }).join('')}</div>
+      <p class="mudo" style="margin:0;font-size:var(--fs-13)">${esc(mesoSt.dica)}</p>
+      <div style="display:flex;justify-content:flex-end"><button type="button" class="tr-link" data-editar-meso>Ajustar ciclo</button></div>`
+      : `<p class="mudo" style="margin:0;font-size:var(--fs-13)">Organize blocos de 3–6 semanas com RIR alvo progressivo, feedback pós-exercício (pump/fadiga/dor) e semana de Deload.</p>`}
+    </section>
 
     <section class="tr-resumo" aria-label="Resumo semanal de treino">
       <div class="tr-resumo-p">
@@ -144,6 +172,29 @@ function desenharHome() {
       <div class="tr-radar-lista">
         ${negl.map((n) => `<button type="button" class="tr-pilula" data-sub="${n.id}">${esc(n.curto)} · ${fmtKg(n.series7d)}/${n.mev} sér.</button>`).join('')}
       </div>
+    </section>` : ''}
+
+    <div class="tr-sec-h">
+      <h2>Consistência (12 semanas)</h2>
+      <span class="mudo">${consist.sequenciaSemanas} sem. seguidas</span>
+    </div>
+    <section class="tp-card" aria-label="Consistência das últimas 12 semanas">
+      <div class="tp-heat">${colsHeat.map((col) => `<div class="tp-heat-col">${col.map((d) => `<span class="tp-heat-cel ${d.treinos >= 2 ? 'n2' : d.treinos === 1 ? 'n1' : ''}" title="${fmtData(d.data)}: ${d.treinos} treino(s)"></span>`).join('')}</div>`).join('')}</div>
+      <small class="mudo">${consist.totalPeriodo} ${consist.totalPeriodo === 1 ? 'treino' : 'treinos'} nos últimos 84 dias.</small>
+    </section>
+
+    ${forca.levantamentos.length ? `<section class="tp-card" aria-label="Strength Score e níveis de força">
+      <div class="tp-score-topo">
+        <div class="tp-score-anel" style="--p:${forca.scoreGeral}"><b>${forca.scoreGeral}</b></div>
+        <div>
+          <b style="font-size:1.05rem;color:var(--txt)">Força geral: ${forca.nivelGeral}</b>
+          <div class="mudo" style="font-size:var(--fs-13)">Baseado no melhor 1RM ÷ seu peso atual (${fmtKg(pesoRecente)} kg).</div>
+        </div>
+      </div>
+      ${forca.levantamentos.map((l) => `<div class="tp-lift">
+        <div class="tp-lift-top"><b>${esc(l.nome)} · ${l.nivel}</b><span>${fmtKg(l.rm)} kg (${fmtNum(l.ratio)}×)</span></div>
+        <div class="tp-lift-bar"><i style="width:${l.score}%"></i></div>
+      </div>`).join('')}
     </section>` : ''}
 
     <div class="tr-sec-h">
@@ -212,6 +263,7 @@ function ligarEventosHome() {
     const sub = e.target.closest('[data-sub]');
     if (sub) return folhaSubmusculo(sub.dataset.sub);
     if (e.target.closest('[data-abrir-projeto]')) return folhaProjeto(desenharHome);
+    if (e.target.closest('[data-editar-meso]')) return folhaMesociclo();
     if (e.target.closest('[data-iniciar-vazio]')) return sessaoAtiva ? desenharSessao() : iniciarSessao({ nome: 'Treino livre', exercicios: [] });
     if (e.target.closest('[data-gerar-auto]')) return iniciarTreinoInteligente('auto');
     const irRot = e.target.closest('[data-iniciar-rotina]');
@@ -247,7 +299,12 @@ function iniciarPorRotina(rotinaId) {
     const faixa = item.faixaReps || def?.faixaReps || [8, 12];
     const sug = sugerirProximaCarga(item.id, sessoesCache, faixa);
     const ult = ultimaExecucao(item.id, sessoesCache);
-    const qtd = Math.max(1, Number(item.series) || 3);
+    const fb = cfgTreino().feedbacksRP?.[item.id];
+    const deltaRP = fb?.deltaSeries || 0;
+    const baseQtd = Math.max(1, Number(item.series) || 3);
+    const mesoRaw = cfgTreino().mesociclo ? mesocicloStatus(cfgTreino().mesociclo, chaveData()) : null;
+    const mesoSt = mesoRaw && !mesoRaw.concluido && !mesoRaw.naoIniciado ? mesoRaw : null;
+    const qtd = mesoSt?.ehDeload ? Math.max(1, Math.round(baseQtd * 0.5)) : Math.max(1, Math.min(8, baseQtd + deltaRP));
     const ultTrabalho = (ult?.exercicio?.series || []).filter((s) => s.tipo !== 'aquec');
     return {
       id: item.id,
@@ -256,7 +313,7 @@ function iniciarPorRotina(rotinaId) {
       descansoS: def?.descansoS || 90,
       series: Array.from({ length: qtd }, (_, i) => ({
         tipo: 'trabalho',
-        kg: sug?.kg ?? ultTrabalho[i]?.kg ?? 0,
+        kg: mesoSt?.ehDeload ? Math.round(((sug?.kg ?? ultTrabalho[i]?.kg ?? 0) * 0.75) * 2) / 2 : (sug?.kg ?? ultTrabalho[i]?.kg ?? 0),
         reps: sug?.reps ?? ultTrabalho[i]?.reps ?? faixa[0],
         rir: '',
         feita: false,
@@ -305,6 +362,11 @@ function desenharSessao() {
     if (e.target.closest('[data-finalizar]')) return finalizarSessao();
   };
 
+  const mesoRaw = cfgTreino().mesociclo ? mesocicloStatus(cfgTreino().mesociclo, chaveData()) : null;
+  const mesoSt = mesoRaw && !mesoRaw.concluido && !mesoRaw.naoIniciado ? mesoRaw : null;
+  const notasMap = cfgTreino().notasExercicios || {};
+  const fbMap = cfgTreino().feedbacksRP || {};
+
   telaEl.innerHTML = `<div class="tr-wrap${timerDescanso ? ' com-timer' : ''}">
     <div class="tr-ativa-bar">
       <div class="tr-ativa-stats">
@@ -312,7 +374,10 @@ function desenharSessao() {
         <div><b id="tr-vol">${fmtNum(volumeKg)} kg</b><span>volume</span></div>
         <div><b id="tr-ser">${seriesEfetivas}</b><span>séries</span></div>
       </div>
-      <button type="button" class="tr-btn-peq perigo" data-descartar aria-label="Descartar treino">${ic('trash-2', 'p')}</button>
+      <div style="display:flex;align-items:center;gap:6px">
+        ${mesoSt ? `<span class="tp-badge ${mesoSt.ehDeload ? 'warn' : ''}">${mesoSt.ehDeload ? 'Deload' : `RIR ${mesoSt.rirAlvo}`}</span>` : ''}
+        <button type="button" class="tr-btn-peq perigo" data-descartar aria-label="Descartar treino">${ic('trash-2', 'p')}</button>
+      </div>
     </div>
 
     ${sessaoAtiva.exercicios.map((ex, ei) => {
@@ -321,18 +386,25 @@ function desenharSessao() {
       const sug = sugerirProximaCarga(ex.id, sessoesCache, ex.faixaReps || def?.faixaReps || [8, 12]);
       const subs = Object.entries(def?.submusculos || {}).sort((a, b) => b[1] - a[1]).slice(0, 3);
       const usaBarra = def?.equipamentos?.includes('barra_olimpica');
+      const ss = ['A', 'B', 'C'].includes(ex.superserie) ? ex.superserie : '';
+      const notaFixa = notasMap[ex.id] || '';
+      const fbAtual = fbMap[ex.id];
       let numTrab = 0;
-      return `<section class="tr-ex" data-ex="${ei}">
+      return `<section class="tr-ex${ss ? ` ss-${ss}` : ''}" data-ex="${ei}">
         <div class="tr-ex-h">
           <div>
             <b>${esc(def?.nome || ex.nome)}</b>
-            ${subs.length ? `<div class="tr-ex-chips" style="margin-top:4px">${subs.map(([id, p]) => `<span class="tr-pilula ${p >= 0.8 ? 'salvia' : 'pedra'}">${esc(SUBMUSCULO_POR_ID[id]?.curto || id)}</span>`).join('')}</div>` : ''}
+            ${ss || subs.length ? `<div class="tr-ex-chips" style="margin-top:4px">${ss ? `<span class="tp-badge">Sup. ${ss}</span>` : ''}${subs.map(([id, p]) => `<span class="tr-pilula ${p >= 0.8 ? 'salvia' : 'pedra'}">${esc(SUBMUSCULO_POR_ID[id]?.curto || id)}</span>`).join('')}</div>` : ''}
           </div>
           <div class="tr-ex-acoes">
+            <button type="button" class="tp-ss-btn${ss ? ` ss-${ss}` : ''}" data-ss="${ei}" title="Agrupar supersérie" aria-label="Supersérie">${ss || 'SS'}</button>
+            <button type="button" class="tr-btn-peq ico-so" data-graf="${esc(ex.id)}" aria-label="Gráfico de evolução">${ic('chart-line', 'p')}</button>
+            <button type="button" class="tr-btn-peq ico-so" data-nota-ex="${esc(ex.id)}" aria-label="Nota fixa do exercício">${ic('notebook-pen', 'p')}</button>
             ${usaBarra ? `<button type="button" class="tr-btn-peq ico-so" data-anilhas="${ei}" aria-label="Calculadora de anilhas">${ic('disc', 'p')}</button>` : ''}
             <button type="button" class="tr-btn-peq ico-so" data-rem-ex="${ei}" aria-label="Remover exercício">${ic('x', 'p')}</button>
           </div>
         </div>
+        ${notaFixa ? `<div class="tp-nota-fixa">${esc(notaFixa)}</div>` : ''}
         ${sug ? `<div class="tr-ex-sug">${ic('sparkles', 'p')} ${esc(sug.motivo)}</div>` : ''}
         ${ult ? `<div class="tr-ex-ult">Última vez (${fmtData(ult.sessao.data)}): ${ult.exercicio.series.filter((s) => s.tipo !== 'aquec').slice(0, 4).map((s) => `${fmtKg(s.kg)}×${s.reps}`).join(' · ')}</div>` : ''}
 
@@ -346,7 +418,7 @@ function desenharSessao() {
               <button type="button" class="tr-ser-tipo ${tipoSeguro}" data-tipo="${ei}:${si}" title="${TIPO_NOME[tipoSeguro]}" aria-label="Tipo da série: ${TIPO_NOME[tipoSeguro]}">${lbl}</button>
               <input class="tr-inp" type="text" inputmode="decimal" value="${s.kg === '' || s.kg == null ? '' : fmtKg(s.kg)}" data-campo="kg:${ei}:${si}" aria-label="Carga em kg">
               <input class="tr-inp" type="text" inputmode="numeric" value="${s.reps === '' || s.reps == null ? '' : esc(String(s.reps))}" data-campo="reps:${ei}:${si}" aria-label="Repetições">
-              <input class="tr-inp" type="text" inputmode="numeric" placeholder="—" value="${s.rir === '' || s.rir == null ? '' : esc(String(s.rir))}" data-campo="rir:${ei}:${si}" aria-label="RIR (repetições na reserva)">
+              <input class="tr-inp" type="text" inputmode="numeric" placeholder="${mesoSt?.rirAlvo ? esc(mesoSt.rirAlvo) : '—'}" value="${s.rir === '' || s.rir == null ? '' : esc(String(s.rir))}" data-campo="rir:${ei}:${si}" aria-label="RIR (repetições na reserva)">
               <button type="button" class="tr-chk${s.feita ? ' on' : ''}" data-chk="${ei}:${si}" aria-pressed="${!!s.feita}" aria-label="Concluir série">${ic('check', 'p')}</button>
             </div>`;
           }).join('')}
@@ -355,6 +427,7 @@ function desenharSessao() {
         <div class="tr-ex-rodape">
           <button type="button" class="tr-btn-peq" data-add-ser="${ei}">${ic('plus', 'p')} Série</button>
           ${ex.series.length > 1 ? `<button type="button" class="tr-btn-peq" data-rem-ser="${ei}">${ic('minus', 'p')} Última</button>` : ''}
+          <button type="button" class="tr-btn-peq" data-rp="${esc(ex.id)}">${ic('activity', 'p')} ${fbAtual ? `RP: ${esc(fbAtual.acao)}` : 'Feedback RP'}</button>
         </div>
       </section>`;
     }).join('')}
@@ -485,6 +558,21 @@ function ligarEventosSessao() {
       const kg = Number(ex.series.find((s) => Number(s.kg) > 0)?.kg) || 60;
       return folhaAnilhas(kg);
     }
+    const ssBtn = e.target.closest('[data-ss]');
+    if (ssBtn) {
+      const ex = sessaoAtiva.exercicios[Number(ssBtn.dataset.ss)];
+      if (!ex) return;
+      const ord = ['', 'A', 'B', 'C'];
+      ex.superserie = ord[(ord.indexOf(ex.superserie || '') + 1) % ord.length];
+      gravarAtivo(sessaoAtiva);
+      return desenharSessao();
+    }
+    const grBtn = e.target.closest('[data-graf]');
+    if (grBtn) return folhaGraficoExercicio(grBtn.dataset.graf);
+    const ntBtn = e.target.closest('[data-nota-ex]');
+    if (ntBtn) return folhaNotaExercicio(ntBtn.dataset.notaEx);
+    const rpBtn = e.target.closest('[data-rp]');
+    if (rpBtn) return folhaFeedbackRP(rpBtn.dataset.rp);
     if (e.target.closest('[data-add-ex]')) return folhaSeletorExercicio({ modo: 'sessao' });
     if (e.target.closest('[data-finalizar]')) return finalizarSessao();
     if (e.target.closest('[data-descartar]')) {
@@ -811,6 +899,7 @@ function folhaDetalheSessao(id) {
       nome: s.nome,
       exercicios: (s.exercicios || []).map((e) => ({
         id: e.id, nome: e.nome, faixaReps: e.faixaReps || [8, 12], descansoS: 90,
+        ...(e.superserie ? { superserie: e.superserie } : {}),
         series: (e.series || []).map((x) => ({ ...x, feita: false })),
       })),
     });
@@ -850,5 +939,140 @@ function folhaImportarHevy() {
     fecharFolha();
     desenharHome();
     aviso(`${res.sessoes.length} ${res.sessoes.length === 1 ? 'treino importado' : 'treinos importados'} do Hevy.`);
+  };
+}
+
+// ---------- Folhas PRO (Mesociclo RP, Gráfico 1RM/Volume, Nota fixa, Feedback RP) ----------
+
+function folhaMesociclo() {
+  const atual = cfgTreino().mesociclo;
+  const p = abrirFolha(atual ? 'Ajustar mesociclo RP' : 'Novo mesociclo RP', `
+    <p class="mudo" style="margin-top:0">O app ajusta automaticamente o RIR alvo semana a semana e entra em Deload na última semana (corte de ~50% nas séries e ~25% na carga).</p>
+    <div class="tr-campo-linha"><label for="ms-nome">Nome do ciclo</label><input id="ms-nome" type="text" value="${esc(atual?.nome || 'Hipertrofia Casa')}"></div>
+    <div class="tr-grid-2">
+      <div class="tr-campo-linha"><label for="ms-sem">Semanas de acúmulo</label>
+        <select id="ms-sem">${[3, 4, 5, 6].map((n) => `<option value="${n}" ${(atual?.semanasAcumulo || 4) === n ? 'selected' : ''}>${n} sem. + 1 deload</option>`).join('')}</select>
+      </div>
+      <div class="tr-campo-linha"><label for="ms-ini">Data de início</label><input id="ms-ini" type="date" value="${esc(atual?.inicio || chaveData())}"></div>
+    </div>
+    <button type="button" class="tr-btn-largo forte" data-salvar-ms>Salvar mesociclo</button>
+    ${atual ? '<button type="button" class="tr-btn-largo perigo" style="margin-top:8px" data-encerrar-ms>Encerrar mesociclo</button>' : ''}`);
+  $('[data-salvar-ms]', p).onclick = async () => {
+    const cfg = cfgTreino();
+    estado.config.treino = {
+      ...cfg,
+      mesociclo: criarMesociclo({
+        nome: $('#ms-nome', p).value.trim() || 'Mesociclo atual',
+        semanasAcumulo: Number($('#ms-sem', p).value) || 4,
+        inicio: $('#ms-ini', p).value || chaveData(),
+      }),
+    };
+    await salvarConfig();
+    fecharFolha();
+    aviso('Mesociclo atualizado.');
+    desenharHome();
+  };
+  const enc = $('[data-encerrar-ms]', p);
+  if (enc) enc.onclick = async () => {
+    const cfg = cfgTreino();
+    estado.config.treino = { ...cfg, mesociclo: null };
+    await salvarConfig();
+    fecharFolha();
+    aviso('Mesociclo encerrado.');
+    desenharHome();
+  };
+}
+
+function folhaGraficoExercicio(exId) {
+  const def = buscarExercicio(exId, catalogoAtual());
+  const pontos = historicoExercicio(exId, sessoesCache);
+  let metrica = 'melhor1RM';
+  const p = abrirFolha(def?.nome || 'Evolução', `
+    <div class="nt-tabs" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:8px" id="gr-tabs">
+      <button type="button" data-met="melhor1RM" aria-selected="true">1RM est.</button>
+      <button type="button" data-met="maiorCarga" aria-selected="false">Carga máx.</button>
+      <button type="button" data-met="volume" aria-selected="false">Volume</button>
+    </div>
+    <div id="gr-svg"></div>
+    <div class="tr-grupo" id="gr-hist" style="max-height:34vh;overflow:auto;margin-top:8px"></div>`);
+  const pintar = () => {
+    $('#gr-svg', p).innerHTML = graficoExercicioSVG(pontos, metrica, 'kg');
+    $('#gr-hist', p).innerHTML = pontos.length
+      ? [...pontos].reverse().slice(0, 8).map((pt) => `<div class="tr-cel sem-ic">
+          <span class="tr-cel-txt"><b>${fmtData(pt.data)}</b><small>Melhor série: ${esc(pt.melhorSerie || '—')}</small></span>
+          <span class="tr-cel-fim">${fmtNum(pt[metrica])} kg</span>
+        </div>`).join('')
+      : '<div class="tr-vazio">Conclua este exercício em 1 ou mais sessões para acompanhar a curva de evolução.</div>';
+  };
+  pintar();
+  $('#gr-tabs', p).onclick = (e) => {
+    const b = e.target.closest('[data-met]');
+    if (!b) return;
+    metrica = b.dataset.met;
+    p.querySelectorAll('[data-met]').forEach((x) => x.setAttribute('aria-selected', x === b));
+    pintar();
+  };
+}
+
+function folhaNotaExercicio(exId) {
+  const def = buscarExercicio(exId, catalogoAtual());
+  const atual = cfgTreino().notasExercicios?.[exId] || '';
+  const p = abrirFolha(`Nota fixa · ${def?.nome || 'Exercício'}`, `
+    <p class="mudo" style="margin-top:0">Fica sempre visível quando você abrir este exercício (ex.: furo do banco, pegada, altura do rack).</p>
+    <div class="tr-campo-linha"><textarea id="ne-txt" rows="3" maxlength="200" style="min-height:84px;border:1px solid var(--borda);border-radius:10px;background:var(--bg);color:var(--txt);padding:10px;font-size:1rem">${esc(atual)}</textarea></div>
+    <button type="button" class="tr-btn-largo forte" data-salvar-ne>Salvar nota</button>`);
+  $('[data-salvar-ne]', p).onclick = async () => {
+    const cfg = cfgTreino();
+    const notas = { ...(cfg.notasExercicios || {}) };
+    const txt = $('#ne-txt', p).value.trim();
+    if (txt) notas[exId] = txt; else delete notas[exId];
+    estado.config.treino = { ...cfg, notasExercicios: notas };
+    await salvarConfig();
+    fecharFolha();
+    aviso('Nota atualizada.');
+    desenharSessao();
+  };
+}
+
+function folhaFeedbackRP(exId) {
+  const def = buscarExercicio(exId, catalogoAtual());
+  const salvo = cfgTreino().feedbacksRP?.[exId] || { pump: 2, dorMuscular: 2, dorArticular: 1, esforco: 2 };
+  const st = { pump: salvo.pump || 2, dorMuscular: salvo.dorMuscular || 2, dorArticular: salvo.dorArticular || 1, esforco: salvo.esforco || 2 };
+  const p = abrirFolha(`Feedback RP · ${def?.nome || 'Exercício'}`, `
+    <p class="mudo" style="margin-top:0">O app ajusta automaticamente o número de séries deste exercício na próxima sessão da ficha.</p>
+    <div id="rp-rows"></div>
+    <div id="rp-res"></div>
+    <button type="button" class="tr-btn-largo forte" style="margin-top:12px" data-salvar-rp>Aplicar para próxima semana</button>`);
+  const GRUPOS = [
+    ['pump', 'Pump', ['Baixo', 'Bom', 'Forte']],
+    ['dorMuscular', 'Dor musc.', ['Zero', 'No ponto', 'Muita']],
+    ['dorArticular', 'Articulação', ['Zero', 'Leve', 'Alta']],
+    ['esforco', 'Esforço', ['Fácil', 'Certo', 'Limite']],
+  ];
+  const pintar = () => {
+    $('#rp-rows', p).innerHTML = GRUPOS.map(([k, rot, op]) => `<div class="tp-rp-row">
+      <b>${rot}</b>
+      ${op.map((label, i) => `<button type="button" data-rp-k="${k}" data-rp-v="${i + 1}" aria-pressed="${st[k] === i + 1}">${label}</button>`).join('')}
+    </div>`).join('');
+    const av = avaliarFeedbackRP(st);
+    $('#rp-res', p).innerHTML = `<div class="tp-rp-res ${av.acao}"><b>${av.deltaSeries > 0 ? '+1 série' : av.deltaSeries < 0 ? '−1 série' : 'Manter séries'}:</b> ${esc(av.resumo)}</div>`;
+  };
+  pintar();
+  $('#rp-rows', p).onclick = (e) => {
+    const b = e.target.closest('[data-rp-k]');
+    if (!b) return;
+    st[b.dataset.rpK] = Number(b.dataset.rpV);
+    pintar();
+  };
+  $('[data-salvar-rp]', p).onclick = async () => {
+    const av = avaliarFeedbackRP(st);
+    const cfg = cfgTreino();
+    const fbs = { ...(cfg.feedbacksRP || {}) };
+    fbs[exId] = { ...st, ...av, em: chaveData() };
+    estado.config.treino = { ...cfg, feedbacksRP: fbs };
+    await salvarConfig();
+    fecharFolha();
+    aviso(`Feedback RP salvo (${av.deltaSeries > 0 ? '+1 série' : av.deltaSeries < 0 ? '−1 série' : 'manter'}).`);
+    desenharSessao();
   };
 }

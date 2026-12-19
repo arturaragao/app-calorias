@@ -27,6 +27,9 @@ export const CONFIG_PADRAO = {
     descansoCompostoS: 90,
     descansoIsoladorS: 60,
     exerciciosCustom: [],
+    mesociclo: null,
+    notasExercicios: {},
+    feedbacksRP: {},
   },
   projeto: null,
   porcoesAprendidas: {},
@@ -40,7 +43,12 @@ export async function carregarEstado() {
   estado.config = {
     ...CONFIG_PADRAO,
     ...salvo,
-    treino: { ...CONFIG_PADRAO.treino, ...(salvo.treino || {}) },
+    treino: {
+      ...CONFIG_PADRAO.treino,
+      ...(salvo.treino || {}),
+      notasExercicios: { ...(salvo.treino?.notasExercicios || {}) },
+      feedbacksRP: { ...(salvo.treino?.feedbacksRP || {}) },
+    },
     porcoesAprendidas: { ...(salvo.porcoesAprendidas || {}) },
     ponteIA: { ...CONFIG_PADRAO.ponteIA, ...(salvo.ponteIA || {}) },
   };

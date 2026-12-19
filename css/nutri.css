@@ -107,3 +107,35 @@
   .nt-macros { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .nt-acoes-linha { grid-template-columns: 1fr; }
 }
+
+/* ---------- Razões clínicas e Oráculo de Nutrientes (estilo Cronometer Gold) ---------- */
+.nt-razao { padding: 10px 14px; position: relative; display: flex; flex-direction: column; gap: 5px; }
+.nt-razao + .nt-razao::before { content: ""; position: absolute; top: 0; left: 14px; right: 0; border-top: .5px solid var(--borda); }
+.nt-razao-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: var(--fs-13); }
+.nt-razao-top b { color: var(--txt); }
+.nt-razao-top span { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--txt); }
+.nt-dial {
+  position: relative; height: 9px; border-radius: 999px; background: var(--sup2); overflow: visible;
+}
+.nt-dial-zona {
+  position: absolute; top: 0; bottom: 0; border-radius: 999px;
+  background: color-mix(in srgb, #16a34a 35%, transparent);
+}
+.nt-dial-ponto {
+  position: absolute; top: 50%; width: 13px; height: 13px; border-radius: 50%;
+  transform: translate(-50%, -50%); background: var(--txt); border: 2px solid var(--sup);
+  box-shadow: 0 1px 3px rgb(0 0 0 / .28);
+}
+.nt-dial-ponto.ok { background: #16a34a; }
+.nt-dial-ponto.perto { background: #d97706; }
+.nt-dial-ponto.baixo { background: #dc2626; }
+.nt-razao small { font-size: var(--fs-12); color: var(--txt2); }
+
+.nt-oraculo-item {
+  padding: 11px 14px; position: relative; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.nt-oraculo-item + .nt-oraculo-item::before { content: ""; position: absolute; top: 0; left: 14px; right: 0; border-top: .5px solid var(--borda); }
+.nt-oraculo-info { flex: 1; min-width: 0; }
+.nt-oraculo-info b { display: block; font-size: var(--fs-14); color: var(--txt); }
+.nt-oraculo-info small { display: block; font-size: var(--fs-12); color: var(--txt2); margin-top: 2px; }
+.nt-oraculo-acoes { display: flex; gap: 5px; flex: none; }

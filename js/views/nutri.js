@@ -15,6 +15,7 @@ import { refeicaoPeloHorario } from './sugestao.js';
 import {
   CATEGORIAS_DESPENSA, STATUS_DESPENSA, STATUS_ROTULO, proximoStatus, inferirCategoriaDespensa,
   analisarSaudePeriodo, sugerirComprasInteligentes, sugerirRefeicoesDespensa,
+  calcularRazoesClinicas, oraculoNutrientes,
 } from '../nutri-plus.js';
 
 const ABAS = [
@@ -263,6 +264,31 @@ function renderSaude() {
       ${a.dicas.map((d) => `<p>• ${esc(d)}</p>`).join('')}
     </section>
 
+    <div class="tr-sec-h"><h2>Razões nutricionais</h2><span class="mudo">Faixa ótima</span></div>
+    <div class="tr-grupo">
+      ${calcularRazoesClinicas(a).map((rz) => `<div class="nt-razao">
+        <div class="nt-razao-top"><b>${esc(rz.nome)}</b><span>${rz.valor != null ? `${fmtNum(rz.valor)}${rz.sufixo}` : '—'}</span></div>
+        <div class="nt-dial"><span class="nt-dial-zona" style="left:${rz.faixaIni}%;width:${rz.faixaFim - rz.faixaIni}%"></span>${rz.valor != null ? `<span class="nt-dial-ponto ${rz.status}" style="left:${rz.pct}%"></span>` : ''}</div>
+        <small>${esc(rz.otimoTxt)}</small>
+      </div>`).join('')}
+    </div>
+
+    ${(() => {
+      const orac = oraculoNutrientes(a.lacunas, baseAlim, { n: 5 });
+      if (!orac.length) return '';
+      return `<div class="tr-sec-h"><h2>Oráculo de nutrientes</h2><span class="mudo">Resolve várias lacunas</span></div>
+      <div class="tr-grupo">${orac.map((o) => `<div class="nt-oraculo-item">
+        <div class="nt-oraculo-info">
+          <b>${esc(o.nome.split(',').slice(0, 2).join(','))}</b>
+          <small>${o.kcal100} kcal/100 g · ${o.coberturas.map((c) => `${esc(c.nome.replace(/\s*\(.*\)/, '').replace(/^Vitamina /, 'Vit. '))} +${c.pct100g}%`).join(' · ')}</small>
+        </div>
+        <div class="nt-oraculo-acoes">
+          <button type="button" class="tr-cel-acao" data-add-sug="${esc(o.id)}">+ Lista</button>
+          <button type="button" class="tr-cel-acao" data-lancar-orac="${esc(o.id)}">100 g</button>
+        </div>
+      </div>`).join('')}</div>`;
+    })()}
+
     <div class="tr-sec-h"><h2>Micronutrientes (média vs DRI)</h2></div>
     ${a.cobertura < 0.3 ? `<p class="mudo" style="margin:0 4px;font-size:var(--fs-13)">Cobertura baixa de micronutrientes neste período — use alimentos da base TACO/TBCA para preencher as vitaminas e minerais.</p>` : ''}
     <div class="tr-grupo">
@@ -362,10 +388,31 @@ function ligarEventos() {
     if (adS) {
       const f = baseAlim.find((x) => x.id === adS.dataset.addSug);
       if (!f) return;
-      const novo = { id: `p-${uid()}`, nome: f.nome.split(',')[0].trim(), foodId: f.id, categoria: inferirCategoriaDespensa(f.nome, f.grupo), status: 'acabando', validade: '' };
-      await db.put('pantry', novo.id, novo);
+      const nomeCurto = f.nome.split(',')[0].trim();
+      const existente = itensDespensa.find((x) => x.foodId === f.id || normalizar(x.nome) === normalizar(nomeCurto));
+      if (existente) {
+        existente.status = 'acabando';
+        await db.put('pantry', existente.id, existente);
+        aviso(`${existente.nome} já estava na despensa — marcado como Acabando.`);
+      } else {
+        const novo = { id: `p-${uid()}`, nome: nomeCurto, foodId: f.id, categoria: inferirCategoriaDespensa(f.nome, f.grupo), status: 'acabando', validade: '' };
+        await db.put('pantry', novo.id, novo);
+        aviso(`${novo.nome} adicionado à lista/despensa.`);
+      }
       await carregarDespensa();
-      aviso(`${novo.nome} adicionado à lista/despensa.`);
+      return desenhar();
+    }
+    const lcO = e.target.closest('[data-lancar-orac]');
+    if (lcO) {
+      const f = baseAlim.find((x) => x.id === lcO.dataset.lancarOrac);
+      if (!f) return;
+      const hoje = chaveData();
+      const refId = refeicaoPeloHorario();
+      const nomeRef = estado.config.refeicoes.find((r) => r.id === refId)?.nome || 'Refeição';
+      const antes = await lerDia(hoje);
+      await gravarDia(adicionarItem(antes, refId, nomeRef, criarItem(f, 100)));
+      await calcularSaude(periodoSaude);
+      aviso(`100 g de ${f.nome.split(',')[0]} lançado em ${nomeRef}.`, { acao: async () => { await gravarDia(antes); await calcularSaude(periodoSaude); desenhar(); } });
       return desenhar();
     }
     if (e.target.closest('[data-copiar-lista]')) {

@@ -1,6 +1,18 @@
 # PROGRESSO
 
-**Etapa atual:** v30 publicada (todas as ondas concluídas: Kit UI v3 global, Aba Treino completa, Nutrição 2.0, Projetos Integrados, Avaliação Muscular por Foto e Ponte Privada de IA). Pendente só o backup no Drive (ID OAuth).
+**Etapa atual:** v31 publicada (Edição PRO: RP Hypertrophy, Hevy Pro, Strength Score, Consistência 12 semanas e Cronometer Gold). Pendente só o backup no Drive (ID OAuth).
+
+**Edição PRO — RP Hypertrophy + Hevy Pro + Strength Score + Cronometer Gold (v31, 2026-12-19)**
+- **Treino PRO (`js/treino-pro.js`, `js/views/treino.js`, `css/treino.css`):**
+  - **Mesociclo RP:** blocos de 3–6 semanas com RIR alvo progressivo (`3 → 2 → 1 → 0–1`), semana final de **Deload** automático (~50% séries e ~75% carga) e encerramento limpo ao concluir (sem ficar preso em deload).
+  - **Autorregulação pós-exercício (RP):** feedback rápido (`Pump`, `Dor muscular`, `Articulação`, `Esforço`) ajustando séries automaticamente na semana seguinte (bloqueia aumento com dor articular leve).
+  - **Hevy Pro:** **superséries (`A/B/C`)** com barras laterais coloridas, **notas fixadas por exercício** (ex.: ajuste do banco/rack) e **gráfico SVG histórico** (`1RM est.`, `Carga máx.`, `Volume`).
+  - **Strength Score & Consistência:** pontuação geral 0–100 + níveis (*Iniciante → Elite*) nos 6 grandes levantamentos pela razão `1RM ÷ peso corporal`, e heatmap compacto de 12 semanas com sequência semanal.
+  - Contraste reforçado e suporte completo a `@media (prefers-color-scheme: dark)` para o tema padrão do sistema.
+- **Nutrição PRO (`js/nutri-plus.js`, `js/views/nutri.js`, `css/nutri.css`):**
+  - **Medidores de Razões Clínicas (Cronometer Gold):** faixa visual com zona verde ótima para **Potássio:Sódio**, **Cálcio:Magnésio**, **Proteína/100 kcal** e **Fibra/1.000 kcal**.
+  - **Oráculo de Nutrientes:** encontra alimentos naturais que cobrem **múltiplos déficits ao mesmo tempo** com menor custo calórico (filtrando temperos/desidratados), com botões `+ Lista` (sem duplicar despensa) e `100 g` (lançamento direto no Diário).
+- Revisão cruzada concluída e todos os achados bloqueantes/médios corrigidos. Testes: 186 aprovados, 0 reprovados. Lint Kit UI v3: 0 achados altos.
 
 **Ondas 3, 4 e 5 — Kit UI v3 global + Nutrição 2.0 + Projetos + Ponte Privada (v30, 2026-12-19)**
 - **Coloração e Kit UI v3 global:** paleta base harmonizada em Sálvia pastel (`css/app.css`), fonte nativa do sistema, 6 paletas pastéis em `js/cores.js` sincronizando `data-palette` e validação hex contra CSS injection via backup.

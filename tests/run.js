@@ -1326,6 +1326,63 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
   });
 }
 
+// ---------- v31: Funções PRO (RP Hypertrophy, Hevy Pro, Strength Score, Cronometer Gold) ----------
+{
+  const TP = await import('../js/treino-pro.js');
+  const NP = await import('../js/nutri-plus.js');
+
+  t('Mesociclo RP: RIR progressivo e semana final de Deload', () => {
+    const m = TP.criarMesociclo({ nome: 'Teste', semanasAcumulo: 4, inicio: '2026-12-01' });
+    const s1 = TP.mesocicloStatus(m, '2026-12-02');
+    const s3 = TP.mesocicloStatus(m, '2026-12-16');
+    const deload = TP.mesocicloStatus(m, '2026-12-30');
+    const fim = TP.mesocicloStatus(m, '2027-01-10');
+    if (s1.semana !== 1 || s1.rirAlvo !== '3' || s1.ehDeload) throw new Error(JSON.stringify(s1));
+    if (s3.semana !== 3 || s3.rirAlvo !== '1') throw new Error(JSON.stringify(s3));
+    if (!deload.ehDeload || deload.rirAlvo !== '4') throw new Error(JSON.stringify(deload));
+    if (!fim.concluido || fim.ehDeload || fim.rirAlvo !== '') throw new Error('concluído não pode ficar em deload: ' + JSON.stringify(fim));
+  });
+
+  t('Feedback RP cobre os 4 cenários (proteger, reduzir, aumentar, manter)', () => {
+    if (TP.avaliarFeedbackRP({ dorArticular: 3 }).acao !== 'proteger') throw new Error('proteger');
+    if (TP.avaliarFeedbackRP({ dorMuscular: 3, dorArticular: 1 }).deltaSeries !== -1) throw new Error('reduzir');
+    if (TP.avaliarFeedbackRP({ dorMuscular: 1, esforco: 1, pump: 1, dorArticular: 1 }).deltaSeries !== 1) throw new Error('aumentar');
+    if (TP.avaliarFeedbackRP({ dorMuscular: 1, esforco: 1, pump: 1, dorArticular: 2 }).deltaSeries !== 0) throw new Error('dor articular leve não pode aumentar série');
+    if (TP.avaliarFeedbackRP({ dorMuscular: 2, esforco: 2, pump: 2 }).deltaSeries !== 0) throw new Error('manter');
+  });
+
+  t('Histórico por exercício, gráfico SVG, Strength Score e consistência 12 semanas', () => {
+    const ses = [
+      { id: 'w1', data: '2026-12-10', inicioMs: Date.parse('2026-12-10T10:00:00Z'), exercicios: [{ id: 'agachamento-livre', series: [{ tipo: 'trabalho', kg: 100, reps: 5, feita: true }] }] },
+      { id: 'w2', data: '2026-12-18', inicioMs: Date.parse('2026-12-18T10:00:00Z'), exercicios: [{ id: 'agachamento-livre', series: [{ tipo: 'trabalho', kg: 110, reps: 5, feita: true }] }] },
+    ];
+    const h = TP.historicoExercicio('agachamento-livre', ses);
+    if (h.length !== 2 || !(h[1].melhor1RM > h[0].melhor1RM)) throw new Error(JSON.stringify(h));
+    const svg = TP.graficoExercicioSVG(h, 'melhor1RM', 'kg');
+    if (!svg.includes('<svg') || !svg.includes('Pico:')) throw new Error('SVG inválido');
+    const fr = TP.avaliarForcaRelativa(ses, 80, 'M');
+    if (!(fr.scoreGeral > 50 && fr.levantamentos.length === 1)) throw new Error(JSON.stringify(fr));
+    const gr = TP.gradeConsistenciaTreino(ses, '2026-12-19', 12);
+    if (gr.dias.length !== 84 || gr.totalPeriodo !== 2 || gr.sequenciaSemanas < 2) throw new Error(JSON.stringify(gr));
+  });
+
+  t('Cronometer Gold: razões clínicas e Oráculo de Nutrientes multi-déficit', () => {
+    const analise = {
+      nDias: 7, kcalMedia: 2000, protMedia: 160, fibraPor1000: 15, razaoKNa: 2.2,
+      micros: [{ campo: 'calcio_mg', media: 900 }, { campo: 'magnesio_mg', media: 400 }],
+    };
+    const rz = NP.calcularRazoesClinicas(analise);
+    if (rz.length !== 4 || rz[0].status !== 'ok' || rz[1].status !== 'ok') throw new Error(JSON.stringify(rz));
+    const foods = JSON.parse(readFileSync(new URL('../foods.json', import.meta.url), 'utf8'));
+    const orac = NP.oraculoNutrientes([
+      { campo: 'magnesio_mg', nome: 'Magnésio', ref: 400 },
+      { campo: 'potassio_mg', nome: 'Potássio', ref: 3400 },
+      { campo: 'ferro_mg', nome: 'Ferro', ref: 8 },
+    ], foods, { n: 5 });
+    if (!orac.length || orac[0].qtdCobertos < 2) throw new Error('oráculo não encontrou alimentos multi-déficit');
+  });
+}
+
 // ---------- Resultado ----------
 console.log(`\n${ok} aprovados, ${falhas.length} reprovados`);
 falhas.forEach((f) => console.log('  ✗ ' + f));

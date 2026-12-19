@@ -279,3 +279,88 @@ export function sugerirRefeicoesDespensa(restante = {}, itensDespensa = [], food
   }
   return sugestoes;
 }
+
+// ---------- Recursos PRO estilo Cronometer Gold ----------
+
+/**
+ * Medidores de razões interdependentes com zona ótima e posição 0–100.
+ * Referências de referência: K:Na (2–10:1), Ca:Mg (1,7–2,8:1), Proteína/100 kcal (≥ 7,5 g), Fibra/1.000 kcal (≥ 14 g).
+ */
+export function calcularRazoesClinicas(analise) {
+  if (!analise || !analise.nDias) return [];
+  const porCampo = new Map((analise.micros || []).map((m) => [m.campo, m.media]));
+  const ca = porCampo.get('calcio_mg') || 0;
+  const mg = porCampo.get('magnesio_mg') || 0;
+  const caMg = mg > 0 && ca > 0 ? Math.round((ca / mg) * 100) / 100 : null;
+  const densProt = analise.kcalMedia > 0 ? Math.round(((analise.protMedia || 0) / analise.kcalMedia) * 1000) / 10 : null;
+
+  const norm = (val, min, max) => val == null ? 0 : Math.max(0, Math.min(100, Math.round(((val - min) / (max - min)) * 100)));
+  return [
+    {
+      id: 'k_na', nome: 'Potássio : Sódio', valor: analise.razaoKNa, sufixo: ':1',
+      otimoTxt: 'Ideal 2,0–10,0 : 1',
+      status: analise.razaoKNa == null ? 'sem' : analise.razaoKNa >= 2 ? 'ok' : analise.razaoKNa >= 1.5 ? 'perto' : 'baixo',
+      pct: norm(analise.razaoKNa, 0, 4), faixaIni: 50, faixaFim: 100,
+    },
+    {
+      id: 'ca_mg', nome: 'Cálcio : Magnésio', valor: caMg, sufixo: ':1',
+      otimoTxt: 'Ideal 1,7–2,8 : 1',
+      status: caMg == null ? 'sem' : caMg >= 1.7 && caMg <= 2.8 ? 'ok' : 'perto',
+      pct: norm(caMg, 0.5, 4.5), faixaIni: 30, faixaFim: 58,
+    },
+    {
+      id: 'prot_100', nome: 'Proteína / 100 kcal', valor: densProt, sufixo: ' g',
+      otimoTxt: 'Ideal ≥ 7,5 g',
+      status: densProt == null ? 'sem' : densProt >= 7.5 ? 'ok' : densProt >= 6 ? 'perto' : 'baixo',
+      pct: norm(densProt, 0, 14), faixaIni: 54, faixaFim: 100,
+    },
+    {
+      id: 'fibra_1000', nome: 'Fibra / 1.000 kcal', valor: analise.fibraPor1000, sufixo: ' g',
+      otimoTxt: 'Ideal ≥ 14 g',
+      status: analise.fibraPor1000 >= 14 ? 'ok' : analise.fibraPor1000 >= 10 ? 'perto' : 'baixo',
+      pct: norm(analise.fibraPor1000, 0, 24), faixaIni: 58, faixaFim: 100,
+    },
+  ];
+}
+
+/**
+ * Oráculo de Nutrientes (estilo Cronometer Gold "Ask the Oracle"):
+ * encontra alimentos naturais da TACO que cobrem MÚLTIPLOS déficits simultaneamente com menor custo calórico.
+ */
+export function oraculoNutrientes(lacunas = [], foods = [], { excluirIds = new Set(), n = 5 } = {}) {
+  const alvos = (lacunas || []).filter((l) => l?.campo && l?.ref > 0).slice(0, 3);
+  if (!alvos.length || !foods?.length) return [];
+  const cruOk = (f) => !/\bcrua?s?\b/i.test(f.nome) || /fruta|verdura|hortali|oleaginos|nozes|sementes/i.test(f.grupo || '');
+  const ehTemperoOuSeco = (nome) => /\b(desidratad|em p[oó]|salsa|coentro|cebolinha|manjeric[aã]o|or[eé]gano|pimenta|tempero|fermento|louro|alecrim|tomilho|hortel[aã]|sálvia|salvia|canela|cravo)\b/i.test(String(nome || ''));
+
+  const avaliados = [];
+  for (const f of foods) {
+    if (f.fonte === 'TBCA' || !f.mic || !(f.kcal >= 10) || excluirIds.has(f.id) || !cruOk(f) || ehTemperoOuSeco(f.nome)) continue;
+    const coberturas = [];
+    let somaPct = 0, qtdCobertos = 0;
+    for (const lac of alvos) {
+      const val = Number(f.mic[lac.campo]) || 0;
+      const pct100g = Math.min(150, Math.round((val / lac.ref) * 100));
+      if (pct100g >= 10) {
+        qtdCobertos += 1;
+        somaPct += pct100g;
+        coberturas.push({ campo: lac.campo, nome: lac.nome, pct100g });
+      }
+    }
+    if (!qtdCobertos) continue;
+    // Bônus forte para alimentos que cobrem 2 ou 3 lacunas ao mesmo tempo, dividido pelo custo calórico
+    const score = (somaPct * (1 + (qtdCobertos - 1) * 0.65)) / Math.max(40, f.kcal);
+    avaliados.push({
+      id: f.id,
+      nome: f.nome,
+      kcal100: Math.round(f.kcal),
+      qtdCobertos,
+      coberturas,
+      score: Math.round(score * 100) / 100,
+    });
+  }
+
+  return avaliados
+    .sort((a, b) => (b.qtdCobertos - a.qtdCobertos) || (b.score - a.score))
+    .slice(0, n);
+}
