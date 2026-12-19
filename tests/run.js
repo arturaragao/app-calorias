@@ -1577,6 +1577,48 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
     }
     if (EX.EXERCICIOS.length < 130) throw new Error('esperado >=130 exercícios, veio ' + EX.EXERCICIOS.length);
   });
+
+  t('v37: mesclarBackup junta diário, treinos, notas e mantém item confirmado', async () => {
+    const BK = await import('../js/backup.js');
+    const loc = {
+      app: 'app-calorias', schemaVersion: 3, exportadoEm: '2026-12-19T18:00:00Z', comFotos: false,
+      stores: {
+        kv: [['perfil', { peso: 80 }], ['config', { tema: 'escuro', ultimaQtd: { a: { g: 100 } }, treino: { notasExercicios: { 'supino-reto-barra': 'banco 0' } } }]],
+        diary: [['2026-12-19', { data: '2026-12-19', tags: ['treino'], refeicoes: {
+          almoco: [{ id: 'it-1', ts: 100, nome: 'Arroz', planejado: true }, { id: 'it-loc', ts: 200, nome: 'Frango' }],
+        } }]],
+        workouts: [['w-1', { id: 'w-1', fimMs: 500, nome: 'Peito' }]],
+        routines: [['r-loc', { id: 'r-loc', nome: 'Meu A' }]],
+      },
+    };
+    const rem = {
+      app: 'app-calorias', schemaVersion: 3, exportadoEm: '2026-12-19T18:05:00Z', comFotos: false,
+      stores: {
+        kv: [['perfil', { peso: 79.5 }], ['config', { tema: 'escuro', ultimaQtd: { b: { g: 200 } }, treino: { notasExercicios: { 'barra-fixa-peso': 'cinto 10kg' } } }]],
+        diary: [['2026-12-19', { data: '2026-12-19', tags: ['foco'], refeicoes: {
+          almoco: [{ id: 'it-1', ts: 150, nome: 'Arroz' }],
+          jantar: [{ id: 'it-rem', ts: 300, nome: 'Ovo' }],
+        } }]],
+        workouts: [['w-1', { id: 'w-1', fimMs: 900, nome: 'Peito+' }], ['w-2', { id: 'w-2', fimMs: 800, nome: 'Costas' }]],
+        routines: [['r-rem', { id: 'r-rem', nome: 'Meu B' }]],
+      },
+    };
+    const m = BK.mesclarBackup(loc, rem);
+    const d = new Map(m.stores.diary).get('2026-12-19');
+    eq(d.refeicoes.almoco.length, 2);
+    eq(!!d.refeicoes.almoco.find((x) => x.id === 'it-1').planejado, false);
+    eq(d.refeicoes.jantar.length, 1);
+    eq(d.tags.sort().join(','), 'foco,treino');
+    const ws = new Map(m.stores.workouts);
+    eq(ws.size, 2);
+    eq(ws.get('w-1').nome, 'Peito+');
+    eq(new Map(m.stores.routines).size, 2);
+    const cfg = new Map(m.stores.kv).get('config');
+    eq(cfg.ultimaQtd.a.g, 100);
+    eq(cfg.ultimaQtd.b.g, 200);
+    eq(cfg.treino.notasExercicios['supino-reto-barra'], 'banco 0');
+    eq(cfg.treino.notasExercicios['barra-fixa-peso'], 'cinto 10kg');
+  });
 }
 
 // ---------- Resultado ----------

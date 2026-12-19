@@ -71,9 +71,9 @@ export async function render(tela) {
     estado.abaAdicionar = (ordemDe('adicionar').find((id) => id.startsWith('aba-') && visivel('adicionar', id)) || 'aba-recentes').slice(4);
     $$('[data-aba]', tela).forEach((b) => b.setAttribute('aria-pressed', b.dataset.aba === estado.abaAdicionar));
   }
-  let cat = await catalogo();
   const ini30 = somarDias(chaveData(), -30), ini60 = somarDias(chaveData(), -60);
-  const diarios60 = (await db.getAll('diary')).map(([, d]) => d).filter((d) => d.data >= ini60);
+  let [cat, diaryRows] = await Promise.all([catalogo(), db.getAll('diary')]);
+  const diarios60 = diaryRows.map(([, d]) => d).filter((d) => d.data >= ini60);
   const recentesDiario = diarios60.filter((d) => d.data >= ini30);
   let bonus = pesosBusca(diarios60, { refId: estado.refeicaoAlvo, hoje: chaveData() });
   let modoSel = false;

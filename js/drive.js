@@ -4,7 +4,8 @@
 // Limite do Google para app sem servidor: o token não se renova sozinho em segundo plano. Por isso o envio
 // é automático enquanto houver token válido e, quando vence, o Diário mostra "tocar para enviar" (1 toque/dia).
 
-import { exportar } from './backup.js';
+import { exportar, importar, montarBackup, mesclarBackup } from './backup.js';
+import { lerSessaoAuth } from './auth.js';
 
 export const CLIENT_ID_PADRAO = '52135680165-osm3mvv6adf2id28e67u5s67rs1kf6js.apps.googleusercontent.com';   // mesmo ID OAuth público do Rádio/Pato (origem https://arturaragao.github.io)
 export const NOME_ARQUIVO = 'app-calorias-backup.json';
@@ -18,7 +19,7 @@ const MIN_COM_TOKEN = 10 * 60000;           // com token válido, envia mudança
 
 const lerLS = (k, padrao) => { try { return JSON.parse(localStorage.getItem(k)) ?? padrao; } catch { return padrao; } };
 const gravarLS = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
-export const estadoDrive = () => ({ conectado: false, auto: true, fotos: false, ultimo: 0, fileId: '', clientId: '', ...lerLS('drive', {}) });
+export const estadoDrive = () => ({ conectado: false, auto: true, fotos: false, ultimo: 0, ultimoRemotoMs: 0, fileId: '', clientId: '', ...lerLS('drive', {}) });
 export const salvarEstadoDrive = (mud) => gravarLS('drive', { ...estadoDrive(), ...mud });
 export const clientId = () => estadoDrive().clientId || CLIENT_ID_PADRAO;
 const alteradoEm = () => Number(lerLS('alteradoEm', 0)) || 0;
@@ -65,9 +66,10 @@ export async function obterToken({ interativo = false, consentir = false } = {})
   const id = clientId();
   if (!id) throw new Error('Falta o ID do cliente do Google (Ajustes › Backup no Google Drive).');
   await carregarGIS();
+  const hintEmail = lerSessaoAuth()?.email || '';
   return new Promise((ok, erro) => {
     const cli = google.accounts.oauth2.initTokenClient({
-      client_id: id, scope: ESCOPO,
+      client_id: id, scope: ESCOPO, ...(hintEmail ? { hint: hintEmail } : {}),
       callback: (r) => {
         if (r.error || !r.access_token) return erro(new Error('Login do Google não concluído.'));
         if (!google.accounts.oauth2.hasGrantedAllScopes(r, ESCOPO)) return erro(new Error('Permita o acesso ao Drive para fazer o backup.'));
@@ -108,33 +110,132 @@ async function subir(token, blob, fileId) {
   const metodo = fileId ? 'PATCH' : 'POST', base = fileId ? `${UPLOAD}/${fileId}` : UPLOAD;
   if (blob.size <= LIMITE_MULTIPART) {
     const { partes, tipo } = montarMultipart(meta, blob);
-    const r = await req(`${base}?uploadType=multipart&fields=id`, { method: metodo, headers: { 'Content-Type': tipo }, body: new Blob(partes) }, token);
-    return (await r.json()).id;
+    const r = await req(`${base}?uploadType=multipart&fields=id,modifiedTime`, { method: metodo, headers: { 'Content-Type': tipo }, body: new Blob(partes) }, token);
+    return r.json();
   }
   // arquivo grande (com fotos): upload "resumable" em uma única etapa
-  const ini = await req(`${base}?uploadType=resumable&fields=id`, { method: metodo,
+  const ini = await req(`${base}?uploadType=resumable&fields=id,modifiedTime`, { method: metodo,
     headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': 'application/json' }, body: JSON.stringify(meta) }, token);
   const destino = ini.headers.get('Location');
   if (!destino) throw new Error('Drive não liberou o envio do arquivo grande. Tente sem fotos.');
   const r = await fetch(destino, { method: 'PUT', body: blob });
   if (!r.ok) throw new Error('Falha ao enviar o arquivo grande ao Drive.');
-  return (await r.json()).id;
+  return r.json();
 }
 
 let enviando = null;
+let timerPush = null;
+let ultimoCheckMs = 0;
+let sincronizandoAgora = false;
+
+function notificarStatus() {
+  try { if (typeof window !== 'undefined') window.dispatchEvent(new Event('dieta-sync-status')); } catch {}
+}
+
+/** Estado atual da sincronização para o indicador discreto. */
+export function statusSync() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'offline';
+  if (sincronizandoAgora || enviando) return 'sincronizando';
+  if (!tokenValido()) return estadoDrive().conectado ? 'expirado' : 'pendente';
+  if (alteradoEm() > (estadoDrive().ultimo || 0)) return 'pendente';
+  return 'ok';
+}
+
 /** Exporta tudo e envia ao Drive (sobrescreve o arquivo). Devolve o tamanho em bytes. */
 export function enviarBackup(token) {
   return (enviando ||= (async () => {
+    sincronizandoAgora = true;
+    notificarStatus();
     try {
       const st = estadoDrive();
       const blob = await exportar(st.fotos);
-      let id = st.fileId;
-      try { id = await subir(token, blob, id || (await acharArquivo(token))?.id); }
-      catch (e) { if (e.status !== 404 || !id) throw e; id = await subir(token, blob, null); }   // arquivo apagado no Drive: cria outro
-      salvarEstadoDrive({ fileId: id, ultimo: Date.now(), conectado: true });
+      let res;
+      try { res = await subir(token, blob, st.fileId || (await acharArquivo(token))?.id); }
+      catch (e) { if (e.status !== 404 || !st.fileId) throw e; res = await subir(token, blob, null); }
+      const remMs = Date.parse(res?.modifiedTime || '') || Date.now();
+      salvarEstadoDrive({ fileId: res.id, ultimo: Date.now(), ultimoRemotoMs: remMs, conectado: true });
       return blob.size;
-    } finally { enviando = null; }
+    } finally {
+      enviando = null;
+      sincronizandoAgora = false;
+      notificarStatus();
+    }
   })());
+}
+
+/** Agenda envio automático ~1,5 s após qualquer alteração local (debounce). */
+export function agendarPush(delayMs = 1500) {
+  clearTimeout(timerPush);
+  notificarStatus();
+  timerPush = setTimeout(async () => {
+    const token = tokenValido();
+    if (!token || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      notificarStatus();
+      return;
+    }
+    try { await enviarBackup(token); } catch (e) { console.warn('Sync push:', e?.message || e); }
+  }, delayMs);
+}
+
+/** Baixa e mescla alterações mais novas do Drive (ex.: feitas no celular ou no PC). */
+export async function puxarSeMaisNovo({ aoAtualizar = null, forcar = false, tokenExplicito = null } = {}) {
+  const agora = Date.now();
+  if (!forcar && agora - ultimoCheckMs < 5000) return { atualizado: false };
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return { atualizado: false };
+  const token = tokenExplicito || tokenValido();
+  if (!token || enviando || sincronizandoAgora) return { atualizado: false };
+  ultimoCheckMs = agora;
+  sincronizandoAgora = true;
+  notificarStatus();
+  try {
+    const arq = await acharArquivo(token);
+    if (!arq) {
+      if (alteradoEm() > (estadoDrive().ultimo || 0)) {
+        sincronizandoAgora = false;
+        await enviarBackup(token);
+      }
+      return { atualizado: false };
+    }
+    const remMs = Date.parse(arq.modifiedTime || '') || 0;
+    const st = estadoDrive();
+    const temLocalNovo = alteradoEm() > (st.ultimo || 0);
+    if (remMs > (st.ultimoRemotoMs || 0) + 1000) {
+      const r = await req(`${API}/${arq.id}?alt=media`, {}, token);
+      const remotoObj = await r.json();
+      if (temLocalNovo) {
+        const localObj = await montarBackup(false);
+        const mesclado = mesclarBackup(localObj, remotoObj);
+        await importar(mesclado, { preservarTreinoAtivo: true });
+        salvarEstadoDrive({ fileId: arq.id, ultimoRemotoMs: remMs, conectado: true });
+        sincronizandoAgora = false;
+        await enviarBackup(token);
+      } else {
+        await importar(remotoObj, { preservarTreinoAtivo: true });
+        salvarEstadoDrive({ fileId: arq.id, ultimo: Date.now(), ultimoRemotoMs: remMs, conectado: true });
+        try { localStorage.setItem('alteradoEm', String(Date.now() - 100)); } catch {}
+      }
+      await aoAtualizar?.();
+      return { atualizado: true };
+    }
+    if (temLocalNovo) {
+      sincronizandoAgora = false;
+      await enviarBackup(token);
+    }
+    return { atualizado: false };
+  } catch (e) {
+    console.warn('Sync pull:', e?.message || e);
+    return { atualizado: false, erro: e?.message };
+  } finally {
+    sincronizandoAgora = false;
+    notificarStatus();
+  }
+}
+
+/** Disparo manual de 1 toque (renova token se vencido, puxa novidades e envia pendentes). */
+export async function sincronizarAgora({ interativo = false, aoAtualizar = null } = {}) {
+  const token = await obterToken({ interativo });
+  if (!token) return { atualizado: false, semToken: true };
+  return puxarSeMaisNovo({ aoAtualizar, forcar: true, tokenExplicito: token });
 }
 
 /** Baixa o backup do Drive (objeto JSON) e a data dele. */

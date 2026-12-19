@@ -4,8 +4,9 @@ import { iniciarDB } from './db.js';
 import { estado, carregarEstado } from './state.js';
 import { $, $$, aviso, fecharFolha, esqueleto } from './ui.js';
 import { chaveData } from './utils.js';
-import { tentarAuto, clientId, baixarBackup } from './drive.js';
+import { clientId, baixarBackup, agendarPush, puxarSeMaisNovo, sincronizarAgora, statusSync } from './drive.js';
 import { importar } from './backup.js';
+import { carregarBase } from './foods.js';
 import { exigeLogin, lerSessaoAuth, renderTelaLogin } from './auth.js';
 import { aplicarCores } from './cores.js';
 import { folhaOrganizar } from './layout.js';
@@ -60,6 +61,14 @@ function limparHandlers(tela) {
   tela.style.touchAction = ''; tela.style.transform = ''; tela.classList.remove('dia-esq', 'dia-dir');
 }
 
+const modulosCache = new Map();
+async function carregarModulo(rota) {
+  if (modulosCache.has(rota)) return modulosCache.get(rota);
+  const mod = await ROTAS[rota]();
+  modulosCache.set(rota, mod);
+  return mod;
+}
+
 export async function navegar() {
   fecharFolha(true);
   let rota = location.hash.slice(1).split('?')[0] || 'diario';
@@ -71,20 +80,22 @@ export async function navegar() {
   });
   $('.nav').hidden = !estado.perfil;
   const tela = $('#tela');
-  // esqueleto só se a tela demorar a montar (> 150 ms) e ainda não tiver desenhado nada novo
+  const emCache = modulosCache.has(rota);
   const antes = tela.firstElementChild;
   let pronta = false;
-  const tEsq = setTimeout(() => { if (!pronta && (!tela.firstElementChild || tela.firstElementChild === antes)) tela.innerHTML = esqueleto(); }, 150);
+  const tEsq = emCache ? null : setTimeout(() => {
+    if (!pronta && (!tela.firstElementChild || tela.firstElementChild === antes)) tela.innerHTML = esqueleto();
+  }, 150);
   try {
-    const mod = await ROTAS[rota]();
+    const mod = await carregarModulo(rota);
     limparHandlers(tela);
-    if (tela.firstElementChild === antes) tela.innerHTML = '';
+    if (tela.firstElementChild === antes && !emCache) tela.innerHTML = '';
     await mod.render(tela, rota);
-    pronta = true; clearTimeout(tEsq);
+    pronta = true; if (tEsq) clearTimeout(tEsq);
     window.scrollTo(0, 0);
-    tela.classList.remove('entrando'); void tela.offsetWidth; tela.classList.add('entrando');   // transição suave
+    if (!emCache) { tela.classList.remove('entrando'); tela.classList.add('entrando'); }
   } catch (e) {
-    pronta = true; clearTimeout(tEsq);
+    pronta = true; if (tEsq) clearTimeout(tEsq);
     console.error(e);
     tela.innerHTML = `<div class="card"><p>Erro ao abrir a tela.</p><p class="mudo">${String(e.message || e)}</p></div>`;
   }
@@ -184,17 +195,94 @@ async function iniciar() {
   await iniciarAppPosAuth();
 }
 
+let syncListenersLigados = false;
+let timerIntervaloSync = null;
+
+const SYNC_ROTULO = {
+  ok: 'Sincronizado',
+  sincronizando: 'Sincronizando…',
+  pendente: 'Pendente',
+  expirado: 'Tocar p/ sync',
+  offline: 'Offline',
+};
+
+function atualizarIndicadorSync() {
+  const btn = $('#btn-sync-nav');
+  if (!btn) return;
+  const st = statusSync();
+  btn.dataset.status = st;
+  const txt = $('#nav-sync-txt');
+  if (txt) txt.textContent = SYNC_ROTULO[st] || 'Sync';
+}
+
+async function aoAtualizarRemoto() {
+  await carregarEstado();
+  if ($('#folha')?.hidden) await navegar();
+  aviso('Sincronizado com o Google Drive.');
+}
+
+function aquecerAppEmOcioso() {
+  const ocioso = window.requestIdleCallback || ((f) => setTimeout(f, 700));
+  ocioso(() => {
+    try { navigator.serviceWorker?.controller?.postMessage('aquecer-cache'); } catch {}
+    for (const r of ['diario', 'nutri', 'treino', 'corpo', 'adicionar', 'config']) {
+      carregarModulo(r).catch(() => {});
+    }
+    carregarBase().catch(() => {});
+  });
+}
+
 async function iniciarAppPosAuth() {
   window.removeEventListener('hashchange', navegar);
   window.addEventListener('hashchange', navegar);
   await navegar();
   registrarSW();
+  atualizarIndicadorSync();
+
+  if (!syncListenersLigados) {
+    syncListenersLigados = true;
+    window.addEventListener('dieta-mudou', () => agendarPush());
+    window.addEventListener('dieta-sync-status', atualizarIndicadorSync);
+    window.addEventListener('focus', () => puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto }).catch(() => {}));
+    window.addEventListener('online', () => {
+      atualizarIndicadorSync();
+      puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto, forcar: true }).catch(() => {});
+    });
+    window.addEventListener('offline', atualizarIndicadorSync);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto }).catch(() => {});
+      } else {
+        puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto, forcar: true }).catch(() => {});
+      }
+    });
+    const btnSync = $('#btn-sync-nav');
+    if (btnSync) {
+      btnSync.onclick = async () => {
+        try {
+          const r = await sincronizarAgora({ interativo: true, aoAtualizar: aoAtualizarRemoto });
+          if (!r?.atualizado && !r?.semToken) aviso('Tudo sincronizado.');
+        } catch (e) {
+          aviso(e?.message || 'Não foi possível sincronizar.');
+        }
+      };
+    }
+    if (!timerIntervaloSync) {
+      timerIntervaloSync = setInterval(() => {
+        if (document.visibilityState === 'visible' && navigator.onLine !== false) {
+          puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto }).catch(() => {});
+        }
+      }, 25000);
+    }
+  }
+
+  // Checa novidades do outro aparelho logo após abrir
+  setTimeout(() => puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto, forcar: true }).catch(() => {}), 800);
+  // Aquecimento em segundo plano (SW + módulos + base TACO) para deixar toda troca de aba instantânea
+  aquecerAppEmOcioso();
   // cópia automática local do dia (Ajustes › Cópias automáticas), quando o celular estiver ocioso
   (window.requestIdleCallback || ((f) => setTimeout(f, 4000)))(() => import('./instantaneos.js')
     .then((m) => m.talvezCopiaDoDia({ temDados: !!estado.perfil })).catch((e) => console.warn('cópia do dia', e)));
-  // backup no Drive: envia em silêncio se houver token válido e novidades (ao abrir e ao sair do app)
-  setTimeout(() => tentarAuto().catch(() => {}), 3000);
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') tentarAuto().catch(() => {}); });
 }
 
 iniciar();

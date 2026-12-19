@@ -98,7 +98,10 @@ const rotuloModalidadeAtual = () => {
 };
 const catalogoAtual = () => montarCatalogo(cfgTreino().exerciciosCustom);
 
-async function carregarDados() {
+let dadosAlteradoEm = null;
+async function carregarDados(forcar = false) {
+  const mark = (() => { try { return localStorage.getItem('alteradoEm') || ''; } catch { return ''; } })();
+  if (!forcar && dadosAlteradoEm !== null && mark === dadosAlteradoEm && rotinasCache.length) return;
   const [ws, rs, pAtual] = await Promise.all([db.getAll('workouts'), db.getAll('routines'), pesoAtual().catch(() => 0)]);
   pesoRecente = pAtual || estado.perfil?.peso || 0;
   sessoesCache = ordenarSessoes(ws.map(([, v]) => v).filter(Boolean));
@@ -111,6 +114,7 @@ async function carregarDados() {
     rotinasCache = salvas.map((r) => ({ ...r, nome: limparTextoCorrompido(r.nome) }));
   }
   fadigaAtual = calcularFadigaSubmusculos(sessoesCache, Date.now(), catalogoAtual());
+  dadosAlteradoEm = (() => { try { return localStorage.getItem('alteradoEm') || ''; } catch { return ''; } })();
 }
 
 const fmtTempo = (seg) => {
@@ -212,6 +216,7 @@ function htmlAbaRotinas() {
     </div>
 
     <p class="mudo" style="margin:2px 2px -4px;font-size:var(--fs-13)">Meus treinos (${rotinasCache.length})</p>
+    <div class="hv-treinos-grid">
     ${rotinasCache.length ? rotinasCache.map((r) => {
       const listaTxt = (r.exercicios || []).map((item) => formatarNomeExercicio(buscarExercicio(item.id, cat)?.nome || limparTextoCorrompido(item.nome) || item.id)).join(', ');
       return `<article class="hv-rotina">
@@ -222,7 +227,8 @@ function htmlAbaRotinas() {
         <p class="hv-rotina-desc" data-ver-rotina="${esc(r.id)}" role="button" tabindex="0">${esc(listaTxt || r.descricao || 'Sem exercícios ainda')}</p>
         <button type="button" class="hv-btn-azul" data-iniciar-rotina="${esc(r.id)}">Começar treino</button>
       </article>`;
-    }).join('') : `<div class="tr-vazio">Nenhum treino salvo ainda. Toque em "Novo treino" acima.</div>`}`;
+    }).join('') : `<div class="tr-vazio">Nenhum treino salvo ainda. Toque em "Novo treino" acima.</div>`}
+    </div>`;
 }
 
 function htmlAbaCorpo() {
@@ -243,60 +249,66 @@ function htmlAbaCorpo() {
       <button type="button" class="tr-link" data-editar-metas-vol>${ic('sliders-horizontal', 'p')} Ajustar volume</button>
     </div>
 
-    <section class="tr-mapa-card" aria-label="Mapa muscular e fadiga">
-      <div class="tr-sec-h" style="margin:0 0 8px">
-        <h2>Distribuição muscular</h2>
-        <span class="mudo" style="font-size:12px">${modoMultiMapa ? 'Toque em vários músculos' : 'Toque num músculo'}</span>
+    <div class="hv-corpo-grid">
+      <div class="hv-corpo-esq">
+        <section class="tr-mapa-card" aria-label="Mapa muscular e fadiga">
+          <div class="tr-sec-h" style="margin:0 0 8px">
+            <h2>Distribuição muscular</h2>
+            <span class="mudo" style="font-size:12px">${modoMultiMapa ? 'Toque em vários músculos' : 'Toque num músculo'}</span>
+          </div>
+          ${renderMapaMuscular(fadigaAtual, { destaques: destMapa })}
+        </section>
+
+        ${modoMultiMapa ? `<div class="tp-card" style="margin-top:12px">
+          ${selecionadosMapa.size
+            ? `<div class="tr-radar-lista">${[...selecionadosMapa].map((id) => `<button type="button" class="tr-pilula ativa" data-rem-multi="${id}">${esc(SUBMUSCULO_POR_ID[id]?.curto || id)} ×</button>`).join('')}</div>
+               <button type="button" class="hv-btn-azul" data-treinar-multi>${ic('sparkles', 'p')} Montar treino (${selecionadosMapa.size} ${selecionadosMapa.size === 1 ? 'músculo' : 'músculos'})</button>`
+            : '<p class="mudo" style="margin:0;font-size:13px">Toque em 2 ou mais regiões no boneco 3D acima para montar um treino combinado.</p>'}
+        </div>` : ''}
       </div>
-      ${renderMapaMuscular(fadigaAtual, { destaques: destMapa })}
-    </section>
 
-    ${modoMultiMapa ? `<div class="tp-card">
-      ${selecionadosMapa.size
-        ? `<div class="tr-radar-lista">${[...selecionadosMapa].map((id) => `<button type="button" class="tr-pilula ativa" data-rem-multi="${id}">${esc(SUBMUSCULO_POR_ID[id]?.curto || id)} ×</button>`).join('')}</div>
-           <button type="button" class="hv-btn-azul" data-treinar-multi>${ic('sparkles', 'p')} Montar treino (${selecionadosMapa.size} ${selecionadosMapa.size === 1 ? 'músculo' : 'músculos'})</button>`
-        : '<p class="mudo" style="margin:0;font-size:13px">Toque em 2 ou mais regiões no boneco 3D acima para montar um treino combinado.</p>'}
-    </div>` : ''}
-
-    <div class="tr-grupo">
-      <div class="hv-musc-cab"><span>Músculo</span><span>Recup. · Séries / Meta</span></div>
-      ${grupos.map((g) => {
-        const metaG = metas[g.grupo] || 12;
-        return `<div class="hv-musc-row">
-          <b>${esc(g.grupo)}</b>
-          <span class="hv-musc-val">
-            <i class="hv-dot ${g.status}"></i>
-            <span>${g.piorRec < g.recuperacao - 12 ? `mín. ${g.piorRec}%` : `${g.recuperacao}%`}</span>
-            <span style="color:var(--txt2)">· ${fmtKg(g.series7d)}/${metaG}</span>
-          </span>
-        </div>`;
-      }).join('')}
-    </div>
-
-    ${negl.length ? `<section class="tr-radar" aria-label="Prioridades da semana">
-      <div class="tr-radar-top">
-        <b>Prioridades da semana</b>
-        <button type="button" class="tr-cel-acao sec" data-gerar-auto>${ic('sparkles', 'p')} Montar treino</button>
-      </div>
-      <p class="mudo" style="margin:0;font-size:var(--fs-13)">Abaixo do volume mínimo nos últimos 7 dias:</p>
-      <div class="tr-radar-lista">
-        ${negl.map((n) => `<button type="button" class="tr-pilula" data-sub="${n.id}">${esc(n.curto)} · ${fmtKg(n.series7d)}/${n.mev}</button>`).join('')}
-      </div>
-    </section>` : ''}
-
-    ${forca.levantamentos.length ? `<section class="tp-card" aria-label="Strength Score">
-      <div class="tp-score-topo">
-        <div class="tp-score-anel" style="--p:${forca.scoreGeral}"><b>${forca.scoreGeral}</b></div>
-        <div>
-          <b style="font-size:1.05rem;color:var(--txt)">Força geral: ${forca.nivelGeral}</b>
-          <div class="mudo" style="font-size:var(--fs-13)">Melhor 1RM ÷ ${fmtKg(pesoRecente)} kg</div>
+      <div class="hv-corpo-dir">
+        <div class="tr-grupo">
+          <div class="hv-musc-cab"><span>Músculo</span><span>Recup. · Séries / Meta</span></div>
+          ${grupos.map((g) => {
+            const metaG = metas[g.grupo] || 12;
+            return `<div class="hv-musc-row">
+              <b>${esc(g.grupo)}</b>
+              <span class="hv-musc-val">
+                <i class="hv-dot ${g.status}"></i>
+                <span>${g.piorRec < g.recuperacao - 12 ? `mín. ${g.piorRec}%` : `${g.recuperacao}%`}</span>
+                <span style="color:var(--txt2)">· ${fmtKg(g.series7d)}/${metaG}</span>
+              </span>
+            </div>`;
+          }).join('')}
         </div>
+
+        ${negl.length ? `<section class="tr-radar" aria-label="Prioridades da semana">
+          <div class="tr-radar-top">
+            <b>Prioridades da semana</b>
+            <button type="button" class="tr-cel-acao sec" data-gerar-auto>${ic('sparkles', 'p')} Montar treino</button>
+          </div>
+          <p class="mudo" style="margin:0;font-size:var(--fs-13)">Abaixo do volume mínimo nos últimos 7 dias:</p>
+          <div class="tr-radar-lista">
+            ${negl.map((n) => `<button type="button" class="tr-pilula" data-sub="${n.id}">${esc(n.curto)} · ${fmtKg(n.series7d)}/${n.mev}</button>`).join('')}
+          </div>
+        </section>` : ''}
+
+        ${forca.levantamentos.length ? `<section class="tp-card" aria-label="Strength Score">
+          <div class="tp-score-topo">
+            <div class="tp-score-anel" style="--p:${forca.scoreGeral}"><b>${forca.scoreGeral}</b></div>
+            <div>
+              <b style="font-size:1.05rem;color:var(--txt)">Força geral: ${forca.nivelGeral}</b>
+              <div class="mudo" style="font-size:var(--fs-13)">Melhor 1RM ÷ ${fmtKg(pesoRecente)} kg</div>
+            </div>
+          </div>
+          ${forca.levantamentos.map((l) => `<div class="tp-lift">
+            <div class="tp-lift-top"><b>${esc(l.nome)} · ${l.nivel}</b><span>${fmtKg(l.rm)} kg (${fmtNum(l.ratio)}×)</span></div>
+            <div class="tp-lift-bar"><i style="width:${l.score}%"></i></div>
+          </div>`).join('')}
+        </section>` : ''}
       </div>
-      ${forca.levantamentos.map((l) => `<div class="tp-lift">
-        <div class="tp-lift-top"><b>${esc(l.nome)} · ${l.nivel}</b><span>${fmtKg(l.rm)} kg (${fmtNum(l.ratio)}×)</span></div>
-        <div class="tp-lift-bar"><i style="width:${l.score}%"></i></div>
-      </div>`).join('')}
-    </section>` : ''}`;
+    </div>`;
 }
 
 function htmlAbaHistorico() {

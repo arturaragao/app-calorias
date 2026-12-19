@@ -61,7 +61,25 @@ export async function render(tela) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
   const abaQ = q.get('aba');
   if (abaQ && ABAS.some(([id]) => id === abaQ)) abaAtual = abaQ;
-  const [base] = await Promise.all([carregarBase().catch(() => ({ foods: [], indice: [] })), carregarDespensa(), calcularSaude(periodoSaude)]);
+  await carregarDespensa();
+  if (abaAtual === 'despensa') {
+    await desenhar();
+    Promise.all([
+      baseAlim.length ? null : carregarBase().catch(() => ({ foods: [], indice: [] })),
+      calcularSaude(periodoSaude).catch(() => null),
+    ]).then(([base]) => {
+      if (base && Array.isArray(base.foods) && base.foods.length) {
+        baseAlim = base.foods;
+        indiceAlim = base.indice || [];
+      }
+      if (telaEl === tela && abaAtual !== 'despensa' && tela.isConnected) desenhar().catch(() => {});
+    });
+    return;
+  }
+  const [base] = await Promise.all([
+    baseAlim.length ? { foods: baseAlim, indice: indiceAlim } : carregarBase().catch(() => ({ foods: [], indice: [] })),
+    calcularSaude(periodoSaude),
+  ]);
   baseAlim = Array.isArray(base?.foods) ? base.foods : [];
   indiceAlim = base?.indice || [];
   await desenhar();

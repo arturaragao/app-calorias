@@ -126,10 +126,22 @@ function memoriaBackend() {
 // ---------- Inicialização ----------
 
 export let db = null;
+let eventosPausados = 0;
 
-/** Grava em localStorage a hora da última alteração (o backup automático no Drive só envia se houver novidade). */
+/** Executa gravações em lote (ex.: importação da nuvem) sem disparar novo envio automático. */
+export async function pausarEventosAlteracao(fn) {
+  eventosPausados += 1;
+  try { return await fn(); }
+  finally { eventosPausados -= 1; }
+}
+
+/** Grava em localStorage a hora da última alteração e avisa a sincronização em tempo real. */
 function marcarAlteracoes(b) {
-  const marca = () => { try { localStorage.setItem('alteradoEm', String(Date.now())); } catch {} };
+  const marca = () => {
+    if (eventosPausados > 0) return;
+    try { localStorage.setItem('alteradoEm', String(Date.now())); } catch {}
+    try { if (typeof window !== 'undefined') window.dispatchEvent(new Event('dieta-mudou')); } catch {}
+  };
   const { put, del } = b;
   b.put = async (...a) => { const r = await put(...a); marca(); return r; };
   b.del = async (...a) => { const r = await del(...a); marca(); return r; };

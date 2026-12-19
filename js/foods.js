@@ -184,15 +184,19 @@ export function densidadeDe(food, tabela) {
 // ---------- Carregamento ----------
 
 let cache = null;
+let promessaBase = null;
 
 export async function carregarBase() {
   if (cache) return cache;
-  const [foods, porcoes] = await Promise.all([
+  if (promessaBase) return promessaBase;
+  promessaBase = Promise.all([
     fetch('./foods.json').then((r) => r.json()),
     fetch('./porcoes.json').then((r) => r.json()).catch(() => ({})),
-  ]);
-  cache = { foods, porcoes, indice: criarIndice(foods), porId: new Map(foods.map((f) => [f.id, f])) };
-  return cache;
+  ]).then(([foods, porcoes]) => {
+    cache = { foods, porcoes, indice: criarIndice(foods), porId: new Map(foods.map((f) => [f.id, f])) };
+    return cache;
+  }).finally(() => { promessaBase = null; });
+  return promessaBase;
 }
 
 /** Nome de exibição do grupo/fonte. */

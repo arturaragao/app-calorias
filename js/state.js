@@ -40,9 +40,14 @@ export const CONFIG_PADRAO = {
 };
 
 export async function carregarEstado() {
-  estado.perfil = await kvGet('perfil');
-  estado.metas = await kvGet('metas');
-  const salvo = (await kvGet('config', {})) || {};
+  const [perfil, metas, salvoBruto] = await Promise.all([
+    kvGet('perfil'),
+    kvGet('metas'),
+    kvGet('config', {}),
+  ]);
+  estado.perfil = perfil;
+  estado.metas = metas;
+  const salvo = salvoBruto || {};
   estado.config = {
     ...CONFIG_PADRAO,
     ...salvo,

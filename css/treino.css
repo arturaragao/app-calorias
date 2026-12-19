@@ -579,6 +579,15 @@
 }
 .tp-chart-pills button[aria-selected="true"] { background: var(--acento-forte); color: #ffffff; }
 
+.hv-treinos-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+.hv-corpo-grid { display: grid; grid-template-columns: 1fr; gap: 14px; }
+.hv-corpo-dir { display: flex; flex-direction: column; gap: 12px; }
+
+@media (min-width: 960px) {
+  .hv-treinos-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hv-corpo-grid { grid-template-columns: minmax(340px, 440px) minmax(0, 1fr); align-items: start; gap: 20px; }
+}
+
 @media (max-width: 390px) {
   .hv-cab, .hv-row { grid-template-columns: 26px minmax(52px, 1fr) 88px 80px 30px; gap: 3px; }
   .hv-num-wrap { grid-template-columns: 20px 1fr 20px; }

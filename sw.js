@@ -1,5 +1,5 @@
 // sw.js — cache versionado leve (offline). Ao mudar arquivos, incremente VERSAO.
-const VERSAO = 'v36';   // manter igual a js/versao.js
+const VERSAO = 'v37';   // manter igual a js/versao.js
 const CACHE = `calorias-${VERSAO}`;
 const ARQUIVOS = [
   './', 'index.html', 'css/app.css', 'css/treino.css', 'css/nutri.css', 'manifest.webmanifest', 'foods.json', 'porcoes.json',
@@ -50,7 +50,26 @@ self.addEventListener('activate', (e) => {
   );
 });
 
-self.addEventListener('message', (e) => { if (e.data === 'pular-espera') self.skipWaiting(); });
+async function aquecerCache() {
+  const c = await caches.open(CACHE);
+  const faltam = [];
+  for (const u of ARQUIVOS) {
+    if (!(await c.match(u, { ignoreSearch: true }))) faltam.push(u);
+  }
+  for (let i = 0; i < faltam.length; i += 6) {
+    await Promise.allSettled(faltam.slice(i, i + 6).map(async (u) => {
+      try {
+        const r = await fetch(u);
+        if (r && r.ok) await c.put(u, r);
+      } catch {}
+    }));
+  }
+}
+
+self.addEventListener('message', (e) => {
+  if (e.data === 'pular-espera') self.skipWaiting();
+  else if (e.data === 'aquecer-cache') e.waitUntil(aquecerCache());
+});
 
 async function receberCompartilhado(req) {
   try {

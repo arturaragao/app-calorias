@@ -52,21 +52,23 @@ export async function folhaQuantidade(food, opcoes) {
   const antes = await restanteAntes(data, opcoes.descontar).catch(() => null);
 
   const painel = abrirFolha(opcoes.titulo || food.nome, `
-    <p class="mudo" style="margin-top:-6px">${opcoes.titulo ? esc(food.nome) + '<br>' : ''}${esc(rotuloFonte(food))} · por 100 g: ${fmtKcal(food.kcal)} kcal</p>
-    ${opcoes.semAcoes ? '' : `<div class="linha" style="flex-wrap:wrap;margin-bottom:10px">
-      <button type="button" class="btn peq" data-fav aria-pressed="${ehFavorito(food.id)}">${ehFavorito(food.id) ? ic('star', 'cheio') + ' Favorito' : ic('star') + ' Favoritar'}</button>
-      ${String(food.id).startsWith('c-') ? '<button type="button" class="btn peq" data-editar-alim>Editar alimento</button>'
-        : String(food.id).startsWith('r-') ? '<button type="button" class="btn peq" data-editar-rec>Editar receita</button>'
-        : '<button type="button" class="btn peq" data-duplicar>Duplicar e editar</button>'}</div>`}
-    ${falta.includes('kcal') ? `<div class="nota alerta"><p style="margin:0 0 8px"><b>Sem dados na ${esc(food.fonte || 'fonte')}</b>: a tabela não traz calorias nem macros deste alimento (lançaria 0 kcal). Use o rótulo da embalagem ou busque no Open Food Facts (botão abaixo da busca).</p>
+    <div class="qtd-topo">
+      <p class="mudo" style="margin:0;flex:1;min-width:0;font-size:var(--fs-12);line-height:1.25">${opcoes.titulo ? esc(food.nome) + ' · ' : ''}${esc(rotuloFonte(food))} · ${fmtKcal(food.kcal)} kcal/100g</p>
+      ${opcoes.semAcoes ? '' : `<div class="qtd-topo-acoes">
+        <button type="button" class="btn peq" data-fav aria-pressed="${ehFavorito(food.id)}" aria-label="Favoritar">${ehFavorito(food.id) ? ic('star', 'cheio') : ic('star')}</button>
+        ${String(food.id).startsWith('c-') ? '<button type="button" class="btn peq" data-editar-alim aria-label="Editar alimento">' + ic('notebook-pen', 'p') + '</button>'
+          : String(food.id).startsWith('r-') ? '<button type="button" class="btn peq" data-editar-rec aria-label="Editar receita">' + ic('notebook-pen', 'p') + '</button>'
+          : '<button type="button" class="btn peq" data-duplicar aria-label="Duplicar e editar">' + ic('copy', 'p') + '</button>'}</div>`}
+    </div>
+    ${falta.includes('kcal') ? `<div class="nota alerta" style="margin:4px 0"><p style="margin:0 0 6px"><b>Sem dados na ${esc(food.fonte || 'fonte')}</b>: use o rótulo ou busque no Open Food Facts.</p>
       <button type="button" class="btn peq" data-criar-rotulo>Criar pelo rótulo</button></div>`
-      : falta.length ? '<p class="nota alerta">Alguns nutrientes não constam na fonte (contam como 0).</p>' : ''}
-    <div class="seg" role="group"><button type="button" data-modo="g" aria-pressed="${modo === 'g'}">Gramas</button>
+      : falta.length ? '<p class="nota alerta" style="margin:4px 0;padding:6px 10px;font-size:var(--fs-12)">Alguns nutrientes não constam na fonte (contam como 0).</p>' : ''}
+    <div class="seg qtd-seg" role="group"><button type="button" data-modo="g" aria-pressed="${modo === 'g'}">Gramas</button>
       <button type="button" data-modo="ml" aria-pressed="${modo === 'ml'}">mL</button>
       <button type="button" data-modo="porcao" aria-pressed="${modo === 'porcao'}">Porção</button></div>
-    <div id="m-p"><select name="porcao" aria-label="Porção">${lista.map((p, i) =>
-      `<option value="${i}" ${i === iSel ? 'selected' : ''}>${p.umG ? '1 grama (contar de 1 em 1 g)' : `${esc(p.nome)} (${fmtNum(p.g)} g)`}</option>`).join('')}</select>
-      <p class="mudo" style="margin:4px 0 0;font-size:var(--fs-12)">${porcoes.some((p) => p.aprox) ? 'Porções aproximadas · ' : ''}<button type="button" class="btn texto peq" data-editar-porcoes>Editar porções</button></p></div>
+    <div id="m-p" class="qtd-porcao-row"><select name="porcao" aria-label="Porção">${lista.map((p, i) =>
+      `<option value="${i}" ${i === iSel ? 'selected' : ''}>${p.umG ? '1 grama (1 em 1 g)' : `${esc(p.nome)} (${fmtNum(p.g)} g)`}</option>`).join('')}</select>
+      <button type="button" class="btn texto peq" data-editar-porcoes>Editar</button></div>
     <div class="qtd-visor" aria-live="polite">
       <input type="text" name="g" value="${fmtNum(Math.round(gIni * 10) / 10)}" inputmode="none" readonly aria-label="Quantidade em gramas ou mL">
       <input type="text" name="qtd" value="${fmtNum(porcaoIni?.qtd ?? 1)}" inputmode="none" readonly aria-label="Quantidade de porções">
@@ -74,20 +76,21 @@ export async function folhaQuantidade(food, opcoes) {
     <div class="qtd-atalhos" role="group" aria-label="Atalhos de porção">${ATALHOS.map(([k, r]) =>
       `<button type="button" class="chip-tog" data-atalho="${k}">${r}</button>`).join('')}<span class="mudo" id="at-rot"></span></div>
     <div class="teclado" role="group" aria-label="Teclado numérico">${['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0', 'apagar'].map((k) =>
-      k === 'apagar' ? `<button type="button" data-tecla="apagar" aria-label="Apagar">${ic('delete', 'g')}</button>`
+      k === 'apagar' ? `<button type="button" data-tecla="apagar" aria-label="Apagar">${ic('delete', 'p')}</button>`
         : `<button type="button" data-tecla="${k}">${k}</button>`).join('')}</div>
-    <p class="mudo" id="nota-ml" style="margin:4px 0 0;font-size:var(--fs-12)">${dens === 1 ? 'mL convertido como 1 mL ≈ 1 g (aproximação).' : `1 mL ≈ ${fmtNum(dens)} g (densidade aproximada, FAO/INFOODS).`}</p>
+    <p class="mudo" id="nota-ml" style="margin:2px 0;font-size:var(--fs-12)">${dens === 1 ? 'mL convertido como 1 mL ≈ 1 g.' : `1 mL ≈ ${fmtNum(dens)} g (FAO/INFOODS).`}</p>
     <div class="qtd-calc num" id="calc"></div>
     ${antes ? '<p class="previa num" id="previa"></p>' : ''}
-    <label class="campo" style="margin-top:8px"><span>Refeição</span><select name="ref">${refs.map((r) =>
-      `<option value="${r.id}" ${r.id === refIni ? 'selected' : ''}>${esc(r.nome)}</option>`).join('')}</select></label>
-    <label class="linha-chave"><span>Planejado<small>Ainda não comi: não soma até confirmar</small></span>
-      <span class="chave"><input type="checkbox" name="planejado" ${opcoes.planejado ?? futuro ? 'checked' : ''}><i></i></span></label>
-    <p class="erro" id="erro"></p>
+    <p class="erro" id="erro" style="min-height:0;margin:2px 0"></p>
     <p class="nota alerta alerta-suspeito" id="suspeito" hidden></p>
-    <div class="linha" style="margin-top:8px">
-      ${opcoes.aoApagar ? '<button type="button" class="btn perigo" data-apagar>Apagar</button>' : ''}
-      <button type="button" class="btn prim" data-ok>${esc(opcoes.botao || 'Adicionar')}</button></div>`, { foco: false });
+    <div class="qtd-ref-row">
+      <select name="ref" aria-label="Refeição">${refs.map((r) =>
+        `<option value="${r.id}" ${r.id === refIni ? 'selected' : ''}>${esc(r.nome)}</option>`).join('')}</select>
+      ${opcoes.aoApagar ? '<button type="button" class="btn perigo peq" data-apagar aria-label="Apagar">' + ic('trash-2', 'p') + '</button>' : ''}
+      <button type="button" class="btn prim qtd-ok" data-ok>${esc(opcoes.botao || 'Adicionar')}</button>
+    </div>
+    <label class="linha-chave qtd-plan"><span>Planejado<small>Ainda não comi: não soma até confirmar</small></span>
+      <span class="chave"><input type="checkbox" name="planejado" ${opcoes.planejado ?? futuro ? 'checked' : ''}><i></i></span></label>`, { foco: false });
 
   const $p = (s) => painel.querySelector(s);
   const campoAtivo = () => $p(modo === 'porcao' ? '[name=qtd]' : '[name=g]');

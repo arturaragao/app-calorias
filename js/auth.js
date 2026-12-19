@@ -111,6 +111,7 @@ export async function entrarComGoogle(clientId) {
   const sessao = {
     autorizado: true,
     hash: h,
+    email,
     perfilPadrao: perfilPadraoPorHash(h),
     nome: String(info.given_name || info.name || 'Conta autorizada').slice(0, 60),
     foto: typeof info.picture === 'string' && info.picture.startsWith('https://') ? info.picture : '',

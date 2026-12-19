@@ -1,7 +1,7 @@
 // backup.js — exportar/importar todos os dados em JSON (fotos opcionais, em base64).
 // Formato: { app: 'app-calorias', schemaVersion, exportadoEm, comFotos, stores: { nome: [[chave, valor], …] } }
 
-import { db, STORES, SCHEMA_VERSION, migrar, kvGet, kvSet } from './db.js';
+import { db, STORES, SCHEMA_VERSION, migrar, kvGet, kvSet, pausarEventosAlteracao } from './db.js';
 
 export const APP_ID = 'app-calorias';
 
@@ -62,20 +62,131 @@ export async function exportar(incluirFotos) {
   return blob;
 }
 
-/** Substitui todos os dados pelos do backup (já validado e confirmado). Fotos só são trocadas se o backup as tiver. */
-export async function importar(obj) {
-  const b = migrarBackup(obj);
-  for (const s of STORES) {
-    if (s === 'photos' && !b.comFotos) continue;
-    for (const [k] of await db.getAll(s)) await db.del(s, k);
-    for (let [k, v] of b.stores[s] || []) {
-      if (s === 'photos') v = { fotos: await Promise.all(v.fotos.map(async (f) => ({ ...f, blob: await dataURLParaBlob(f.blob) }))) };
-      await db.put(s, k, v);
+/** Mescla dois backups (local × remoto) sem perder lançamentos de nenhum aparelho. Função pura. */
+function tsRegistro(v) {
+  if (!v || typeof v !== 'object') return 0;
+  return Math.max(
+    Number(v.atualizadoEm) || 0,
+    Number(v.fimMs) || 0,
+    Number(v.inicioMs) || 0,
+    Number(v.em) || 0,
+    Number(v.ts) || 0,
+  );
+}
+
+function mesclarDia(loc, rem) {
+  const refs = {};
+  const nomes = { ...(rem.nomes || {}), ...(loc.nomes || {}) };
+  const chavesRef = new Set([...Object.keys(loc.refeicoes || {}), ...Object.keys(rem.refeicoes || {})]);
+  for (const r of chavesRef) {
+    const mapa = new Map();
+    for (const it of loc.refeicoes?.[r] || []) if (it?.id) mapa.set(it.id, it);
+    for (const it of rem.refeicoes?.[r] || []) {
+      if (!it?.id) continue;
+      const cur = mapa.get(it.id);
+      if (!cur) { mapa.set(it.id, it); continue; }
+      // Se qualquer um dos lados confirmou um item planejado, mantém confirmado.
+      if (cur.planejado && !it.planejado) mapa.set(it.id, it);
+      else if (!cur.planejado && it.planejado) mapa.set(it.id, cur);
+      else if ((Number(it.ts) || 0) >= (Number(cur.ts) || 0)) mapa.set(it.id, it);
     }
+    refs[r] = [...mapa.values()];
   }
-  const meta = (await kvGet('meta', {})) || {};
-  await kvSet('meta', { ...meta, schemaVersion: SCHEMA_VERSION, ultimoBackup: Date.now() });
-  try { localStorage.removeItem('treinoAtivo'); } catch {}
+  const tags = [...new Set([...(loc.tags || []), ...(rem.tags || [])])];
+  const nota = (rem.nota && (!loc.nota || rem.nota.length >= loc.nota.length)) ? rem.nota : (loc.nota || '');
+  return { ...rem, ...loc, data: loc.data || rem.data, nomes, refeicoes: refs, tags, nota };
+}
+
+export function mesclarBackup(localObj, remotoObj) {
+  const loc = migrarBackup(localObj);
+  const rem = migrarBackup(remotoObj);
+  const tLoc = Date.parse(loc.exportadoEm || '') || 0;
+  const tRem = Date.parse(rem.exportadoEm || '') || 0;
+  const base = tRem >= tLoc ? rem : loc;
+  const outro = tRem >= tLoc ? loc : rem;
+  const stores = {};
+
+  for (const s of STORES) {
+    const mapLoc = new Map(loc.stores?.[s] || []);
+    const mapRem = new Map(rem.stores?.[s] || []);
+    if (!mapLoc.size && !mapRem.size) continue;
+
+    if (s === 'kv') {
+      const m = new Map([...mapOutroEntries(outro.stores?.kv), ...mapOutroEntries(base.stores?.kv)]);
+      const cfgLoc = mapLoc.get('config') || {};
+      const cfgRem = mapRem.get('config') || {};
+      const cfgBase = tRem >= tLoc ? cfgRem : cfgLoc;
+      const cfgOutro = tRem >= tLoc ? cfgLoc : cfgRem;
+      const cfgJunto = {
+        ...cfgOutro,
+        ...cfgBase,
+        ultimaQtd: { ...(cfgOutro.ultimaQtd || {}), ...(cfgBase.ultimaQtd || {}) },
+        treino: {
+          ...(cfgOutro.treino || {}),
+          ...(cfgBase.treino || {}),
+          notasExercicios: { ...(cfgOutro.treino?.notasExercicios || {}), ...(cfgBase.treino?.notasExercicios || {}) },
+          feedbacksRP: { ...(cfgOutro.treino?.feedbacksRP || {}), ...(cfgBase.treino?.feedbacksRP || {}) },
+        },
+      };
+      m.set('config', cfgJunto);
+      stores.kv = [...m.entries()];
+      continue;
+    }
+
+    if (s === 'diary') {
+      const m = new Map();
+      for (const k of new Set([...mapLoc.keys(), ...mapRem.keys()])) {
+        const l = mapLoc.get(k), r = mapRem.get(k);
+        m.set(k, l && r ? mesclarDia(l, r) : (l || r));
+      }
+      stores.diary = [...m.entries()];
+      continue;
+    }
+
+    const m = new Map();
+    for (const k of new Set([...mapLoc.keys(), ...mapRem.keys()])) {
+      const l = mapLoc.get(k), r = mapRem.get(k);
+      if (!l) { m.set(k, r); continue; }
+      if (!r) { m.set(k, l); continue; }
+      const tl = tsRegistro(l), tr = tsRegistro(r);
+      if (tl > tr) m.set(k, l);
+      else if (tr > tl) m.set(k, r);
+      else m.set(k, tRem >= tLoc ? r : l);
+    }
+    stores[s] = [...m.entries()];
+  }
+
+  return {
+    app: APP_ID,
+    schemaVersion: SCHEMA_VERSION,
+    exportadoEm: new Date().toISOString(),
+    comFotos: !!(loc.comFotos || rem.comFotos),
+    stores,
+  };
+}
+
+function mapOutroEntries(arr) {
+  return Array.isArray(arr) ? arr : [];
+}
+
+/** Substitui todos os dados pelos do backup (já validado e confirmado). Fotos só são trocadas se o backup as tiver. */
+export async function importar(obj, { preservarTreinoAtivo = false } = {}) {
+  const b = migrarBackup(obj);
+  await pausarEventosAlteracao(async () => {
+    for (const s of STORES) {
+      if (s === 'photos' && !b.comFotos) continue;
+      for (const [k] of await db.getAll(s)) await db.del(s, k);
+      for (let [k, v] of b.stores[s] || []) {
+        if (s === 'photos') v = { fotos: await Promise.all(v.fotos.map(async (f) => ({ ...f, blob: await dataURLParaBlob(f.blob) }))) };
+        await db.put(s, k, v);
+      }
+    }
+    const meta = (await kvGet('meta', {})) || {};
+    await kvSet('meta', { ...meta, schemaVersion: SCHEMA_VERSION, ultimoBackup: Date.now() });
+  });
+  if (!preservarTreinoAtivo) {
+    try { localStorage.removeItem('treinoAtivo'); } catch {}
+  }
 }
 
 export async function apagarTudo() {
