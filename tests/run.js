@@ -1455,11 +1455,43 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
     const supH = EX.buscarExercicio('supino-reto-halter');
     const gob = EX.buscarExercicio('agachamento-goblet');
     const leg = EX.buscarExercicio('leg-press-45');
+    const par = EX.buscarExercicio('paralelas-peito');
     eq(EX.compativelComEquipamentos(leg, EX.MODALIDADES_TREINO.academia_casa.equipamentos), false);
     eq(EX.compativelComEquipamentos(leg, EX.MODALIDADES_TREINO.academia_completa.equipamentos), true);
+    eq(EX.compativelComEquipamentos(par, EX.MODALIDADES_TREINO.academia_casa.equipamentos), true);
     eq(EX.compativelComEquipamentos(supH, EX.MODALIDADES_TREINO.halteres_corpo.equipamentos, { qtdHalteres: 1 }), false);
     eq(EX.compativelComEquipamentos(gob, EX.MODALIDADES_TREINO.halteres_corpo.equipamentos, { qtdHalteres: 1 }), true);
     eq(EX.compativelComEquipamentos(supH, ['halteres', 'banco'], { qtdHalteres: 2 }), true);
+    eq(EX.formatarNomeExercicio('supino inclinado com barra'), 'Supino Inclinado com Barra');
+    eq(EX.formatarNomeExercicio('desenvolvimento militar (ohp)'), 'Desenvolvimento Militar (OHP)');
+  });
+
+  t('v35: extrairRotinasDoHistorico pega a sessão mais recente de cada nome', async () => {
+    const TR = await import('../js/treino.js');
+    const ses = [
+      { id: '1', nome: 'Costas e Bíceps', data: '2026-12-01', inicioMs: 1000, fimMs: 2000, exercicios: [
+        { id: 'barra-fixa-pronada', nome: 'Barra Fixa Pronada', series: [{ tipo: 'trabalho', kg: 6, reps: 8 }] },
+      ] },
+      { id: '2', nome: 'Costas e Bíceps', data: '2026-12-10', inicioMs: 5000, fimMs: 6000, exercicios: [
+        { id: 'barra-fixa-peso', nome: 'Barra Fixa com Peso', series: [{ tipo: 'trabalho', kg: 10, reps: 8 }, { tipo: 'trabalho', kg: 10, reps: 7 }] },
+      ] },
+    ];
+    const rots = TR.extrairRotinasDoHistorico(ses, EX.EXERCICIOS);
+    eq(rots.length, 1);
+    eq(rots[0].dataBase, '2026-12-10');
+    eq(rots[0].exercicios[0].id, 'barra-fixa-peso');
+    eq(rots[0].exercicios[0].series, 2);
+  });
+
+  t('v35: Projeto Integrado aceita grupos integrados e até 16 sub-regiões', async () => {
+    const PJ = await import('../js/projetos.js');
+    const prios = [...PJ.GRUPOS_PRIORIDADE.find((g) => g.id === 'ombros').subs,
+      ...PJ.GRUPOS_PRIORIDADE.find((g) => g.id === 'biceps').subs];
+    const p = PJ.criarProjeto({ fase: 'bulking', prioridades: prios });
+    eq(p.prioridades.length, 6);
+    const r = PJ.resumoIntegradoProjeto('bulking', 80, 2600, p.prioridades);
+    eq(r.kcalAlvo, 2850);
+    eq(r.protG, 152);
   });
 
   t('Recordes por repetição e histórico detalhado (Hevy)', () => {

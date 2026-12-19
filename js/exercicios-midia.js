@@ -127,6 +127,9 @@ export const MIDIA_EXERCICIOS = {
   'face-pull-cabo': 'Face_Pull',
   'elevacao-lateral-cabo': 'Cable_Seated_Lateral_Raise',
   'gluteo-polia-coice': 'One-Legged_Cable_Kickback',
+  'paralelas-peito': 'Dips_-_Chest_Version',
+  'paralelas-triceps': 'Dips_-_Triceps_Version',
+  'barra-fixa-peso': 'Pullups',
 };
 
 const INSTRUCOES_ESPECIFICAS = {

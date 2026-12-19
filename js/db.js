@@ -48,16 +48,28 @@ export function migrar(estado, de, ate = SCHEMA_VERSION) {
 
 function abrirIDB() {
   return new Promise((ok, erro) => {
+    let finalizado = false;
+    const timer = setTimeout(() => {
+      if (!finalizado) { finalizado = true; erro(new Error('Tempo esgotado ao abrir IndexedDB')); }
+    }, 3500);
     const req = indexedDB.open(DB_NOME, DB_VERSION);
     req.onupgradeneeded = () => {
       for (const s of STORES) if (!req.result.objectStoreNames.contains(s)) req.result.createObjectStore(s);
     };
     req.onsuccess = () => {
+      if (finalizado) { try { req.result.close(); } catch {} return; }
+      finalizado = true; clearTimeout(timer);
       req.result.onversionchange = () => { try { req.result.close(); } catch {} };
       ok(req.result);
     };
-    req.onerror = () => erro(req.error);
+    req.onerror = () => {
+      if (finalizado) return;
+      finalizado = true; clearTimeout(timer);
+      erro(req.error);
+    };
     req.onblocked = () => {
+      if (finalizado) return;
+      finalizado = true; clearTimeout(timer);
       const e = new Error('Banco bloqueado por outra aba');
       e.bloqueado = true;
       erro(e);
@@ -141,8 +153,12 @@ export async function iniciarDB() {
     const novo = migrar({ kv }, v);
     for (const [k, val] of Object.entries(novo.kv)) await db.put('kv', k, val);
   }
-  // pedir armazenamento persistente (evita o navegador apagar os dados)
-  try { if (navigator.storage?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist(); } catch {}
+  // pedir armazenamento persistente sem travar a abertura inicial do app
+  try {
+    if (navigator.storage?.persist) {
+      navigator.storage.persisted().then((ok) => { if (!ok) return navigator.storage.persist(); }).catch(() => {});
+    }
+  } catch {}
   return db;
 }
 

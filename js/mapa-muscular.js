@@ -1,6 +1,6 @@
-// mapa-muscular.js — mapa anatômico realista (frente e costas) estilo Hevy OLED.
-// Combina icons/corpo-anatomia.png (900x783, preto puro) com overlay SVG em mix-blend-mode: screen
-// para iluminar diretamente as fibras musculares sem perder a definição anatômica.
+// mapa-muscular.js — mapa anatômico 3D realista (frente e costas) estilo Hevy OLED.
+// Usa mix-blend-mode: multiply sobre fundo #000000 puro para ZERO vazamento fora do corpo
+// e máxima nitidez entre músculo primário, secundário, recuperando e fadigado.
 
 import { SUBMUSCULOS, SUBMUSCULO_POR_ID } from './exercicios.js';
 
@@ -12,66 +12,72 @@ let renderSeq = 0;
 
 // Coordenadas alinhadas pixel a pixel com icons/corpo-anatomia.png (frente cx=199, costas cx=698).
 const FORMAS_FRENTE = {
-  trap_sup: '<path d="M148 156 L181 138 L183 158 L138 164 Z"/><path d="M250 156 L217 138 L215 158 L260 164 Z"/>',
-  delt_ant: '<path d="M110 172 Q128 160 143 175 L139 208 Q118 214 108 198 Z"/><path d="M288 172 Q270 160 255 175 L259 208 Q280 214 290 198 Z"/>',
-  delt_lat: '<path d="M98 182 Q108 168 118 176 L112 222 Q94 220 94 202 Z"/><path d="M300 182 Q290 168 280 176 L286 222 Q304 220 304 202 Z"/>',
-  peito_sup: '<path d="M132 169 L196 168 L196 196 L128 198 Q128 179 132 169 Z"/><path d="M266 169 L202 168 L202 196 L270 198 Q270 179 266 169 Z"/>',
-  peito_med: '<path d="M128 198 L196 197 L196 228 L134 229 Q124 214 128 198 Z"/><path d="M270 198 L202 197 L202 228 L264 229 Q274 214 270 198 Z"/>',
-  peito_inf: '<path d="M135 229 L196 228 L195 243 Q158 249 138 238 Z"/><path d="M263 229 L202 228 L203 243 Q240 249 260 238 Z"/>',
-  biceps_longa: '<path d="M96 228 L112 226 L109 284 Q95 284 94 268 Z"/><path d="M302 228 L286 226 L289 284 Q303 284 304 268 Z"/>',
-  biceps_curta: '<path d="M112 226 L128 220 L125 282 L109 284 Z"/><path d="M286 226 L270 220 L273 282 L289 284 Z"/>',
-  braquial: '<ellipse cx="104" cy="292" rx="14" ry="12"/><ellipse cx="294" cy="292" rx="14" ry="12"/>',
-  antebraco: '<path d="M92 302 L114 304 L88 386 L66 382 Z"/><path d="M306 302 L284 304 L310 386 L332 382 Z"/>',
-  reto_abd: '<rect x="171" y="246" width="25" height="29" rx="7"/><rect x="202" y="246" width="25" height="29" rx="7"/><rect x="172" y="278" width="24" height="29" rx="7"/><rect x="202" y="278" width="24" height="29" rx="7"/><rect x="173" y="310" width="23" height="28" rx="7"/><rect x="202" y="310" width="23" height="28" rx="7"/><path d="M174 341 L196 341 L195 384 Q178 378 173 356 Z"/><path d="M224 341 L202 341 L203 384 Q220 378 225 356 Z"/>',
-  obliquos: '<path d="M142 248 L169 250 L170 356 Q146 346 144 300 Z"/><path d="M256 248 L229 250 L228 356 Q252 346 254 300 Z"/>',
-  adutores: '<path d="M168 394 L194 402 L180 518 Q162 496 164 446 Z"/><path d="M230 394 L204 402 L218 518 Q236 496 234 446 Z"/>',
-  quad_reto: '<path d="M146 386 L172 396 L168 538 Q150 536 144 508 Z"/><path d="M252 386 L226 396 L230 538 Q248 536 254 508 Z"/>',
-  quad_vastos: '<path d="M128 394 L147 390 L146 544 Q122 518 122 456 Z"/><path d="M270 394 L251 390 L252 544 Q276 518 276 456 Z"/>',
-  pant_gastro: '<path d="M129 582 L156 582 L154 676 Q132 666 126 626 Z"/><path d="M269 582 L242 582 L244 676 Q266 666 272 626 Z"/>',
+  trap_sup: '<path d="M150 156 L181 138 L183 158 L140 165 Z"/><path d="M248 156 L217 138 L215 158 L258 165 Z"/>',
+  delt_ant: '<path d="M111 174 Q129 162 142 176 L139 207 Q119 213 109 198 Z"/><path d="M287 174 Q269 162 256 176 L259 207 Q279 213 289 198 Z"/>',
+  delt_lat: '<path d="M99 183 Q108 170 117 177 L112 221 Q95 219 95 202 Z"/><path d="M299 183 Q290 170 281 177 L286 221 Q303 219 303 202 Z"/>',
+  peito_sup: '<path d="M133 170 L196 169 L196 196 L130 198 Q130 180 133 170 Z"/><path d="M265 170 L202 169 L202 196 L268 198 Q268 180 265 170 Z"/>',
+  peito_med: '<path d="M130 198 L196 197 L196 227 L135 228 Q126 214 130 198 Z"/><path d="M268 198 L202 197 L202 227 L263 228 Q272 214 268 198 Z"/>',
+  peito_inf: '<path d="M136 228 L196 227 L195 242 Q158 248 139 237 Z"/><path d="M262 228 L202 227 L203 242 Q240 248 259 237 Z"/>',
+  biceps_longa: '<path d="M98 228 L112 226 L109 283 Q96 283 95 268 Z"/><path d="M300 228 L286 226 L289 283 Q302 283 303 268 Z"/>',
+  biceps_curta: '<path d="M112 226 L127 221 L124 281 L109 283 Z"/><path d="M286 226 L271 221 L274 281 L289 283 Z"/>',
+  braquial: '<ellipse cx="105" cy="292" rx="13" ry="11"/><ellipse cx="293" cy="292" rx="13" ry="11"/>',
+  antebraco: '<path d="M93 302 L113 304 L88 384 L68 380 Z"/><path d="M305 302 L285 304 L310 384 L330 380 Z"/>',
+  reto_abd: '<rect x="172" y="246" width="24" height="28" rx="6"/><rect x="202" y="246" width="24" height="28" rx="6"/><rect x="173" y="278" width="23" height="28" rx="6"/><rect x="202" y="278" width="23" height="28" rx="6"/><rect x="174" y="310" width="22" height="27" rx="6"/><rect x="202" y="310" width="22" height="27" rx="6"/><path d="M174 341 L196 341 L195 382 Q179 376 174 356 Z"/><path d="M224 341 L202 341 L203 382 Q219 376 224 356 Z"/>',
+  obliquos: '<path d="M144 248 L169 250 L170 355 Q148 345 146 300 Z"/><path d="M254 248 L229 250 L228 355 Q250 345 252 300 Z"/>',
+  adutores: '<path d="M169 394 L193 402 L180 516 Q164 494 166 446 Z"/><path d="M229 394 L205 402 L218 516 Q234 494 232 446 Z"/>',
+  quad_reto: '<path d="M147 386 L172 396 L168 536 Q151 534 145 508 Z"/><path d="M251 386 L226 396 L230 536 Q247 534 253 508 Z"/>',
+  quad_vastos: '<path d="M130 394 L147 390 L146 542 Q124 518 124 456 Z"/><path d="M268 394 L251 390 L252 542 Q274 518 274 456 Z"/>',
+  pant_gastro: '<path d="M131 582 L155 582 L153 674 Q134 664 128 626 Z"/><path d="M267 582 L243 582 L245 674 Q264 664 270 626 Z"/>',
 };
 
 const FORMAS_COSTAS = {
-  trap_sup: '<path d="M642 158 L690 134 L706 134 L754 158 L716 171 L680 171 Z"/>',
-  trap_med: '<path d="M646 171 L750 171 L738 214 L658 214 Z"/>',
-  trap_inf: '<path d="M666 214 L730 214 L698 294 Z"/>',
-  romboides: '<path d="M640 182 L674 180 L680 236 L640 234 Z"/><path d="M756 182 L722 180 L716 236 L756 234 Z"/>',
-  delt_post: '<path d="M604 178 Q622 162 646 176 L644 212 Q620 220 604 206 Z"/><path d="M792 178 Q774 162 750 176 L752 212 Q776 220 792 206 Z"/>',
-  delt_lat: '<path d="M592 188 Q600 172 612 180 L610 226 Q594 226 592 208 Z"/><path d="M804 188 Q796 172 784 180 L786 226 Q802 226 804 208 Z"/>',
-  latissimo: '<path d="M632 226 L682 232 L695 294 L668 338 L640 318 Q622 274 632 226 Z"/><path d="M764 226 L714 232 L701 294 L728 338 L756 318 Q774 274 764 226 Z"/>',
-  eretores: '<rect x="668" y="290" width="27" height="76" rx="10"/><rect x="701" y="290" width="27" height="76" rx="10"/>',
-  triceps_longa: '<path d="M606 220 L628 220 L624 294 L604 290 Z"/><path d="M790 220 L768 220 L772 294 L792 290 Z"/>',
-  triceps_lat_med: '<path d="M586 224 L608 222 L606 288 L588 282 Z"/><path d="M810 224 L788 222 L790 288 L808 282 Z"/>',
-  antebraco: '<path d="M588 302 L610 304 L584 386 L562 382 Z"/><path d="M808 302 L786 304 L812 386 L834 382 Z"/>',
-  gluteo_med: '<path d="M634 358 L674 352 L670 390 L632 396 Z"/><path d="M762 358 L722 352 L726 390 L764 396 Z"/>',
-  gluteo_max: '<path d="M630 384 Q664 368 696 392 L696 452 Q652 464 628 434 Z"/><path d="M766 384 Q732 368 700 392 L700 452 Q744 464 768 434 Z"/>',
-  isquiotibiais: '<path d="M626 454 Q660 462 690 458 L680 562 L632 558 Q620 508 626 454 Z"/><path d="M770 454 Q736 462 706 458 L716 562 L764 558 Q776 508 770 454 Z"/>',
-  pant_gastro: '<path d="M622 578 L668 580 L664 648 Q640 660 622 638 Z"/><path d="M774 578 L728 580 L732 648 Q756 660 774 638 Z"/>',
-  pant_soleo: '<path d="M630 648 L662 648 L658 706 L634 706 Z"/><path d="M766 648 L734 648 L738 706 L762 706 Z"/>',
+  trap_sup: '<path d="M644 158 L690 135 L706 135 L752 158 L716 171 L680 171 Z"/>',
+  trap_med: '<path d="M648 171 L748 171 L737 213 L659 213 Z"/>',
+  trap_inf: '<path d="M667 213 L729 213 L698 292 Z"/>',
+  romboides: '<path d="M642 182 L674 180 L680 235 L642 233 Z"/><path d="M754 182 L722 180 L716 235 L754 233 Z"/>',
+  delt_post: '<path d="M605 179 Q622 163 645 176 L643 211 Q620 219 605 206 Z"/><path d="M791 179 Q774 163 751 176 L753 211 Q776 219 791 206 Z"/>',
+  delt_lat: '<path d="M593 189 Q600 174 611 181 L609 225 Q595 225 593 208 Z"/><path d="M803 189 Q796 174 785 181 L787 225 Q801 225 803 208 Z"/>',
+  latissimo: '<path d="M634 226 L682 232 L695 294 L668 337 L642 318 Q624 274 634 226 Z"/><path d="M762 226 L714 232 L701 294 L728 337 L754 318 Q772 274 762 226 Z"/>',
+  eretores: '<rect x="669" y="290" width="26" height="75" rx="9"/><rect x="701" y="290" width="26" height="75" rx="9"/>',
+  triceps_longa: '<path d="M607 220 L628 220 L624 292 L605 289 Z"/><path d="M789 220 L768 220 L772 292 L791 289 Z"/>',
+  triceps_lat_med: '<path d="M588 224 L608 222 L606 286 L590 281 Z"/><path d="M808 224 L788 222 L790 286 L806 281 Z"/>',
+  antebraco: '<path d="M590 302 L610 304 L585 384 L565 380 Z"/><path d="M806 302 L786 304 L811 384 L831 380 Z"/>',
+  gluteo_med: '<path d="M636 358 L674 352 L670 390 L634 395 Z"/><path d="M760 358 L722 352 L726 390 L762 395 Z"/>',
+  gluteo_max: '<path d="M632 384 Q664 368 696 392 L696 450 Q652 462 630 433 Z"/><path d="M764 384 Q732 368 700 392 L700 450 Q744 462 766 433 Z"/>',
+  isquiotibiais: '<path d="M628 454 Q660 462 690 458 L680 560 L634 556 Q622 508 628 454 Z"/><path d="M768 454 Q736 462 706 458 L716 560 L762 556 Q774 508 768 454 Z"/>',
+  pant_gastro: '<path d="M624 578 L668 580 L664 646 Q640 658 624 636 Z"/><path d="M772 578 L728 580 L732 646 Q756 658 772 636 Z"/>',
+  pant_soleo: '<path d="M632 648 L662 648 L658 704 L636 704 Z"/><path d="M764 648 L734 648 L738 704 L760 704 Z"/>',
 };
 
+// Cores vibrantes para multiply: sobre fundo preto puro viram preto absoluto (zero vazamento),
+// sobre os músculos em escala de cinza preservam 100% da definição 3D das fibras.
 function estiloSub(estado, subId, destaques) {
   if (destaques && destaques[subId]) {
     const d = destaques[subId];
     if (d === 'primario_vermelho') {
-      return { fill: 'rgba(239, 68, 68, 0.85)', op: '1', cls: 'fadigado', txt: 'músculo primário' };
+      return { fill: '#ff3b30', op: '1', cls: 'fadigado', txt: 'músculo primário' };
+    }
+    if (d === 'prioritario') {
+      return { fill: '#0a84ff', op: '1', cls: 'ativo', txt: 'prioritário no projeto' };
     }
     if (d === 'primario' || d === 'ativo') {
-      return { fill: 'rgba(26, 140, 255, 0.78)', op: '1', cls: 'ativo', txt: 'ativo nesta sessão' };
+      return { fill: '#008cff', op: '1', cls: 'ativo', txt: 'músculo primário' };
     }
-    return { fill: 'rgba(56, 189, 248, 0.45)', op: '1', cls: 'secundario', txt: 'secundário' };
+    // Secundário bem distinto do primário: ciano/azul-gelo mais suave
+    return { fill: '#7dd3fc', op: '0.92', cls: 'secundario', txt: 'músculo secundário' };
   }
   const s = estado?.[subId];
-  if (!s) return { fill: 'transparent', op: '0', cls: 'neutro', txt: '100% recuperado' };
+  if (!s) return { fill: '#ffffff', op: '0', cls: 'neutro', txt: '100% recuperado' };
   if (s.status === 'fadigado') {
-    return { fill: 'rgba(239, 68, 68, 0.72)', op: '1', cls: 'fadigado', txt: `${s.recuperacao}% recuperado (fadigado)` };
+    return { fill: '#ff3b30', op: '1', cls: 'fadigado', txt: `${s.recuperacao}% recuperado (fadigado)` };
   }
   if (s.status === 'recuperando') {
-    return { fill: 'rgba(245, 158, 11, 0.68)', op: '1', cls: 'recuperando', txt: `${s.recuperacao}% recuperado (recuperando)` };
+    return { fill: '#ff9f0a', op: '1', cls: 'recuperando', txt: `${s.recuperacao}% recuperado (recuperando)` };
   }
   if (s.series7d > 0) {
-    return { fill: 'rgba(26, 140, 255, 0.48)', op: '1', cls: 'fresco', txt: `${s.recuperacao}% recuperado (${s.series7d} sér. 7d)` };
+    return { fill: '#0a84ff', op: '0.95', cls: 'fresco', txt: `${s.recuperacao}% recuperado (${s.series7d} sér. 7d)` };
   }
-  return { fill: 'rgba(142, 142, 147, 0.0)', op: '0', cls: 'neutro', txt: `${s.recuperacao}% recuperado (sem séries 7d)` };
+  return { fill: '#ffffff', op: '0', cls: 'neutro', txt: `${s.recuperacao}% recuperado (descansado)` };
 }
 
 function grupoSvg(estado, destaques, subId, formasHtml, lado = '') {
@@ -79,26 +85,26 @@ function grupoSvg(estado, destaques, subId, formasHtml, lado = '') {
   const st = estiloSub(estado, subId, destaques);
   const nome = def ? def.nome : subId;
   const sufixo = lado ? ` (${lado})` : '';
-  return `<g class="mm-reg ${st.cls}" data-sub="${escAttr(subId)}" role="button" tabindex="0" aria-label="${escAttr(`${nome}${sufixo}: ${st.txt}`)}" style="fill:${st.fill}">${formasHtml}</g>`;
+  return `<g class="mm-reg ${st.cls}" data-sub="${escAttr(subId)}" role="button" tabindex="0" aria-label="${escAttr(`${nome}${sufixo}: ${st.txt}`)}" style="fill:${st.fill};fill-opacity:${st.op}">${formasHtml}</g>`;
 }
 
 /**
- * Gera HTML do mapa anatômico realista (Frente e Costas) sobre icons/corpo-anatomia.png.
- * @param {object} estadoFadiga - mapa retornado por calcularFadigaSubmusculos
- * @param {object} opts - { destaques, compacto, semLegenda }
+ * Gera HTML do mapa anatômico 3D realista (Frente e Costas) sobre icons/corpo-anatomia.png.
+ * Utiliza multiply: zero vazamento fora do corpo e contraste nítido entre primário e secundário.
  */
 export function renderMapaMuscular(estadoFadiga, { destaques = null, compacto = false, semLegenda = false } = {}) {
   const filtroId = `mm-soft-${++renderSeq}`;
   const frente = Object.entries(FORMAS_FRENTE).map(([id, svg]) => grupoSvg(estadoFadiga, destaques, id, svg, 'frente')).join('');
   const costas = Object.entries(FORMAS_COSTAS).map(([id, svg]) => grupoSvg(estadoFadiga, destaques, id, svg, 'costas')).join('');
 
+  const temVermelho = destaques && Object.values(destaques).includes('primario_vermelho');
   const legenda = semLegenda ? '' : destaques
-    ? `<div class="mm-legenda" aria-label="Legenda da sessão">
-        <span><i class="sw ativo"></i>Primário</span>
+    ? `<div class="mm-legenda" aria-label="Legenda muscular">
+        <span><i class="sw ${temVermelho ? 'fadigado' : 'ativo'}"></i>Primário</span>
         <span><i class="sw sec"></i>Secundário</span>
       </div>`
     : `<div class="mm-legenda" aria-label="Legenda de recuperação">
-        <span><i class="sw ativo"></i>Ativo (recuperado)</span>
+        <span><i class="sw ativo"></i>Ativo</span>
         <span><i class="sw recuperando"></i>Recuperando</span>
         <span><i class="sw fadigado"></i>Fadigado</span>
         <span><i class="sw neutro"></i>Descansado</span>
@@ -109,8 +115,8 @@ export function renderMapaMuscular(estadoFadiga, { destaques = null, compacto = 
       <img class="mm-img" src="icons/corpo-anatomia.png" width="${IMG_W}" height="${IMG_H}" alt="" draggable="false">
       <svg class="mm-overlay" viewBox="0 0 ${IMG_W} ${IMG_H}" preserveAspectRatio="xMidYMid meet">
         <defs>
-          <filter id="${filtroId}" x="-10%" y="-10%" width="120%" height="120%">
-            <feGaussianBlur stdDeviation="4"/>
+          <filter id="${filtroId}" x="-5%" y="-5%" width="110%" height="110%">
+            <feGaussianBlur stdDeviation="1.2"/>
           </filter>
         </defs>
         <g filter="url(#${filtroId})">${frente}${costas}</g>
@@ -121,12 +127,12 @@ export function renderMapaMuscular(estadoFadiga, { destaques = null, compacto = 
   </div>`;
 }
 
-/** Miniatura anatômica compacta para a barra de métricas da sessão ativa (clique abre Distribuição muscular). */
+/** Miniatura anatômica compacta para a barra de métricas da sessão ativa. */
 export function renderMiniMapa(destaques = {}) {
   const frente = Object.entries(FORMAS_FRENTE).filter(([id]) => destaques[id])
-    .map(([id, svg]) => `<g style="fill:${destaques[id] === 'primario' || destaques[id] === 'ativo' ? '#1a8cff' : '#38bdf8'}">${svg}</g>`).join('');
+    .map(([id, svg]) => `<g style="fill:${destaques[id] === 'primario' || destaques[id] === 'ativo' ? '#008cff' : '#7dd3fc'}">${svg}</g>`).join('');
   const costas = Object.entries(FORMAS_COSTAS).filter(([id]) => destaques[id])
-    .map(([id, svg]) => `<g style="fill:${destaques[id] === 'primario' || destaques[id] === 'ativo' ? '#1a8cff' : '#38bdf8'}">${svg}</g>`).join('');
+    .map(([id, svg]) => `<g style="fill:${destaques[id] === 'primario' || destaques[id] === 'ativo' ? '#008cff' : '#7dd3fc'}">${svg}</g>`).join('');
 
   return `<span class="mm-mini" aria-hidden="true">
     <img src="icons/corpo-anatomia.png" alt="" draggable="false">
@@ -134,7 +140,49 @@ export function renderMiniMapa(destaques = {}) {
   </span>`;
 }
 
-/** Agrupa sub-regiões nos grandes grupos musculares (para lista limpa estilo Hevy Print 2). */
+/**
+ * Ícone circular 3D anatômico do exercício (100% offline e uniforme).
+ * Foca automaticamente na vista Frente ou Costas conforme o músculo primário,
+ * acendendo o primário em vermelho vivo (#ff3b30) e os secundários em azul claro (#38bdf8).
+ */
+export function renderAvatarMuscular(def, tamanho = 44) {
+  const subs = Object.entries(def?.submusculos || {}).sort((a, b) => b[1] - a[1]);
+  const topId = subs[0]?.[0];
+  const topDef = topId ? SUBMUSCULO_POR_ID[topId] : null;
+  const ehCostas = topDef?.lado === 'costas';
+  const mapaFormas = ehCostas ? FORMAS_COSTAS : FORMAS_FRENTE;
+  const vbox = ehCostas ? '535 110 326 600' : '36 110 326 600';
+  const prims = subs.filter(([, w]) => w >= 0.75).map(([id]) => id);
+  const secs = subs.filter(([, w]) => w < 0.75 && w >= 0.35).map(([id]) => id);
+
+  const camadas = [];
+  for (const id of secs) {
+    if (mapaFormas[id]) camadas.push(`<g style="fill:#7dd3fc">${mapaFormas[id]}</g>`);
+  }
+  for (const id of prims) {
+    if (mapaFormas[id]) camadas.push(`<g style="fill:#ff3b30">${mapaFormas[id]}</g>`);
+  }
+  // Se o músculo primário não apareceu nesta vista (ex.: lado === 'ambos'), tenta pintar na vista escolhida
+  if (!camadas.length && topId && FORMAS_FRENTE[topId]) {
+    camadas.push(`<g style="fill:#ff3b30">${FORMAS_FRENTE[topId]}</g>`);
+  }
+  // Posicionamento da imagem 900x783 dentro do quadrado focado em frente ou costas
+  const imgX = ehCostas ? -535 : -36;
+  const imgY = -110;
+  const size = Number(tamanho) || 44;
+
+  return `<div class="hv-ex-ava mm-ava" style="width:${size}px;height:${size}px" aria-hidden="true">
+    <svg viewBox="0 0 326 326" width="${size}" height="${size}" preserveAspectRatio="xMidYMin slice">
+      <rect width="326" height="326" fill="#000"/>
+      <g transform="translate(${ehCostas ? -535 : -36}, -115)">
+        <image href="icons/corpo-anatomia.png" x="0" y="0" width="${IMG_W}" height="${IMG_H}"/>
+        <g style="mix-blend-mode:multiply">${camadas.join('')}</g>
+      </g>
+    </svg>
+  </div>`;
+}
+
+/** Agrupa sub-regiões nos grandes grupos musculares (lista limpa estilo Hevy). */
 export function resumirPorGrupoMuscular(estadoFadiga, seriesSessao = null) {
   const grupos = {};
   for (const s of SUBMUSCULOS) {

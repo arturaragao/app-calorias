@@ -113,10 +113,10 @@
 .mm-img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; user-select: none; }
 .mm-overlay {
   position: absolute; inset: 0; width: 100%; height: 100%;
-  mix-blend-mode: screen;
+  mix-blend-mode: multiply; pointer-events: auto;
 }
 .mm-reg { cursor: pointer; transition: opacity .15s ease; }
-.mm-reg:hover, .mm-reg:focus-visible { opacity: .88; outline: none; stroke: #ffffff; stroke-width: 3; }
+.mm-reg:hover, .mm-reg:focus-visible { opacity: .9; outline: none; stroke: #ffffff; stroke-width: 2.5; }
 .mm-lados {
   display: grid; grid-template-columns: 1fr 1fr; text-align: center;
   max-width: 440px; width: 100%; margin: -4px auto 0;
@@ -128,10 +128,10 @@
 }
 .mm-legenda span { display: inline-flex; align-items: center; gap: 6px; }
 .mm-legenda .sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
-.mm-legenda .sw.ativo { background: #1a8cff; }
-.mm-legenda .sw.sec { background: #38bdf8; }
-.mm-legenda .sw.recuperando { background: #f59e0b; }
-.mm-legenda .sw.fadigado { background: #ef4444; }
+.mm-legenda .sw.ativo { background: #008cff; }
+.mm-legenda .sw.sec { background: #7dd3fc; }
+.mm-legenda .sw.recuperando { background: #ff9f0a; }
+.mm-legenda .sw.fadigado { background: #ff3b30; }
 .mm-legenda .sw.neutro { background: #52525b; }
 
 /* Mini mapa na faixa de métricas da sessão ativa */
@@ -146,7 +146,7 @@
   background: #000000; border-radius: 6px; overflow: hidden;
 }
 .mm-mini img { display: block; width: 100%; height: 100%; object-fit: contain; }
-.mm-mini svg { position: absolute; inset: 0; width: 100%; height: 100%; mix-blend-mode: screen; }
+.mm-mini svg { position: absolute; inset: 0; width: 100%; height: 100%; mix-blend-mode: multiply; }
 
 /* Lista "Músculo | Recuperação / Séries" (Hevy Print 2) */
 .hv-musc-cab {
@@ -206,15 +206,60 @@
 .hv-ex-h { display: flex; align-items: center; gap: 12px; }
 .hv-ex-ava {
   position: relative; width: 44px; height: 44px; border-radius: 50%; flex: none; overflow: hidden;
-  background: #121214; color: #ffffff; border: 1px solid var(--borda);
+  background: #000000; color: #ffffff; border: 1px solid var(--borda);
   display: grid; place-items: center; font-weight: 700; font-size: 13px;
 }
+.hv-ex-ava.mm-ava svg { display: block; width: 100%; height: 100%; }
 .hv-ex-ava img {
   width: 100%; height: 100%; object-fit: cover; display: block;
 }
 .hv-ex-ava.sem-img {
   background: var(--sup2); color: var(--txt);
 }
+
+/* Cancelar treino minimizado na home */
+.hv-start-row { display: flex; gap: 8px; align-items: stretch; }
+.hv-start-row .hv-start-empty { flex: 1; min-width: 0; }
+.hv-cancel-btn {
+  flex: none; min-width: 48px; min-height: 48px; padding: 0 12px; border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--perigo) 45%, var(--borda));
+  background: var(--perigo-suave); color: var(--perigo);
+  font-size: 14px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer;
+}
+.hv-cancel-btn:active { opacity: .82; }
+
+/* Grupos prioritários expansíveis (Projeto Integrado) */
+.pj-grupo {
+  border-bottom: 1px solid var(--borda);
+}
+.pj-grupo:last-child { border-bottom: 0; }
+.pj-grupo-h {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 10px;
+}
+.pj-grupo-btn {
+  flex: 1; min-height: 40px; border: 0; background: none; color: var(--txt);
+  font: inherit; font-size: 14px; font-weight: 600; text-align: left;
+  display: flex; align-items: center; gap: 8px; cursor: pointer;
+}
+.pj-grupo-btn .pj-chk {
+  width: 18px; height: 18px; border-radius: 5px; border: 1.5px solid var(--txt2);
+  display: inline-grid; place-items: center; flex: none;
+}
+.pj-grupo-btn[aria-pressed="true"] .pj-chk { background: var(--acento-forte); border-color: var(--acento-forte); color: #fff; }
+.pj-grupo-btn small { color: var(--txt2); font-weight: 500; margin-left: 4px; }
+.pj-exp-btn {
+  min-height: 36px; padding: 0 10px; border: 0; border-radius: 8px;
+  background: var(--sup2); color: var(--txt2); font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.pj-fibras { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px 10px 36px; }
+.pj-resumo {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+  background: var(--sup); border: 1px solid var(--borda); border-left: 3px solid var(--acento);
+  border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; text-align: center;
+}
+.pj-resumo b { display: block; font-size: 1rem; color: var(--txt); font-variant-numeric: tabular-nums; }
+.pj-resumo span { font-size: 11px; color: var(--txt2); }
 
 /* Palco visual animado do exercício (Hevy Prints 1 e 3) */
 .hv-media-stage {

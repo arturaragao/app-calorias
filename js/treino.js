@@ -527,3 +527,43 @@ export function importarHevyCSV(textoCsv, catalogo = EXERCICIOS) {
   const sessoes = [...sessoesMap.values()].map(({ _exMap, ...s }) => s);
   return { sessoes, customizados: [...customMap.values()], totalLinhas: linhas.length - 1, ignoradasData };
 }
+
+/**
+ * Agrupa sessões pelo nome normalizado e devolve as rotinas mais recentes de cada treino
+ * (ex.: Costas e Bíceps, Ombro, Bíceps e Tríceps, Perna, Peito e Tríceps).
+ */
+export function extrairRotinasDoHistorico(sessoes = [], catalogo = EXERCICIOS) {
+  const ord = ordenarSessoes(sessoes);
+  const vistas = new Map();
+  for (const s of ord) {
+    const nome = String(s.nome || '').trim();
+    if (!nome || !(s.exercicios || []).length) continue;
+    const chave = normTxt(nome);
+    if (!chave || vistas.has(chave)) continue;
+    const exercicios = s.exercicios
+      .filter((e) => (e.series || []).some((x) => x.tipo !== 'aquec'))
+      .map((e) => {
+        const def = catalogo.find((x) => x.id === e.id);
+        const trab = e.series.filter((x) => x.tipo !== 'aquec');
+        const repsVals = trab.map((x) => Number(x.reps) || 0).filter((v) => v > 0);
+        const minR = repsVals.length ? Math.max(1, Math.min(...repsVals)) : (def?.faixaReps?.[0] || 8);
+        const maxR = repsVals.length ? Math.max(minR, Math.max(...repsVals)) : (def?.faixaReps?.[1] || 12);
+        return {
+          id: e.id,
+          nome: def?.nome || e.nome,
+          series: Math.max(1, trab.length),
+          faixaReps: [minR, maxR],
+        };
+      });
+    if (!exercicios.length) continue;
+    vistas.set(chave, {
+      id: `hist-${chave.replace(/[^a-z0-9]+/g, '-').slice(0, 36)}`,
+      nome,
+      descricao: `Sincronizada do último treino (${s.data || ''})`,
+      origem: 'historico',
+      dataBase: s.data || '',
+      exercicios,
+    });
+  }
+  return [...vistas.values()];
+}

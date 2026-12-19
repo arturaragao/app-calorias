@@ -1,5 +1,5 @@
-// sw.js — cache versionado do app (offline). Ao mudar arquivos, incremente VERSAO.
-const VERSAO = 'v34';   // manter igual a js/versao.js
+// sw.js — cache versionado leve (offline). Ao mudar arquivos, incremente VERSAO.
+const VERSAO = 'v35';   // manter igual a js/versao.js
 const CACHE = `calorias-${VERSAO}`;
 const ARQUIVOS = [
   './', 'index.html', 'css/app.css', 'css/treino.css', 'css/nutri.css', 'manifest.webmanifest', 'foods.json', 'porcoes.json',
@@ -26,24 +26,32 @@ const ARQUIVOS = [
   'js/planejamento.js', 'js/views/plano.js', 'js/views/restaurante.js', 'js/jejum.js', 'js/views/atalhos-ui.js', 'js/views/boas-vindas.js', 'js/instantaneos.js',
 ];
 
-const LAZY = new Set(['foods.json', 'porcoes.json']);
-const SHELL = ARQUIVOS.filter((u) => !LAZY.has(u));
+// Apenas o núcleo mínimo no install: evita 107 requisições simultâneas e deixa PC/celular instantâneos.
+const CORE_SHELL = [
+  './', 'index.html', 'css/app.css', 'css/treino.css', 'css/nutri.css',
+  'manifest.webmanifest', 'icons/sprite.svg', 'icons/icon-192.png',
+  'js/app.js', 'js/auth.js', 'js/db.js', 'js/state.js', 'js/ui.js',
+  'js/utils.js', 'js/versao.js', 'js/cores.js', 'js/icones.js',
+];
 
 self.addEventListener('install', (e) => {
-  // precache só do shell leve: deixa a abertura e atualização instantâneas (foods.json/porcoes.json entram sob demanda)
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' }))))
-    .then(() => self.skipWaiting()));   // atualização automática (DECISOES.md)
+  e.waitUntil(
+    caches.open(CACHE)
+      .then((c) => c.addAll(CORE_SHELL.map((u) => new Request(u, { cache: 'reload' }))))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('calorias-') && k !== CACHE).map((k) => caches.delete(k))))
-    .then(() => self.clients.claim()));
+  e.waitUntil(
+    caches.keys()
+      .then((ks) => Promise.all(ks.filter((k) => k.startsWith('calorias-') && k !== CACHE).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
 });
 
 self.addEventListener('message', (e) => { if (e.data === 'pular-espera') self.skipWaiting(); });
 
-// Compartilhar para o app (Web Share Target, manifest › share_target): o Android manda um POST com texto/imagens;
-// guardamos no cache "compartilhado" e abrimos o app em #compartilhado, que lê e oferece o que fazer.
 async function receberCompartilhado(req) {
   try {
     const f = await req.formData();
@@ -53,11 +61,10 @@ async function receberCompartilhado(req) {
     await Promise.all(arqs.slice(0, 3).map((x, i) => c.put(`./compartilhado/${i}`, new Response(x, { headers: { 'content-type': x.type || 'image/jpeg' } }))));
     const meta = { titulo: f.get('title') || '', texto: f.get('text') || '', url: f.get('url') || '', imagens: Math.min(arqs.length, 3), em: Date.now() };
     await c.put('./compartilhado/meta', new Response(JSON.stringify(meta), { headers: { 'content-type': 'application/json' } }));
-  } catch (err) { /* abre o app mesmo assim; a tela avisa que não recebeu nada */ }
+  } catch (err) {}
   return Response.redirect('./#compartilhado', 303);
 }
 
-// cache primeiro para arquivos do app; requisições externas (Open Food Facts, Etapa 5) vão direto à rede
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method === 'POST' && url.origin === location.origin && url.pathname.endsWith('/compartilhar')) {
@@ -65,14 +72,17 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
-  e.respondWith(caches.match(e.request, { ignoreSearch: true }).then((r) => {
-    if (r) return r;
-    return fetch(e.request).then((resp) => {
-      if (resp && resp.ok && [...LAZY].some((p) => url.pathname.endsWith('/' + p))) {
-        const copia = resp.clone();
-        caches.open(CACHE).then((c) => c.put(e.request, copia)).catch(() => {});
-      }
-      return resp;
-    }).catch(() => (e.request.mode === 'navigate' ? caches.match('index.html') : Response.error()));
-  }));
+  // Cache-first com gravação sob demanda: evita mistura de CSS/JS de versões diferentes (cache da v35 é limpo no activate).
+  e.respondWith(
+    caches.match(e.request, { ignoreSearch: true }).then((r) => {
+      if (r) return r;
+      return fetch(e.request).then((resp) => {
+        if (resp && resp.ok) {
+          const copia = resp.clone();
+          caches.open(CACHE).then((c) => c.put(e.request, copia)).catch(() => {});
+        }
+        return resp;
+      }).catch(() => (e.request.mode === 'navigate' ? caches.match('index.html') : Response.error()));
+    })
+  );
 });

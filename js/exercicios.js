@@ -3,28 +3,33 @@
 // Faixas de volume semanal (MEV/MAV/MRV em séries efetivas equivalentes) inspiradas nas referências de hipertrofia (Israetel / RP).
 
 export const EQUIPAMENTOS = [
-  { id: 'barra_olimpica', nome: 'Barra olímpica e anilhas', curto: 'Barra' },
-  { id: 'rack_agachamento', nome: 'Rack de agachamento', curto: 'Rack' },
-  { id: 'banco', nome: 'Banco reto/inclinado', curto: 'Banco' },
-  { id: 'halteres', nome: 'Halteres', curto: 'Halteres' },
-  { id: 'barra_fixa', nome: 'Barra fixa', curto: 'Barra fixa' },
+  { id: 'barra_olimpica', nome: 'Barra olímpica (20 kg) e anilhas', curto: 'Barra' },
+  { id: 'rack_agachamento', nome: 'Rack de agachamento e suporte de supino', curto: 'Rack' },
+  { id: 'banco', nome: 'Banco inclinável', curto: 'Banco' },
+  { id: 'halteres', nome: 'Halteres ajustáveis (2× até 24 kg)', curto: 'Halteres' },
+  { id: 'barra_fixa', nome: 'Barra fixa (com ou sem peso)', curto: 'Barra fixa' },
+  { id: 'paralelas', nome: 'Paralelas (com ou sem peso)', curto: 'Paralelas' },
+  { id: 'polia_cabo', nome: 'Polia alta e baixa com pegadores', curto: 'Polia/Cabo' },
+  { id: 'extensora_flexora', nome: 'Cadeira extensora e flexora', curto: 'Ext./Flex.' },
   { id: 'peso_corporal', nome: 'Peso corporal', curto: 'Corpo' },
-  { id: 'polia_cabo', nome: 'Polias e cabos', curto: 'Polia/Cabo' },
-  { id: 'maquinas', nome: 'Máquinas guiadas (Leg press, extensora, peck deck…)', curto: 'Máquinas' },
+  { id: 'maquinas', nome: 'Outras máquinas guiadas (Leg press, peck deck…)', curto: 'Máquinas' },
   { id: 'smith', nome: 'Máquina Smith', curto: 'Smith' },
 ];
 
-export const EQUIPAMENTOS_PADRAO = ['barra_olimpica', 'rack_agachamento', 'banco', 'halteres', 'barra_fixa', 'peso_corporal'];
+export const EQUIPAMENTOS_PADRAO = [
+  'barra_olimpica', 'rack_agachamento', 'banco', 'halteres',
+  'barra_fixa', 'paralelas', 'polia_cabo', 'extensora_flexora', 'peso_corporal',
+];
 
 export const MODALIDADES_TREINO = {
   academia_casa: {
     id: 'academia_casa',
     nome: 'Academia de casa',
     curto: 'Casa',
-    resumo: 'Barra olímpica, rack, banco, halteres, barra fixa e peso corporal (editável)',
+    resumo: 'Hack/rack, barra olímpica 20 kg, banco inclinável, halteres 24 kg, barra fixa/paralela com peso, polia alta/baixa e extensora/flexora',
     equipamentos: [...EQUIPAMENTOS_PADRAO],
     qtdHalteres: 2,
-    maxHalterKg: null,
+    maxHalterKg: 24,
   },
   academia_completa: {
     id: 'academia_completa',
@@ -45,6 +50,24 @@ export const MODALIDADES_TREINO = {
     maxHalterKg: 24,
   },
 };
+
+const PALAVRAS_MINUSCULAS = new Set(['de', 'da', 'do', 'das', 'dos', 'com', 'sem', 'no', 'na', 'nos', 'nas', 'em', 'e', 'ou', 'a', 'o', 'para', 'por', 'ao']);
+const SIGLAS_EX = new Set(['RDL', 'OHP', 'OHS', 'LPO', 'CSV', 'Y/T/W']);
+
+/** Formata nome de exercício em Title Case limpo em português (primeira letra de cada palavra maiúscula). */
+export function formatarNomeExercicio(nome) {
+  const s = String(nome || '').trim();
+  if (!s) return '';
+  let idx = 0;
+  return s.replace(/([(\[/]\s*)?([^\s()\/\[\],]+)/g, (match, pref = '', palavra) => {
+    const clean = palavra.toUpperCase();
+    const pos = idx++;
+    if (SIGLAS_EX.has(clean)) return pref + clean;
+    const low = palavra.toLowerCase();
+    if (pos > 0 && !pref && PALAVRAS_MINUSCULAS.has(low)) return pref + low;
+    return pref + low.charAt(0).toUpperCase() + low.slice(1);
+  });
+}
 
 export const EXIGEM_DOIS_HALTERES = new Set([
   'supino-reto-halter', 'supino-inclinado-halter', 'supino-declinado-halter',
@@ -96,7 +119,7 @@ export const SUBMUSCULO_POR_ID = Object.fromEntries(SUBMUSCULOS.map((s) => [s.id
 
 // helper conciso para declarar exercícios
 const ex = (id, nome, categoria, equipamentos, composto, faixaReps, descansoS, submusculos, dica = '', aliases = []) => ({
-  id, nome, categoria, equipamentos, composto, faixaReps, descansoS, submusculos, dica, aliases,
+  id, nome: formatarNomeExercicio(nome), categoria, equipamentos, composto, faixaReps, descansoS, submusculos, dica, aliases,
 });
 
 export const EXERCICIOS = [
@@ -420,13 +443,13 @@ export const EXERCICIOS = [
   ex('leg-press-45', 'Leg press 45°', 'Pernas', ['maquinas'], true, [8, 12], 120,
     { quad_vastos: 1.0, quad_reto: 0.7, gluteo_max: 0.65, adutores: 0.5 },
     'Não trave totalmente os joelhos nem tire o quadril do banco.', ['leg press']),
-  ex('cadeira-extensora', 'Cadeira extensora', 'Pernas', ['maquinas'], false, [10, 15], 60,
+  ex('cadeira-extensora', 'Cadeira Extensora', 'Pernas', ['extensora_flexora'], false, [10, 15], 60,
     { quad_reto: 1.0, quad_vastos: 0.85 },
     'Segure 1 segundo no topo com os quadríceps bem contraídos.', ['leg extension', 'leg extensions']),
-  ex('mesa-flexora', 'Mesa flexora', 'Pernas', ['maquinas'], false, [10, 14], 60,
+  ex('mesa-flexora', 'Mesa Flexora', 'Pernas', ['extensora_flexora'], false, [10, 14], 60,
     { isquiotibiais: 1.0, pant_gastro: 0.3 },
     'Mantenha o quadril pressionado contra o banco durante a flexão.', ['lying leg curl', 'lying leg curls']),
-  ex('cadeira-flexora', 'Cadeira flexora', 'Pernas', ['maquinas'], false, [10, 14], 60,
+  ex('cadeira-flexora', 'Cadeira Flexora', 'Pernas', ['extensora_flexora'], false, [10, 14], 60,
     { isquiotibiais: 1.0 },
     'Excelente alongamento dos posteriores em posição sentada.', ['seated leg curl']),
   ex('cadeira-abdutora', 'Cadeira abdutora', 'Pernas', ['maquinas'], false, [12, 20], 60,
@@ -456,51 +479,72 @@ export const EXERCICIOS = [
   ex('elevacao-lateral-cabo', 'Elevação lateral no cabo', 'Ombros', ['polia_cabo'], false, [12, 18], 60,
     { delt_lat: 1.0, trap_sup: 0.3 },
     'Tensão máxima já no início do movimento.', ['cable lateral raise']),
-  ex('gluteo-polia-coice', 'Coice de glúteo na polia', 'Pernas', ['polia_cabo'], false, [12, 16], 60,
+  ex('gluteo-polia-coice', 'Coice de Glúteo na Polia', 'Pernas', ['polia_cabo'], false, [12, 16], 60,
     { gluteo_max: 1.0, gluteo_med: 0.45, isquiotibiais: 0.35 },
     'Evite arquear a lombar; foque na extensão do quadril.', ['cable glute kickback', 'one legged cable kickback']),
+  ex('paralelas-peito', 'Paralelas (Ênfase Peitoral)', 'Peitoral', ['paralelas'], true, [6, 12], 120,
+    { peito_inf: 1.0, peito_med: 0.7, delt_ant: 0.6, triceps_lat_med: 0.55 },
+    'Incline o tronco levemente à frente e afaste os cotovelos; pode usar cinto de carga.', ['chest dip', 'weighted chest dip', 'dips']),
+  ex('paralelas-triceps', 'Paralelas (Ênfase Tríceps)', 'Braços', ['paralelas'], true, [6, 12], 105,
+    { triceps_lat_med: 1.0, triceps_longa: 0.65, peito_inf: 0.45, delt_ant: 0.4 },
+    'Tronco mais vertical e cotovelos próximos ao corpo; ótimo com carga extra.', ['tricep dip', 'triceps dip', 'weighted dip']),
+  ex('barra-fixa-peso', 'Barra Fixa com Peso', 'Costas', ['barra_fixa'], true, [6, 10], 120,
+    { latissimo: 1.0, romboides: 0.6, trap_inf: 0.45, biceps_longa: 0.5, biceps_curta: 0.45, antebraco: 0.4 },
+    'Use cinto de carga; puxe o peito em direção à barra sem balançar o corpo.', ['weighted pull up', 'pull up (weighted)']),
 ];
 
 export const EXERCICIO_POR_ID = Object.fromEntries(EXERCICIOS.map((e) => [e.id, e]));
 
 export const ROTINAS_PADRAO = [
   {
-    id: 'casa-empurrar',
-    nome: 'Empurrar & Core (Casa)',
-    descricao: 'Foco em peitoral superior/médio, ombros, tríceps e abdômen.',
+    id: 'casa-costas-biceps',
+    nome: 'Costas e Bíceps',
+    descricao: 'Barra fixa com peso, remada curvada, polia e bíceps.',
     exercicios: [
-      { id: 'supino-inclinado-barra', series: 4, faixaReps: [6, 10] },
-      { id: 'supino-reto-halter', series: 3, faixaReps: [8, 12] },
-      { id: 'desenvolvimento-barra', series: 3, faixaReps: [6, 10] },
-      { id: 'elevacao-lateral-halter', series: 3, faixaReps: [12, 18] },
-      { id: 'triceps-frances-halter', series: 3, faixaReps: [10, 14] },
-      { id: 'elevacao-pernas-barra', series: 3, faixaReps: [10, 15] },
-    ],
-  },
-  {
-    id: 'casa-puxar',
-    nome: 'Puxar & Posterior (Casa)',
-    descricao: 'Dorsal, trapézio, romboides, deltoide posterior e braços.',
-    exercicios: [
-      { id: 'barra-fixa-pronada', series: 4, faixaReps: [6, 10] },
+      { id: 'barra-fixa-peso', series: 4, faixaReps: [6, 10] },
       { id: 'remada-curvada-barra', series: 4, faixaReps: [6, 10] },
-      { id: 'remada-unilateral-halter', series: 3, faixaReps: [8, 12] },
-      { id: 'crucifixo-inverso-peito-apoiado', series: 3, faixaReps: [12, 18] },
-      { id: 'rosca-inclinada-halter', series: 3, faixaReps: [10, 14] },
+      { id: 'remada-unilateral-cabo', series: 3, faixaReps: [10, 14] },
+      { id: 'puxada-frente-polia', series: 3, faixaReps: [8, 12] },
+      { id: 'rosca-direta-barra', series: 3, faixaReps: [8, 12] },
       { id: 'rosca-martelo', series: 3, faixaReps: [10, 14] },
     ],
   },
   {
-    id: 'casa-pernas-lpo',
-    nome: 'Pernas & LPO (Casa)',
-    descricao: 'Potência olímpica, força de pernas, cadeia posterior e panturrilha.',
+    id: 'casa-peito-triceps',
+    nome: 'Peito e Tríceps',
+    descricao: 'Supino reto/inclinado, paralelas com peso e tríceps na polia.',
     exercicios: [
-      { id: 'power-clean', series: 4, faixaReps: [3, 5] },
-      { id: 'agachamento-livre', series: 4, faixaReps: [5, 8] },
-      { id: 'levantamento-terra-romeno', series: 3, faixaReps: [8, 10] },
-      { id: 'agachamento-bulgaro-halter', series: 3, faixaReps: [8, 12] },
-      { id: 'panturrilha-pe-halter', series: 4, faixaReps: [12, 20] },
-      { id: 'panturrilha-sentado-halter', series: 3, faixaReps: [15, 22] },
+      { id: 'supino-reto-barra', series: 4, faixaReps: [6, 10] },
+      { id: 'supino-inclinado-halter', series: 3, faixaReps: [8, 12] },
+      { id: 'paralelas-peito', series: 3, faixaReps: [6, 12] },
+      { id: 'crossover-polia', series: 3, faixaReps: [12, 16] },
+      { id: 'triceps-polia-corda', series: 3, faixaReps: [10, 15] },
+      { id: 'triceps-frances-halter', series: 3, faixaReps: [10, 14] },
+    ],
+  },
+  {
+    id: 'casa-perna',
+    nome: 'Perna',
+    descricao: 'Agachamento livre, terra romeno, extensora, flexora e panturrilha.',
+    exercicios: [
+      { id: 'agachamento-livre', series: 4, faixaReps: [6, 10] },
+      { id: 'levantamento-terra-romeno', series: 4, faixaReps: [8, 10] },
+      { id: 'cadeira-extensora', series: 3, faixaReps: [10, 15] },
+      { id: 'mesa-flexora', series: 3, faixaReps: [10, 14] },
+      { id: 'panturrilha-pe-barra', series: 4, faixaReps: [12, 20] },
+    ],
+  },
+  {
+    id: 'casa-ombro-bracos',
+    nome: 'Ombro, Bíceps e Tríceps',
+    descricao: 'Desenvolvimento, lateral/posterior no cabo e braços completos.',
+    exercicios: [
+      { id: 'desenvolvimento-halter', series: 4, faixaReps: [8, 12] },
+      { id: 'elevacao-lateral-cabo', series: 4, faixaReps: [12, 18] },
+      { id: 'face-pull-cabo', series: 3, faixaReps: [12, 20] },
+      { id: 'rosca-inclinada-halter', series: 3, faixaReps: [10, 14] },
+      { id: 'rosca-polia-baixa', series: 3, faixaReps: [10, 14] },
+      { id: 'paralelas-triceps', series: 3, faixaReps: [8, 12] },
     ],
   },
 ];
