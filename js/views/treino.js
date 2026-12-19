@@ -1,0 +1,837 @@
+// views/treino.js — Aba Treino (musculação & LPO em casa, estilo Hevy + mapa de fadiga granular + Kit UI v3).
+
+import { db } from '../db.js';
+import { estado, salvarConfig } from '../state.js';
+import { ic } from '../icones.js';
+import { topo, esc, $, aviso, abrirFolha, fecharFolha, vibrar, confirmar } from '../ui.js';
+import { chaveData, fmtData, fmtNum, lerNumero } from '../utils.js';
+import {
+  EQUIPAMENTOS, EQUIPAMENTOS_PADRAO, SUBMUSCULOS, SUBMUSCULO_POR_ID,
+  ROTINAS_PADRAO, montarCatalogo, buscarExercicio, compativelComEquipamentos,
+} from '../exercicios.js';
+import {
+  calcular1RM, calcularAnilhas, volumeSessao, ordenarSessoes, ultimaExecucao,
+  sugerirProximaCarga, calcularFadigaSubmusculos, detectarNegligenciados,
+  gerarSugestaoTreino, resumoSessao, importarHevyCSV,
+} from '../treino.js';
+import { renderMapaMuscular } from '../mapa-muscular.js';
+
+const CHAVE_ATIVO = 'treinoAtivo';
+const TIPOS_SERIE = ['trabalho', 'aquec', 'falha', 'drop'];
+const TIPO_LABEL = { aquec: 'A', falha: 'F', drop: 'D' };
+const TIPO_NOME = { trabalho: 'Trabalho', aquec: 'Aquecimento', falha: 'Falha', drop: 'Drop-set' };
+
+let telaEl = null;
+let sessoesCache = [];
+let rotinasCache = [];
+let sessaoAtiva = null;
+let fadigaAtual = {};
+let timerDescanso = null;   // { fimMs, totalS }
+let intervaloRelogio = null;
+
+// ---------- Helpers de persistência ----------
+
+const lerAtivo = () => { try { return JSON.parse(localStorage.getItem(CHAVE_ATIVO) || 'null'); } catch { return null; } };
+const gravarAtivo = (s) => {
+  sessaoAtiva = s;
+  try { if (s) localStorage.setItem(CHAVE_ATIVO, JSON.stringify(s)); else localStorage.removeItem(CHAVE_ATIVO); } catch {}
+};
+
+const equipsUsuario = () => (Array.isArray(estado.config.equipamentosCasa) && estado.config.equipamentosCasa.length
+  ? estado.config.equipamentosCasa : EQUIPAMENTOS_PADRAO);
+const cfgTreino = () => ({ barraKg: 20, anilhas: [20, 15, 10, 5, 2.5, 1.25], descansoCompostoS: 90, descansoIsoladorS: 60, exerciciosCustom: [], ...(estado.config.treino || {}) });
+const catalogoAtual = () => montarCatalogo(cfgTreino().exerciciosCustom);
+
+async function carregarDados() {
+  const [ws, rs] = await Promise.all([db.getAll('workouts'), db.getAll('routines')]);
+  sessoesCache = ordenarSessoes(ws.map(([, v]) => v).filter(Boolean));
+  const salvas = rs.map(([, v]) => v).filter(Boolean);
+  if (!salvas.length) {
+    // semente inicial: grava as fichas padrão para que criar/editar uma não apague as outras
+    for (const r of ROTINAS_PADRAO) await db.put('routines', r.id, r);
+    rotinasCache = [...ROTINAS_PADRAO];
+  } else {
+    rotinasCache = salvas;
+  }
+  fadigaAtual = calcularFadigaSubmusculos(sessoesCache, Date.now(), catalogoAtual());
+}
+
+const fmtTempo = (seg) => {
+  const s = Math.max(0, Math.floor(seg));
+  const m = Math.floor(s / 60), r = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+};
+
+const fmtDur = (ms) => {
+  const min = Math.max(0, Math.floor(ms / 60000));
+  if (min < 60) return `${min} min`;
+  return `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, '0')}m`;
+};
+
+const fmtKg = (v) => fmtNum(Math.round((Number(v) || 0) * 100) / 100);
+
+// ---------- Entrypoint ----------
+
+export async function render(tela) {
+  telaEl = tela;
+  sessaoAtiva = lerAtivo();
+  await carregarDados();
+  if (sessaoAtiva) desenharSessao();
+  else desenharHome();
+}
+
+// ---------- Home do Treino ----------
+
+function desenharHome() {
+  pararRelogios();
+  const topoEl = $('#topo');
+  if (topoEl) topoEl.onclick = null;
+  telaEl.oninput = null;
+  topo('<h1 class="esq">Treino</h1>');
+  const agora = Date.now();
+  const ha7 = agora - 7 * 86400000;
+  const ses7 = sessoesCache.filter((s) => (s.fimMs || s.inicioMs || 0) >= ha7);
+  const vol7 = ses7.reduce((s, w) => s + volumeSessao(w).volumeKg, 0);
+  const todosSubs = Object.values(fadigaAtual);
+  const mediaRec = todosSubs.length ? Math.round(todosSubs.reduce((s, x) => s + x.recuperacao, 0) / todosSubs.length) : 100;
+  const negl = detectarNegligenciados(fadigaAtual, equipsUsuario(), catalogoAtual(), 4);
+  const recentes = sessoesCache.slice(0, 6);
+  const temAtivo = !!sessaoAtiva;
+
+  telaEl.innerHTML = `<div class="tr-wrap">
+    <div class="tr-head">
+      <div>
+        <h2 class="tr-titulo">Academia em casa</h2>
+        <p class="tr-sub">${temAtivo ? `Em andamento: ${esc(sessaoAtiva.nome)}` : `${equipsUsuario().length} equipamentos ativos`}</p>
+      </div>
+      <button type="button" class="tr-cta" data-iniciar-vazio>${ic('play', 'p')} ${temAtivo ? 'Continuar treino' : 'Iniciar treino'}</button>
+    </div>
+
+    <section class="tr-resumo" aria-label="Resumo semanal de treino">
+      <div class="tr-resumo-p">
+        <b class="num">${ses7.length}</b>
+        <span>${ses7.length === 1 ? 'treino nos últimos 7 dias' : 'treinos nos últimos 7 dias'}</span>
+      </div>
+      <div class="tr-resumo-s">
+        <b class="num">${fmtNum(Math.round(vol7))} kg</b>
+        <span>volume 7d</span>
+      </div>
+      <div class="tr-resumo-s">
+        <b class="num">${mediaRec}%</b>
+        <span>recuperação média</span>
+      </div>
+    </section>
+
+    <section class="tr-mapa-card" aria-label="Mapa de fadiga e recuperação muscular">
+      <div class="tr-sec-h" style="margin:0 0 8px">
+        <h2>Mapa de fadiga</h2>
+        <span class="mudo" style="font-size:var(--fs-12)">Toque num músculo</span>
+      </div>
+      ${renderMapaMuscular(fadigaAtual)}
+    </section>
+
+    ${negl.length ? `<section class="tr-radar" aria-label="Musculatura abaixo da meta semanal">
+      <div class="tr-radar-top">
+        <b>Prioridades da semana</b>
+        <button type="button" class="tr-cel-acao" data-gerar-auto>${ic('sparkles', 'p')} Montar treino</button>
+      </div>
+      <p style="margin:0;font-size:var(--fs-13);opacity:.9">Sub-regiões abaixo do volume mínimo efetivo (MEV) nos últimos 7 dias:</p>
+      <div class="tr-radar-lista">
+        ${negl.map((n) => `<button type="button" class="tr-pilula" data-sub="${n.id}">${esc(n.curto)} · ${fmtKg(n.series7d)}/${n.mev} sér.</button>`).join('')}
+      </div>
+    </section>` : ''}
+
+    <div class="tr-sec-h">
+      <h2>Fichas de treino</h2>
+      <button type="button" class="tr-link" data-nova-rotina>${ic('plus', 'p')} Nova ficha</button>
+    </div>
+    <div class="tr-grupo">
+      ${rotinasCache.map((r) => `<div class="tr-cel">
+        <span class="tr-cel-ic">${ic('layers', 'p')}</span>
+        <div class="tr-cel-txt" data-editar-rotina="${esc(r.id)}" role="button" tabindex="0">
+          <b>${esc(r.nome)}</b>
+          <small>${r.exercicios.length} exercícios${r.descricao ? ' · ' + esc(r.descricao) : ''}</small>
+        </div>
+        <button type="button" class="tr-cel-acao" data-iniciar-rotina="${esc(r.id)}">Iniciar</button>
+      </div>`).join('')}
+    </div>
+
+    <div class="tr-sec-h">
+      <h2>Histórico recente</h2>
+      ${recentes.length ? `<span class="mudo">${sessoesCache.length} total</span>` : ''}
+    </div>
+    <div class="tr-grupo">
+      ${recentes.length ? recentes.map((s) => {
+        const v = volumeSessao(s);
+        return `<button type="button" class="tr-cel" data-ver-sessao="${esc(s.id)}">
+          <span class="tr-cel-ic ceu">${ic('dumbbell', 'p')}</span>
+          <span class="tr-cel-txt">
+            <b>${esc(s.nome || 'Treino')}</b>
+            <small>${fmtData(s.data)} · ${v.seriesEfetivas} séries · ${fmtNum(v.volumeKg)} kg</small>
+          </span>
+          <span class="tr-cel-fim">${ic('chevron-right', 'p')}</span>
+        </button>`;
+      }).join('') : `<div class="tr-vazio">Nenhum treino registrado ainda. Comece por uma ficha acima ou importe seu histórico do Hevy.</div>`}
+    </div>
+
+    <div class="tr-sec-h"><h2>Ferramentas</h2></div>
+    <div class="tr-grupo">
+      <button type="button" class="tr-cel" data-equipamentos>
+        <span class="tr-cel-ic pedra">${ic('sliders-horizontal', 'p')}</span>
+        <span class="tr-cel-txt"><b>Equipamentos de casa</b><small>Barra olímpica, rack, banco, halteres, barra fixa</small></span>
+        <span class="tr-cel-fim">${equipsUsuario().length} ${ic('chevron-right', 'p')}</span>
+      </button>
+      <button type="button" class="tr-cel" data-anilhas-avulso>
+        <span class="tr-cel-ic salvia">${ic('disc', 'p')}</span>
+        <span class="tr-cel-txt"><b>Calculadora de anilhas</b><small>Barra ${fmtKg(cfgTreino().barraKg)} kg · montagem rápida por lado</small></span>
+        <span class="tr-cel-fim">${ic('chevron-right', 'p')}</span>
+      </button>
+      <button type="button" class="tr-cel" data-importar-hevy>
+        <span class="tr-cel-ic pessego">${ic('upload', 'p')}</span>
+        <span class="tr-cel-txt"><b>Importar histórico do Hevy</b><small>Arquivo CSV exportado do app Hevy</small></span>
+        <span class="tr-cel-fim">${ic('chevron-right', 'p')}</span>
+      </button>
+      <button type="button" class="tr-cel" data-catalogo>
+        <span class="tr-cel-ic manteiga">${ic('search', 'p')}</span>
+        <span class="tr-cel-txt"><b>Catálogo de exercícios</b><small>${catalogoAtual().length} exercícios com sub-regiões anatômicas</small></span>
+        <span class="tr-cel-fim">${ic('chevron-right', 'p')}</span>
+      </button>
+    </div>
+  </div>`;
+
+  ligarEventosHome();
+}
+
+function ligarEventosHome() {
+  telaEl.onclick = (e) => {
+    const sub = e.target.closest('[data-sub]');
+    if (sub) return folhaSubmusculo(sub.dataset.sub);
+    if (e.target.closest('[data-iniciar-vazio]')) return sessaoAtiva ? desenharSessao() : iniciarSessao({ nome: 'Treino livre', exercicios: [] });
+    if (e.target.closest('[data-gerar-auto]')) return iniciarTreinoInteligente('auto');
+    const irRot = e.target.closest('[data-iniciar-rotina]');
+    if (irRot) return iniciarPorRotina(irRot.dataset.iniciarRotina);
+    const edRot = e.target.closest('[data-editar-rotina]');
+    if (edRot) return folhaEditarRotina(edRot.dataset.editarRotina);
+    if (e.target.closest('[data-nova-rotina]')) return folhaEditarRotina(null);
+    const ver = e.target.closest('[data-ver-sessao]');
+    if (ver) return folhaDetalheSessao(ver.dataset.verSessao);
+    if (e.target.closest('[data-equipamentos]')) return folhaEquipamentos();
+    if (e.target.closest('[data-anilhas-avulso]')) return folhaAnilhas(60);
+    if (e.target.closest('[data-importar-hevy]')) return folhaImportarHevy();
+    if (e.target.closest('[data-catalogo]')) return folhaSeletorExercicio({ modo: 'ver' });
+  };
+  telaEl.onkeydown = (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      const sub = e.target.closest('[data-sub]');
+      if (sub) { e.preventDefault(); folhaSubmusculo(sub.dataset.sub); return; }
+      const ed = e.target.closest('[data-editar-rotina]');
+      if (ed) { e.preventDefault(); folhaEditarRotina(ed.dataset.editarRotina); }
+    }
+  };
+}
+
+// ---------- Iniciar sessão ----------
+
+function iniciarPorRotina(rotinaId) {
+  const rot = rotinasCache.find((r) => r.id === rotinaId);
+  if (!rot) return;
+  const cat = catalogoAtual();
+  const exercicios = rot.exercicios.map((item) => {
+    const def = buscarExercicio(item.id, cat);
+    const faixa = item.faixaReps || def?.faixaReps || [8, 12];
+    const sug = sugerirProximaCarga(item.id, sessoesCache, faixa);
+    const ult = ultimaExecucao(item.id, sessoesCache);
+    const qtd = Math.max(1, Number(item.series) || 3);
+    const ultTrabalho = (ult?.exercicio?.series || []).filter((s) => s.tipo !== 'aquec');
+    return {
+      id: item.id,
+      nome: def?.nome || item.nome || item.id,
+      faixaReps: faixa,
+      descansoS: def?.descansoS || 90,
+      series: Array.from({ length: qtd }, (_, i) => ({
+        tipo: 'trabalho',
+        kg: sug?.kg ?? ultTrabalho[i]?.kg ?? 0,
+        reps: sug?.reps ?? ultTrabalho[i]?.reps ?? faixa[0],
+        rir: '',
+        feita: false,
+      })),
+    };
+  });
+  iniciarSessao({ nome: rot.nome, exercicios, rotinaId: rot.id });
+}
+
+function iniciarTreinoInteligente(foco, subId = null) {
+  const exercicios = gerarSugestaoTreino(sessoesCache, equipsUsuario(), catalogoAtual(), { foco, subId, qtdExercicios: 5 });
+  const nome = subId ? `Foco: ${SUBMUSCULO_POR_ID[subId]?.curto || 'Região'}` : 'Treino inteligente';
+  iniciarSessao({ nome, exercicios });
+  aviso('Treino montado com base nos músculos descansados e abaixo da meta.');
+}
+
+async function iniciarSessao({ nome, exercicios, rotinaId = null }) {
+  if (sessaoAtiva) {
+    const ok = await confirmar(`Você já tem "${sessaoAtiva.nome}" em andamento. Deseja substituí-lo pelo novo treino?`, { titulo: 'Substituir treino ativo', ok: 'Substituir', perigo: true });
+    if (!ok) return;
+  }
+  const nova = {
+    id: `w-${Date.now()}`,
+    nome: nome || 'Treino',
+    rotinaId,
+    data: chaveData(),
+    inicioMs: Date.now(),
+    exercicios: exercicios || [],
+  };
+  gravarAtivo(nova);
+  desenharSessao();
+}
+
+// ---------- Tela de Sessão Ativa (estilo Hevy) ----------
+
+function desenharSessao() {
+  pararRelogios();
+  const cat = catalogoAtual();
+  const { volumeKg, seriesEfetivas } = volumeSessao(sessaoAtiva);
+  topo(`<button type="button" class="ico" data-voltar-home aria-label="Minimizar treino">${ic('chevron-down')}</button>
+    <h1 style="font-size:1rem">${esc(sessaoAtiva.nome)}</h1>
+    <button type="button" class="tr-cel-acao" data-finalizar>Finalizar</button>`);
+  $('#topo').onclick = (e) => {
+    if (e.target.closest('[data-voltar-home]')) { fecharFolha(true); return desenharHome(); }
+    if (e.target.closest('[data-finalizar]')) return finalizarSessao();
+  };
+
+  telaEl.innerHTML = `<div class="tr-wrap${timerDescanso ? ' com-timer' : ''}">
+    <div class="tr-ativa-bar">
+      <div class="tr-ativa-stats">
+        <div><b id="tr-crono">${fmtDur(Date.now() - sessaoAtiva.inicioMs)}</b><span>duração</span></div>
+        <div><b id="tr-vol">${fmtNum(volumeKg)} kg</b><span>volume</span></div>
+        <div><b id="tr-ser">${seriesEfetivas}</b><span>séries</span></div>
+      </div>
+      <button type="button" class="tr-btn-peq perigo" data-descartar aria-label="Descartar treino">${ic('trash-2', 'p')}</button>
+    </div>
+
+    ${sessaoAtiva.exercicios.map((ex, ei) => {
+      const def = buscarExercicio(ex.id, cat);
+      const ult = ultimaExecucao(ex.id, sessoesCache);
+      const sug = sugerirProximaCarga(ex.id, sessoesCache, ex.faixaReps || def?.faixaReps || [8, 12]);
+      const subs = Object.entries(def?.submusculos || {}).sort((a, b) => b[1] - a[1]).slice(0, 3);
+      const usaBarra = def?.equipamentos?.includes('barra_olimpica');
+      let numTrab = 0;
+      return `<section class="tr-ex" data-ex="${ei}">
+        <div class="tr-ex-h">
+          <div>
+            <b>${esc(def?.nome || ex.nome)}</b>
+            ${subs.length ? `<div class="tr-ex-chips" style="margin-top:4px">${subs.map(([id, p]) => `<span class="tr-pilula ${p >= 0.8 ? 'salvia' : 'pedra'}">${esc(SUBMUSCULO_POR_ID[id]?.curto || id)}</span>`).join('')}</div>` : ''}
+          </div>
+          <div class="tr-ex-acoes">
+            ${usaBarra ? `<button type="button" class="tr-btn-peq ico-so" data-anilhas="${ei}" aria-label="Calculadora de anilhas">${ic('disc', 'p')}</button>` : ''}
+            <button type="button" class="tr-btn-peq ico-so" data-rem-ex="${ei}" aria-label="Remover exercício">${ic('x', 'p')}</button>
+          </div>
+        </div>
+        ${sug ? `<div class="tr-ex-sug">${ic('sparkles', 'p')} ${esc(sug.motivo)}</div>` : ''}
+        ${ult ? `<div class="tr-ex-ult">Última vez (${fmtData(ult.sessao.data)}): ${ult.exercicio.series.filter((s) => s.tipo !== 'aquec').slice(0, 4).map((s) => `${fmtKg(s.kg)}×${s.reps}`).join(' · ')}</div>` : ''}
+
+        <div class="tr-series">
+          <div class="tr-ser-cab"><span>Série</span><span>kg</span><span>reps</span><span>RIR</span><span>Ok</span></div>
+          ${ex.series.map((s, si) => {
+            const tipoSeguro = TIPO_NOME[s.tipo] ? s.tipo : 'trabalho';
+            if (tipoSeguro === 'trabalho') numTrab += 1;
+            const lbl = TIPO_LABEL[tipoSeguro] || String(numTrab);
+            return `<div class="tr-ser${s.feita ? ' feita' : ''}" data-s="${si}">
+              <button type="button" class="tr-ser-tipo ${tipoSeguro}" data-tipo="${ei}:${si}" title="${TIPO_NOME[tipoSeguro]}" aria-label="Tipo da série: ${TIPO_NOME[tipoSeguro]}">${lbl}</button>
+              <input class="tr-inp" type="text" inputmode="decimal" value="${s.kg === '' || s.kg == null ? '' : fmtKg(s.kg)}" data-campo="kg:${ei}:${si}" aria-label="Carga em kg">
+              <input class="tr-inp" type="text" inputmode="numeric" value="${s.reps === '' || s.reps == null ? '' : esc(String(s.reps))}" data-campo="reps:${ei}:${si}" aria-label="Repetições">
+              <input class="tr-inp" type="text" inputmode="numeric" placeholder="—" value="${s.rir === '' || s.rir == null ? '' : esc(String(s.rir))}" data-campo="rir:${ei}:${si}" aria-label="RIR (repetições na reserva)">
+              <button type="button" class="tr-chk${s.feita ? ' on' : ''}" data-chk="${ei}:${si}" aria-pressed="${!!s.feita}" aria-label="Concluir série">${ic('check', 'p')}</button>
+            </div>`;
+          }).join('')}
+        </div>
+
+        <div class="tr-ex-rodape">
+          <button type="button" class="tr-btn-peq" data-add-ser="${ei}">${ic('plus', 'p')} Série</button>
+          ${ex.series.length > 1 ? `<button type="button" class="tr-btn-peq" data-rem-ser="${ei}">${ic('minus', 'p')} Última</button>` : ''}
+        </div>
+      </section>`;
+    }).join('')}
+
+    <button type="button" class="tr-btn-largo" data-add-ex>${ic('plus', 'p')} Adicionar exercício</button>
+    <button type="button" class="tr-btn-largo forte" data-finalizar>${ic('check', 'p')} Finalizar treino</button>
+  </div>
+  ${timerDescanso ? renderTimerHtml() : ''}`;
+
+  ligarEventosSessao();
+  iniciarRelogios();
+}
+
+function renderTimerHtml() {
+  const restS = Math.max(0, Math.ceil((timerDescanso.fimMs - Date.now()) / 1000));
+  return `<div class="tr-timer" id="tr-timer" role="timer" aria-live="polite">
+    ${ic('timer', 'p')}
+    <b id="tr-timer-val">${fmtTempo(restS)}</b>
+    <span>Descanso</span>
+    <button type="button" data-timer-adj="-15">−15s</button>
+    <button type="button" data-timer-adj="15">+15s</button>
+    <button type="button" data-timer-pular>Pular</button>
+  </div>`;
+}
+
+function iniciarRelogios() {
+  intervaloRelogio = setInterval(() => {
+    const cr = $('#tr-crono');
+    if (!sessaoAtiva || !cr) return pararRelogios();
+    cr.textContent = fmtDur(Date.now() - sessaoAtiva.inicioMs);
+    if (timerDescanso) {
+      const restS = Math.ceil((timerDescanso.fimMs - Date.now()) / 1000);
+      const tv = $('#tr-timer-val');
+      if (tv) tv.textContent = fmtTempo(restS);
+      if (restS <= 0) {
+        timerDescanso = null;
+        $('#tr-timer')?.remove();
+        telaEl.querySelector('.tr-wrap')?.classList.remove('com-timer');
+        vibrar([80, 50, 80]);
+        aviso('Descanso encerrado — próxima série!');
+      }
+    }
+  }, 1000);
+}
+
+function pararRelogios() {
+  if (intervaloRelogio) { clearInterval(intervaloRelogio); intervaloRelogio = null; }
+}
+
+function atualizarTotaisTopo() {
+  const { volumeKg, seriesEfetivas } = volumeSessao(sessaoAtiva);
+  const v = $('#tr-vol'), s = $('#tr-ser');
+  if (v) v.textContent = `${fmtNum(volumeKg)} kg`;
+  if (s) s.textContent = String(seriesEfetivas);
+}
+
+function ligarEventosSessao() {
+  telaEl.onkeydown = null;
+  telaEl.oninput = (e) => {
+    const inp = e.target.closest('[data-campo]');
+    if (!inp) return;
+    const [campo, ei, si] = inp.dataset.campo.split(':');
+    const ser = sessaoAtiva.exercicios[Number(ei)]?.series[Number(si)];
+    if (!ser) return;
+    const raw = inp.value.trim();
+    if (raw === '') ser[campo] = '';
+    else {
+      const n = lerNumero(raw);
+      if (!Number.isNaN(n) && n >= 0) ser[campo] = campo === 'rir' ? Math.min(10, Math.round(n)) : n;
+    }
+    gravarAtivo(sessaoAtiva);
+    atualizarTotaisTopo();
+  };
+
+  telaEl.onclick = async (e) => {
+    const chk = e.target.closest('[data-chk]');
+    if (chk) {
+      const [ei, si] = chk.dataset.chk.split(':').map(Number);
+      const ex = sessaoAtiva.exercicios[ei];
+      const ser = ex?.series[si];
+      if (!ser) return;
+      ser.feita = !ser.feita;
+      gravarAtivo(sessaoAtiva);
+      vibrar(12);
+      if (ser.feita && ser.tipo !== 'aquec') {
+        const def = buscarExercicio(ex.id, catalogoAtual());
+        const s = ex.descansoS || (def?.composto ? cfgTreino().descansoCompostoS : cfgTreino().descansoIsoladorS);
+        timerDescanso = { fimMs: Date.now() + s * 1000, totalS: s };
+      }
+      return desenharSessao();
+    }
+    const tp = e.target.closest('[data-tipo]');
+    if (tp) {
+      const [ei, si] = tp.dataset.tipo.split(':').map(Number);
+      const ser = sessaoAtiva.exercicios[ei]?.series[si];
+      if (!ser) return;
+      ser.tipo = TIPOS_SERIE[(TIPOS_SERIE.indexOf(ser.tipo) + 1) % TIPOS_SERIE.length];
+      gravarAtivo(sessaoAtiva);
+      return desenharSessao();
+    }
+    const addS = e.target.closest('[data-add-ser]');
+    if (addS) {
+      const ex = sessaoAtiva.exercicios[Number(addS.dataset.addSer)];
+      const ult = ex.series.at(-1) || { tipo: 'trabalho', kg: 0, reps: 10, rir: '' };
+      ex.series.push({ tipo: 'trabalho', kg: ult.kg, reps: ult.reps, rir: '', feita: false });
+      gravarAtivo(sessaoAtiva);
+      return desenharSessao();
+    }
+    const remS = e.target.closest('[data-rem-ser]');
+    if (remS) {
+      const ex = sessaoAtiva.exercicios[Number(remS.dataset.remSer)];
+      if (ex.series.length > 1) ex.series.pop();
+      gravarAtivo(sessaoAtiva);
+      return desenharSessao();
+    }
+    const remE = e.target.closest('[data-rem-ex]');
+    if (remE) {
+      const idx = Number(remE.dataset.remEx);
+      const [removido] = sessaoAtiva.exercicios.splice(idx, 1);
+      gravarAtivo(sessaoAtiva);
+      desenharSessao();
+      aviso(`${removido.nome} removido`, { acao: () => { if (!sessaoAtiva) return; sessaoAtiva.exercicios.splice(idx, 0, removido); gravarAtivo(sessaoAtiva); desenharSessao(); } });
+      return;
+    }
+    const an = e.target.closest('[data-anilhas]');
+    if (an) {
+      const ex = sessaoAtiva.exercicios[Number(an.dataset.anilhas)];
+      const kg = Number(ex.series.find((s) => Number(s.kg) > 0)?.kg) || 60;
+      return folhaAnilhas(kg);
+    }
+    if (e.target.closest('[data-add-ex]')) return folhaSeletorExercicio({ modo: 'sessao' });
+    if (e.target.closest('[data-finalizar]')) return finalizarSessao();
+    if (e.target.closest('[data-descartar]')) {
+      if (await confirmar('Descartar este treino em andamento? As séries não salvas serão perdidas.', { titulo: 'Descartar treino', ok: 'Descartar', perigo: true })) {
+        timerDescanso = null;
+        gravarAtivo(null);
+        desenharHome();
+      }
+      return;
+    }
+    const adj = e.target.closest('[data-timer-adj]');
+    if (adj && timerDescanso) {
+      timerDescanso.fimMs += Number(adj.dataset.timerAdj) * 1000;
+      const tv = $('#tr-timer-val');
+      if (tv) tv.textContent = fmtTempo(Math.ceil((timerDescanso.fimMs - Date.now()) / 1000));
+      return;
+    }
+    if (e.target.closest('[data-timer-pular]')) {
+      timerDescanso = null;
+      $('#tr-timer')?.remove();
+      telaEl.querySelector('.tr-wrap')?.classList.remove('com-timer');
+    }
+  };
+}
+
+async function finalizarSessao() {
+  const { seriesEfetivas } = volumeSessao(sessaoAtiva);
+  if (!seriesEfetivas) {
+    aviso('Conclua pelo menos uma série antes de finalizar.');
+    return;
+  }
+  const final = {
+    ...sessaoAtiva,
+    fimMs: Date.now(),
+    exercicios: sessaoAtiva.exercicios
+      .map((e) => ({ ...e, series: e.series.filter((s) => s.feita) }))
+      .filter((e) => e.series.length > 0),
+  };
+  const res = resumoSessao(final, sessoesCache, catalogoAtual());
+  await db.put('workouts', final.id, final);
+  timerDescanso = null;
+  gravarAtivo(null);
+  await carregarDados();
+  desenharHome();
+  folhaResumoSessao(final, res);
+}
+
+// ---------- Folhas ----------
+
+function folhaResumoSessao(sessao, res) {
+  const p = abrirFolha('Treino concluído', `
+    <div class="tr-resumo" style="margin-bottom:12px">
+      <div class="tr-resumo-p"><b class="num">${fmtNum(res.volumeKg)} kg</b><span>volume total</span></div>
+      <div class="tr-resumo-s"><b class="num">${res.seriesEfetivas}</b><span>séries</span></div>
+      <div class="tr-resumo-s"><b class="num">${res.duracaoMin} min</b><span>duração</span></div>
+    </div>
+    ${res.prs.length ? `<p class="tr-sec-h" style="margin:8px 0 4px">Recordes estimados (1RM)</p>
+      <div class="tr-grupo" style="margin-bottom:12px">${res.prs.map((pr) => `<div class="tr-cel sem-ic">
+        <span class="tr-cel-txt"><b>${esc(pr.nome)}</b><small>${fmtKg(pr.antes)} kg → ${fmtKg(pr.agora)} kg</small></span>
+        <span class="tr-cel-fim">${ic('trophy', 'p')} PR</span>
+      </div>`).join('')}</div>` : ''}
+    ${res.topSubs.length ? `<p class="tr-sec-h" style="margin:8px 0 6px">Sub-regiões mais trabalhadas</p>
+      <div class="tr-radar-lista" style="margin-bottom:14px">${res.topSubs.map((t) => `<span class="tr-pilula salvia">${esc(SUBMUSCULO_POR_ID[t.id]?.curto || t.id)} · ${fmtKg(t.series)} sér.</span>`).join('')}</div>` : ''}
+    <button type="button" class="tr-btn-largo forte" data-fechar>Concluir</button>`);
+  $('[data-fechar]', p).onclick = () => fecharFolha();
+}
+
+function folhaSubmusculo(subId) {
+  const s = fadigaAtual[subId];
+  if (!s) return;
+  const pctVol = Math.min(100, Math.round((s.series7d / s.mav) * 100));
+  const clsVol = s.series7d < s.mev ? 'baixo' : s.series7d > s.mrv ? 'alto' : '';
+  const statusTxt = s.status === 'fresco' ? 'Recuperado' : s.status === 'recuperando' ? 'Recuperando' : 'Fadigado';
+  const p = abrirFolha(s.nome, `
+    <div class="tr-resumo" style="margin-bottom:12px;background:${s.status === 'fadigado' ? 'var(--cereja-bg)' : s.status === 'recuperando' ? 'var(--pessego-bg)' : 'var(--salvia-bg)'};color:${s.status === 'fadigado' ? 'var(--cereja-ink)' : s.status === 'recuperando' ? 'var(--pessego-ink)' : 'var(--salvia-ink)'}">
+      <div class="tr-resumo-p"><b class="num">${s.recuperacao}%</b><span>${statusTxt}${s.horasAteRecuperar ? ` · pronto em ~${s.horasAteRecuperar} h` : ''}</span></div>
+      <div class="tr-resumo-s"><b class="num">${fmtKg(s.series7d)}</b><span>séries 7d</span></div>
+      <div class="tr-resumo-s"><b class="num">${s.mev}–${s.mav}</b><span>meta MEV–MAV</span></div>
+    </div>
+    <div style="margin-bottom:12px">
+      <div style="display:flex;justify-content:space-between;font-size:var(--fs-13);color:var(--txt2)">
+        <span>Volume semanal</span><span class="num">${fmtKg(s.series7d)} / ${s.mav} sér. (MRV ${s.mrv})</span>
+      </div>
+      <div class="tr-vol-bar ${clsVol}"><i style="width:${pctVol}%"></i></div>
+      ${s.series7d < s.mev ? `<small style="color:var(--manteiga-ink);font-weight:600">Abaixo do mínimo efetivo — vale incluir no próximo treino.</small>` : ''}
+    </div>
+    ${s.ultimosExercicios.length ? `<p class="tr-sec-h" style="margin:6px 0">Últimos exercícios que ativaram</p>
+      <p class="mudo" style="margin:0 0 12px">${s.ultimosExercicios.map(esc).join(' · ')}</p>` : ''}
+    <button type="button" class="tr-btn-largo forte" data-treinar-sub>${ic('sparkles', 'p')} Treinar esta região</button>`);
+  $('[data-treinar-sub]', p).onclick = () => { fecharFolha(); iniciarTreinoInteligente('sub', subId); };
+}
+
+function folhaAnilhas(pesoInicial = 60) {
+  const cfg = cfgTreino();
+  let peso = pesoInicial;
+  const p = abrirFolha('Calculadora de anilhas', `
+    <div class="tr-campo-linha">
+      <label for="an-peso">Peso total desejado (kg) · Barra ${fmtKg(cfg.barraKg)} kg</label>
+      <input id="an-peso" type="text" inputmode="decimal" value="${fmtKg(peso)}">
+    </div>
+    <div id="an-res"></div>
+    <div class="tr-chips-scroll" style="justify-content:center;margin-top:12px">
+      ${[-10, -5, -2.5, 2.5, 5, 10].map((d) => `<button type="button" class="tr-pilula salvia" data-adj="${d}">${d > 0 ? '+' : ''}${fmtKg(d)}</button>`).join('')}
+    </div>`);
+  const renderRes = () => {
+    const res = calcularAnilhas(peso, cfg.barraKg, cfg.anilhas);
+    const chips = res.porLado.flatMap((x) => Array.from({ length: x.qtd }, () => x.kg));
+    $('#an-res', p).innerHTML = `
+      <div class="tr-barra-vis" aria-label="Anilhas por lado">
+        <span class="tr-barra-haste"></span>
+        ${chips.length ? chips.map((kg) => `<span class="tr-anilha" style="height:${Math.min(60, 26 + kg * 1.6)}px">${fmtKg(kg)}</span>`).join('') : '<span class="mudo">Só a barra</span>'}
+      </div>
+      <p style="text-align:center;margin:6px 0;font-weight:600" class="num">
+        ${res.porLado.length ? `${fmtKg(res.pesoPorLado)} kg por lado (${res.porLado.map((x) => `${x.qtd}×${fmtKg(x.kg)}`).join(' + ')})` : 'Sem anilhas'}
+      </p>
+      ${res.sobraKg > 0 ? `<p class="mudo" style="text-align:center;margin:0">Total atingido: ${fmtKg(res.totalAlcancado)} kg (diferença ${fmtKg(res.sobraKg)} kg)</p>` : ''}`;
+  };
+  renderRes();
+  const inp = $('#an-peso', p);
+  inp.oninput = () => {
+    const n = lerNumero(inp.value);
+    if (Number.isFinite(n) && n >= 0 && n <= 400) { peso = n; renderRes(); }
+  };
+  p.querySelectorAll('[data-adj]').forEach((b) => {
+    b.onclick = () => {
+      peso = Math.max(cfg.barraKg, Math.round((peso + Number(b.dataset.adj)) * 100) / 100);
+      inp.value = fmtKg(peso);
+      renderRes();
+    };
+  });
+}
+
+function folhaEquipamentos() {
+  const selecionados = new Set(equipsUsuario());
+  const p = abrirFolha('Equipamentos de casa', `
+    <p class="mudo" style="margin-top:0">O radar de prioridades e o gerador de treinos usam só exercícios compatíveis com o que você marcou.</p>
+    <div class="tr-grupo" style="margin-bottom:14px">
+      ${EQUIPAMENTOS.map((eq) => `<label class="tr-cel sem-ic" style="justify-content:space-between">
+        <span class="tr-cel-txt"><b>${esc(eq.nome)}</b></span>
+        <input type="checkbox" value="${eq.id}" ${selecionados.has(eq.id) ? 'checked' : ''} style="width:22px;height:22px;accent-color:var(--salvia-ink)">
+      </label>`).join('')}
+    </div>
+    <button type="button" class="tr-btn-largo forte" data-salvar-eq>Salvar equipamentos</button>`);
+  $('[data-salvar-eq]', p).onclick = async () => {
+    const escolhidos = [...p.querySelectorAll('input[type=checkbox]:checked')].map((i) => i.value);
+    if (!escolhidos.length) return aviso('Deixe pelo menos um equipamento marcado.');
+    estado.config.equipamentosCasa = escolhidos;
+    await salvarConfig();
+    fecharFolha();
+    aviso('Equipamentos atualizados');
+    desenharHome();
+  };
+}
+
+function folhaSeletorExercicio({ modo = 'sessao', aoEscolher = null } = {}) {
+  const cat = catalogoAtual();
+  let filtroCat = 'Todos', soCasa = true, busca = '';
+  const cats = ['Todos', ...new Set(cat.map((e) => e.categoria))];
+  const p = abrirFolha(modo === 'ver' ? 'Catálogo de exercícios' : 'Adicionar exercício', `
+    <input class="tr-busca" type="search" placeholder="Buscar exercício ou músculo…" id="tr-q" aria-label="Buscar exercício">
+    <div class="tr-chips-scroll" id="tr-cats">
+      ${cats.map((c) => `<button type="button" class="tr-pilula ${c === filtroCat ? 'ativa' : 'pedra'}" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}
+    </div>
+    <label style="display:flex;align-items:center;gap:8px;font-size:var(--fs-13);color:var(--txt2);margin-bottom:8px">
+      <input type="checkbox" id="tr-so-casa" checked style="width:18px;height:18px;accent-color:var(--salvia-ink)"> Só compatíveis com meus equipamentos
+    </label>
+    <div class="tr-grupo" id="tr-lista" style="max-height:46vh;overflow:auto"></div>
+    ${modo === 'sessao' ? `<button type="button" class="tr-btn-largo" style="margin-top:10px" data-novo-ex>${ic('plus', 'p')} Criar exercício personalizado</button>` : ''}`);
+
+  const pintar = () => {
+    const q = busca.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+    const eq = equipsUsuario();
+    const lista = cat.filter((e) => {
+      if (soCasa && !compativelComEquipamentos(e, eq)) return false;
+      if (filtroCat !== 'Todos' && e.categoria !== filtroCat) return false;
+      if (!q) return true;
+      const alvo = (e.nome + ' ' + e.categoria + ' ' + Object.keys(e.submusculos || {}).map((id) => SUBMUSCULO_POR_ID[id]?.nome || '').join(' '))
+        .toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      return alvo.includes(q);
+    });
+    $('#tr-lista', p).innerHTML = lista.length ? lista.map((e) => {
+      const top = Object.entries(e.submusculos || {}).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([id]) => SUBMUSCULO_POR_ID[id]?.curto || id).join(', ');
+      return `<button type="button" class="tr-cel sem-ic" data-pick="${esc(e.id)}">
+        <span class="tr-cel-txt"><b>${esc(e.nome)}</b><small>${esc(e.categoria)}${top ? ' · ' + esc(top) : ''}</small></span>
+        <span class="tr-cel-fim">${ic(modo === 'ver' ? 'chevron-right' : 'plus', 'p')}</span>
+      </button>`;
+    }).join('') : '<div class="tr-vazio">Nenhum exercício encontrado.</div>';
+  };
+  pintar();
+  $('#tr-q', p).oninput = (e) => { busca = e.target.value; pintar(); };
+  $('#tr-so-casa', p).onchange = (e) => { soCasa = e.target.checked; pintar(); };
+  $('#tr-cats', p).onclick = (e) => {
+    const b = e.target.closest('[data-cat]');
+    if (!b) return;
+    filtroCat = b.dataset.cat;
+    p.querySelectorAll('[data-cat]').forEach((x) => { x.classList.toggle('ativa', x === b); x.classList.toggle('pedra', x !== b); });
+    pintar();
+  };
+  $('#tr-lista', p).onclick = (e) => {
+    const b = e.target.closest('[data-pick]');
+    if (!b) return;
+    const def = buscarExercicio(b.dataset.pick, cat);
+    if (!def) return;
+    if (aoEscolher) { fecharFolha(); aoEscolher(def); return; }
+    if (modo === 'ver') {
+      aviso(`${def.nome}: ${def.dica || def.categoria}`, { ms: 5000 });
+      return;
+    }
+    const sug = sugerirProximaCarga(def.id, sessoesCache, def.faixaReps);
+    sessaoAtiva.exercicios.push({
+      id: def.id, nome: def.nome, faixaReps: def.faixaReps, descansoS: def.descansoS || 90,
+      series: [{ tipo: 'trabalho', kg: sug?.kg ?? 0, reps: sug?.reps ?? def.faixaReps[0], rir: '', feita: false }],
+    });
+    gravarAtivo(sessaoAtiva);
+    fecharFolha();
+    desenharSessao();
+  };
+  const btnNovo = $('[data-novo-ex]', p);
+  if (btnNovo) btnNovo.onclick = () => folhaNovoExercicio();
+}
+
+function folhaNovoExercicio() {
+  const p = abrirFolha('Novo exercício', `
+    <div class="tr-campo-linha"><label>Nome</label><input id="nx-nome" type="text" placeholder="Ex.: Rosca 21 na barra"></div>
+    <div class="tr-grid-2">
+      <div class="tr-campo-linha"><label>Grupo</label><select id="nx-cat"><option>Peitoral</option><option>Costas</option><option>Ombros</option><option>Braços</option><option>Pernas</option><option>LPO</option><option>Core</option></select></div>
+      <div class="tr-campo-linha"><label>Músculo principal</label><select id="nx-sub">${SUBMUSCULOS.map((s) => `<option value="${s.id}">${esc(s.curto)}</option>`).join('')}</select></div>
+    </div>
+    <button type="button" class="tr-btn-largo forte" data-salvar-nx>Salvar e adicionar</button>`);
+  $('[data-salvar-nx]', p).onclick = async () => {
+    const nome = $('#nx-nome', p).value.trim();
+    if (!nome) return aviso('Informe o nome do exercício.');
+    const novo = {
+      id: `custom-${Date.now()}`, nome, categoria: $('#nx-cat', p).value,
+      equipamentos: ['peso_corporal'], composto: false, faixaReps: [8, 12], descansoS: 75,
+      submusculos: { [$('#nx-sub', p).value]: 1.0 }, custom: true,
+    };
+    const cfg = cfgTreino();
+    estado.config.treino = { ...cfg, exerciciosCustom: [...(cfg.exerciciosCustom || []), novo] };
+    await salvarConfig();
+    if (sessaoAtiva) {
+      sessaoAtiva.exercicios.push({ id: novo.id, nome: novo.nome, faixaReps: [8, 12], descansoS: 75, series: [{ tipo: 'trabalho', kg: 0, reps: 10, rir: '', feita: false }] });
+      gravarAtivo(sessaoAtiva);
+      fecharFolha();
+      desenharSessao();
+    } else { fecharFolha(); aviso('Exercício criado'); }
+  };
+}
+
+function folhaEditarRotina(rotinaId) {
+  const existente = rotinaId ? rotinasCache.find((r) => r.id === rotinaId) : null;
+  const r = existente ? structuredClone(existente) : { id: `rot-${Date.now()}`, nome: '', descricao: '', exercicios: [] };
+  const cat = catalogoAtual();
+  const abrir = () => {
+    const p = abrirFolha(existente ? 'Editar ficha' : 'Nova ficha', `
+      <div class="tr-campo-linha"><label>Nome da ficha</label><input id="rt-nome" type="text" value="${esc(r.nome)}" placeholder="Ex.: Superior A"></div>
+      <div class="tr-grupo" style="margin-bottom:10px">
+        ${r.exercicios.length ? r.exercicios.map((ex, i) => `<div class="tr-cel sem-ic">
+          <span class="tr-cel-txt"><b>${esc(buscarExercicio(ex.id, cat)?.nome || ex.id)}</b><small>${ex.series} séries · ${ex.faixaReps?.[0] || 8}–${ex.faixaReps?.[1] || 12} reps</small></span>
+          <button type="button" class="tr-btn-peq ico-so" data-rem="${i}" aria-label="Remover">${ic('x', 'p')}</button>
+        </div>`).join('') : '<div class="tr-vazio">Adicione os exercícios da ficha.</div>'}
+      </div>
+      <button type="button" class="tr-btn-largo" style="margin-bottom:8px" data-add>${ic('plus', 'p')} Adicionar exercício</button>
+      <button type="button" class="tr-btn-largo forte" data-salvar>Salvar ficha</button>
+      ${existente ? '<button type="button" class="tr-btn-largo perigo" style="margin-top:8px" data-apagar>Excluir ficha</button>' : ''}`);
+    p.querySelectorAll('[data-rem]').forEach((b) => { b.onclick = () => { r.nome = $('#rt-nome', p).value; r.exercicios.splice(Number(b.dataset.rem), 1); abrir(); }; });
+    $('[data-add]', p).onclick = () => {
+      r.nome = $('#rt-nome', p).value;
+      folhaSeletorExercicio({ modo: 'rotina', aoEscolher: (def) => { r.exercicios.push({ id: def.id, series: 3, faixaReps: def.faixaReps }); abrir(); } });
+    };
+    $('[data-salvar]', p).onclick = async () => {
+      r.nome = $('#rt-nome', p).value.trim() || 'Minha ficha';
+      if (!r.exercicios.length) return aviso('Adicione pelo menos um exercício.');
+      await db.put('routines', r.id, r);
+      await carregarDados();
+      fecharFolha();
+      desenharHome();
+      aviso('Ficha salva');
+    };
+    const ap = $('[data-apagar]', p);
+    if (ap) ap.onclick = async () => {
+      await db.del('routines', r.id);
+      await carregarDados();
+      fecharFolha();
+      desenharHome();
+      aviso('Ficha excluída', { acao: async () => { await db.put('routines', r.id, r); await carregarDados(); desenharHome(); } });
+    };
+  };
+  abrir();
+}
+
+function folhaDetalheSessao(id) {
+  const s = sessoesCache.find((x) => x.id === id);
+  if (!s) return;
+  const v = volumeSessao(s);
+  const cat = catalogoAtual();
+  const p = abrirFolha(s.nome || 'Treino', `
+    <p class="mudo" style="margin-top:0">${fmtData(s.data)} · ${v.seriesEfetivas} séries · ${fmtNum(v.volumeKg)} kg</p>
+    <div class="tr-grupo" style="margin-bottom:14px">
+      ${(s.exercicios || []).map((ex) => {
+        const def = buscarExercicio(ex.id, cat);
+        const topRM = Math.max(0, ...(ex.series || []).filter((x) => x.tipo !== 'aquec').map((x) => calcular1RM(x.kg, x.reps)));
+        return `<div class="tr-cel sem-ic">
+          <span class="tr-cel-txt"><b>${esc(def?.nome || ex.nome)}</b><small>${(ex.series || []).map((x) => `${x.tipo === 'aquec' ? 'A: ' : ''}${fmtKg(x.kg)}×${esc(String(x.reps))}`).join(' · ')}</small></span>
+          ${topRM > 0 ? `<span class="tr-cel-fim">1RM ~${fmtKg(topRM)}</span>` : ''}
+        </div>`;
+      }).join('')}
+    </div>
+    <button type="button" class="tr-btn-largo" style="margin-bottom:8px" data-repetir>${ic('rotate-ccw', 'p')} Repetir este treino</button>
+    <button type="button" class="tr-btn-largo perigo" data-apagar-ses>Excluir do histórico</button>`);
+  $('[data-repetir]', p).onclick = () => {
+    fecharFolha();
+    iniciarSessao({
+      nome: s.nome,
+      exercicios: (s.exercicios || []).map((e) => ({
+        id: e.id, nome: e.nome, faixaReps: e.faixaReps || [8, 12], descansoS: 90,
+        series: (e.series || []).map((x) => ({ ...x, feita: false })),
+      })),
+    });
+  };
+  $('[data-apagar-ses]', p).onclick = async () => {
+    await db.del('workouts', s.id);
+    await carregarDados();
+    fecharFolha();
+    desenharHome();
+    aviso('Treino excluído', { acao: async () => { await db.put('workouts', s.id, s); await carregarDados(); desenharHome(); } });
+  };
+}
+
+function folhaImportarHevy() {
+  const p = abrirFolha('Importar do Hevy', `
+    <p class="mudo" style="margin-top:0">No app Hevy: Perfil → Configurações → Exportar dados (CSV). Selecione o arquivo aqui; tudo fica só no seu aparelho.</p>
+    <input type="file" id="hv-arq" accept=".csv,text/csv" style="width:100%;margin:8px 0 12px;font-size:1rem">
+    <div id="hv-status" class="mudo"></div>`);
+  $('#hv-arq', p).onchange = async (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    const txt = await f.text();
+    const res = importarHevyCSV(txt, catalogoAtual());
+    if (res.erro) { $('#hv-status', p).textContent = res.erro; return; }
+    if (!res.sessoes.length) { $('#hv-status', p).textContent = 'Nenhuma sessão encontrada no CSV.'; return; }
+    if (res.customizados.length) {
+      const cfg = cfgTreino();
+      const existentes = new Set((cfg.exerciciosCustom || []).map((x) => x.id));
+      const novos = res.customizados.filter((x) => !existentes.has(x.id));
+      if (novos.length) {
+        estado.config.treino = { ...cfg, exerciciosCustom: [...(cfg.exerciciosCustom || []), ...novos] };
+        await salvarConfig();
+      }
+    }
+    for (const s of res.sessoes) await db.put('workouts', s.id, s);
+    await carregarDados();
+    fecharFolha();
+    desenharHome();
+    aviso(`${res.sessoes.length} ${res.sessoes.length === 1 ? 'treino importado' : 'treinos importados'} do Hevy.`);
+  };
+}

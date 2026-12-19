@@ -240,6 +240,10 @@ async function desenhar() {
   idsAntes = { data: estado.dataAtual, ids: idsAgora };
   tela.innerHTML = `
     ${faixaSemana(ativos, sits)}
+    <div class="diario-acoes" data-bloco="acoes">
+      <a class="btn prim" href="#adicionar">${ic('plus', 'p')} Registrar alimento</a>
+      <button type="button" class="btn suave" data-acoes aria-label="Mais ações rápidas">${ic('zap', 'p')} Ações</button>
+    </div>
     ${ehHoje && pendenteToque() ? '<button class="nota" data-drive>' + ic('cloud-upload', 'p') + ' Backup diário no Google Drive pendente — tocar para enviar.</button>' : ''}
     ${bk.dias > 30 && ehHoje ? `<a class="nota" href="#config">${ic('save', 'p')} ${bk.nunca ? `Você usa o app há ${bk.dias} dias sem backup` : `Último backup há ${bk.dias} dias`} — tocar para exportar.</a>` : ''}
     ${dias > 30 && ehHoje ? `<a class="nota" href="#registros?aba=dobras">${ic('ruler', 'p')} Última avaliação de dobras há ${dias} dias — tocar para registrar.</a>` : ''}
@@ -275,7 +279,7 @@ async function desenhar() {
   if (ehHoje) import('./checkin-ui.js').then((m) => m.cartaoCheckin(tela.querySelector('.checkin-card'), desenhar)).catch(() => {});
   if (estado.config.tourVisto) setTimeout(() => (location.hash.slice(1) || 'diario').startsWith('diario') && talvezDica([
     { chave: 'heroi', el: tela.querySelector('.heroi-pontos'), texto: 'Deslize o resumo para ver macros, fibra, sódio e micronutrientes.' },
-    { chave: 'mais', el: document.querySelector('.nav a.fab'), texto: 'Segure o + (ou arraste para cima) para código, foto, voz, água e peso.' },
+    { chave: 'mais', el: tela.querySelector('[data-acoes]'), texto: 'Toque em Ações para código de barras, foto do prato, voz, água e peso.' },
     { chave: 'apagar', el: tela.querySelector('.item'), texto: 'Deslize um item para a esquerda para apagar.' },
     { chave: 'painel', el: tela.querySelector('[data-painel-ref]'), texto: 'Toque no nome da refeição para ver o painel dela.' },
     { chave: 'trocar-dia', el: tela.querySelector('.semana'), texto: 'Deslize para os lados (fora dos itens) para trocar o dia.' },
@@ -489,6 +493,7 @@ async function clique(e) {
   const ir = e.target.closest('[data-ir]');
   if (ir) return mudarDia(ir.dataset.ir);
   if (e.target.closest('[data-agua]')) return adicionarAgua();
+  if (e.target.closest('[data-acoes]')) { const m = await import('./acoes.js'); return m.folhaAcoes(); }
   const pg = e.target.closest('[data-ir-pag]');
   if (pg) { const box = tela.querySelector('.heroi-pags'); return box.scrollTo({ left: Number(pg.dataset.irPag) * box.clientWidth, behavior: 'smooth' }); }
   const modo = e.target.closest('[data-modo]');

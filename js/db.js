@@ -1,15 +1,27 @@
 // db.js — armazenamento: IndexedDB com fallback para localStorage e migração de esquema.
 // API mínima: get/put/del/getAll por "store". As stores já existem para as próximas etapas.
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 const DB_NOME = 'app-calorias';
-export const STORES = ['kv', 'diary', 'customFoods', 'recipes', 'weights', 'water', 'circumferences', 'skinfolds', 'photos'];
+const DB_VERSION = 2;
+export const STORES = ['kv', 'diary', 'customFoods', 'recipes', 'weights', 'water', 'circumferences', 'skinfolds', 'photos', 'workouts', 'routines'];
 
 // ---------- Migração (pura, testável) ----------
 // Cada função recebe o "estado" { kv: {chave: valor}, ... } e devolve o estado na versão seguinte.
 export const MIGRACOES = {
   // 0 -> 1: estado inicial; garante meta.schemaVersion.
   1: (estado) => ({ ...estado, kv: { ...(estado.kv || {}), meta: { ...(estado.kv?.meta || {}), schemaVersion: 1 } } }),
+  // 1 -> 2: adiciona stores de treino e equipamentos de casa padrão no config (sem mexer nos dados existentes).
+  2: (estado) => {
+    const kv = { ...(estado.kv || {}) };
+    const cfg = { ...(kv.config || {}) };
+    if (!Array.isArray(cfg.equipamentosCasa)) {
+      cfg.equipamentosCasa = ['barra_olimpica', 'rack_agachamento', 'banco', 'halteres', 'barra_fixa', 'peso_corporal'];
+    }
+    kv.config = cfg;
+    kv.meta = { ...(kv.meta || {}), schemaVersion: 2 };
+    return { ...estado, kv };
+  },
 };
 
 export function migrar(estado, de, ate = SCHEMA_VERSION) {
@@ -25,13 +37,20 @@ export function migrar(estado, de, ate = SCHEMA_VERSION) {
 
 function abrirIDB() {
   return new Promise((ok, erro) => {
-    const req = indexedDB.open(DB_NOME, 1);
+    const req = indexedDB.open(DB_NOME, DB_VERSION);
     req.onupgradeneeded = () => {
       for (const s of STORES) if (!req.result.objectStoreNames.contains(s)) req.result.createObjectStore(s);
     };
-    req.onsuccess = () => ok(req.result);
+    req.onsuccess = () => {
+      req.result.onversionchange = () => { try { req.result.close(); } catch {} };
+      ok(req.result);
+    };
     req.onerror = () => erro(req.error);
-    req.onblocked = () => erro(new Error('Banco bloqueado por outra aba'));
+    req.onblocked = () => {
+      const e = new Error('Banco bloqueado por outra aba');
+      e.bloqueado = true;
+      erro(e);
+    };
   });
 }
 
@@ -97,6 +116,7 @@ export async function iniciarDB() {
   try {
     db = idbBackend(await abrirIDB());
   } catch (e) {
+    if (e?.bloqueado) throw e;   // não cai para localStorage vazio se outra aba está segurando a migração
     console.warn('IndexedDB indisponível, usando localStorage', e);
     try { localStorage.setItem('__t', '1'); localStorage.removeItem('__t'); db = lsBackend(); }
     catch { db = memoriaBackend(); }

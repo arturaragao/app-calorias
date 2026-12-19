@@ -20,12 +20,25 @@ export const CONFIG_PADRAO = {
   recalcularComPeso: false,
   favoritos: [],
   recentes: [],
+  equipamentosCasa: ['barra_olimpica', 'rack_agachamento', 'banco', 'halteres', 'barra_fixa', 'peso_corporal'],
+  treino: {
+    barraKg: 20,
+    anilhas: [20, 15, 10, 5, 2.5, 1.25],
+    descansoCompostoS: 90,
+    descansoIsoladorS: 60,
+    exerciciosCustom: [],
+  },
 };
 
 export async function carregarEstado() {
   estado.perfil = await kvGet('perfil');
   estado.metas = await kvGet('metas');
-  estado.config = { ...CONFIG_PADRAO, ...(await kvGet('config', {})) };
+  const salvo = (await kvGet('config', {})) || {};
+  estado.config = {
+    ...CONFIG_PADRAO,
+    ...salvo,
+    treino: { ...CONFIG_PADRAO.treino, ...(salvo.treino || {}) },
+  };
 }
 
 export const salvarPerfil = (p) => kvSet('perfil', (estado.perfil = p));

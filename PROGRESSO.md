@@ -1,6 +1,19 @@
 # PROGRESSO
 
-**Etapa atual:** roteiro 2.0 concluído (Pacotes 10–16, v19–v27). Pendente só o backup no Drive (ID OAuth do Artur).
+**Etapa atual:** v29 publicada (Ondas 1 e 2: Kit UI v3 + Aba Treino completa). Próximas: Onda 3 (Foto do Prato 2.0 + Despensa + Chef IA + Nutricionista), Onda 4 (Projetos Integrados + Avaliação Muscular por Foto) e Onda 5 (ponte opcional de IA privada). Pendente só o backup no Drive (ID OAuth).
+
+**Ondas 1 e 2 — Kit UI v3 + Aba Treino completa (v29, 2026-12-19)**
+- Kit UI v3 integrado (`css/kit-ui.css`, `data-palette="salvia"`, `data-theme` sincronizado nos modos claro/escuro), mantendo as cores verde pastel atuais do app e blindando seletores compartilhados em `css/app.css`.
+- Navegação inferior atualizada para 5 destinos com rótulo (`Diário`, `Treino`, `Registros`, `Progresso`, `Ajustes`); no Diário, acesso em 1 toque por `+ Registrar alimento` e botão `Ações` (folha rápida com scanner, foto, voz, adição rápida, água, peso, plano e restaurante).
+- Banco IndexedDB migrado de v1 para v2 (stores `workouts` e `routines`), com proteção `onversionchange`, recusa de fallback vazio se bloqueado por outra aba e compatibilidade retroativa com backups v1.
+- Nova aba **Treino** (`js/exercicios.js`, `js/treino.js`, `js/mapa-muscular.js`, `js/views/treino.js`, `css/treino.css`):
+  - Catálogo em pt-BR (LPO, compostos e isoladores de academia em casa) mapeado para 28 sub-regiões anatômicas com pesos biomecânicos e faixas MEV/MAV/MRV.
+  - Mapa corporal SVG interativo (frente/costas) em tons pastéis mostrando recuperação, fadiga e sub-regiões abaixo da meta semanal.
+  - Radar de musculatura negligenciada e gerador inteligente de treino compatível com os equipamentos de casa.
+  - Registro diário estilo Hevy (persistência automática em `localStorage`, cronômetro, séries `A/1..N/F/D`, RIR, histórico da última vez, progressão dupla, timer de descanso fixo, calculadora de anilhas por lado e resumo com PRs de 1RM).
+  - Fichas padrão gravadas na inicialização (edição/criação sem perder as demais) e importador de CSV do Hevy (com suporte a aspas multilinhas, lbs→kg, equipamento no alias e ID determinístico).
+- Integração leve no `Progresso` (bloco compacto "Treino na semana" com link direto para `#treino`).
+- Revisão cruzada concluída e todos os achados bloqueantes/médios corrigidos. Testes: 176 aprovados, 0 reprovados. Lint Kit UI v3: 0 achados altos.
 
 **TBCA completa (v28, 2026-10-10)**
 - `dados/tbca_completa.jsonl` (5.668 alimentos, JSON por linha, enviado pelo Artur) lido por `importar_alimentos.py`: macros, sódio e os mesmos micronutrientes da TACO; ids `tbca-<código>`.

@@ -17,6 +17,8 @@ import { tabelaMicros } from './micros-ui.js';
 import { montarInteligencia } from './inteligencia-ui.js';
 import { gerarRelatorioPDF } from './relatorio-pdf.js';
 import { carregarBase } from '../foods.js';
+import { montarCatalogo } from '../exercicios.js';
+import { volumeSessao, calcularFadigaSubmusculos } from '../treino.js';
 import { aplicarLayout, botaoOrganizar, visivel } from '../layout.js';
 import { estadoVazio } from '../vazio.js';
 import { numerosCoach, contarEtiquetas, guardarResposta } from '../coach.js';
@@ -103,11 +105,27 @@ export async function render(tela) {
       <div class="card" data-bloco="circ"><div class="card-tit"><h2>Circunferências</h2>
         <select id="s-circ" style="width:auto;min-height:44px">${defsCirc.map((d) => `<option value="${d.id}" ${d.id === circSel ? 'selected' : ''}>${esc(d.nome)}</option>`).join('')}</select></div>
         <div id="circ-resumo"></div><div id="g-circ"></div></div>
+      <div class="card" id="c-treino-sem" data-bloco="treino-sem"></div>
       <button class="btn bloco suave" data-bloco="pdf" data-pdf style="margin-bottom:12px">${ic('file-text')} Relatório em PDF (para nutricionista)</button>
       <p class="mudo" style="text-align:center">Arraste o dedo sobre os gráficos para ver os valores.</p>
       ${botaoOrganizar('progresso')}`;
     aplicarLayout(tela, 'progresso');
     montarInteligencia(tela, { baseAlim }).catch((e) => console.warn(e));
+    // Resumo compacto de treino nos últimos 7 dias (link direto para #treino)
+    db.getAll('workouts').then((ws) => {
+      const box = $('#c-treino-sem', tela);
+      if (!box) return;
+      const lista = ws.map(([, v]) => v).filter(Boolean);
+      const ha7 = Date.now() - 7 * 86400000;
+      const ses7 = lista.filter((s) => (s.fimMs || s.inicioMs || 0) >= ha7);
+      const vol7 = ses7.reduce((s, w) => s + volumeSessao(w).volumeKg, 0);
+      const cat = montarCatalogo(estado.config.treino?.exerciciosCustom || []);
+      const fad = Object.values(calcularFadigaSubmusculos(lista, Date.now(), cat));
+      const rec = fad.length ? Math.round(fad.reduce((s, x) => s + x.recuperacao, 0) / fad.length) : 100;
+      box.innerHTML = `<div class="card-tit"><h2>${ic('dumbbell', 'p')} Treino na semana</h2><a class="btn texto peq" href="#treino">Abrir Treino</a></div>
+        ${ses7.length ? `<div class="sub-num num"><span><b>${ses7.length}</b> ${ses7.length === 1 ? 'treino' : 'treinos'}</span><span><b>${fmtNum(Math.round(vol7))} kg</b> volume</span><span><b>${rec}%</b> recuperação</span></div>`
+          : '<p class="mudo" style="margin:0">Sem treinos nos últimos 7 dias. Toque em Abrir Treino para iniciar ou ver o mapa de fadiga.</p>'}`;
+    }).catch(() => {});
 
     // peso: pontos = pesagens; linha 2 = tendência nas mesmas datas
     graficoLinha($('#g-peso', tela), pP.map((p) => ({ data: p.data, y: p.kg })), {

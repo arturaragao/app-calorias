@@ -9,7 +9,9 @@ import { fileURLToPath } from 'node:url';
 const RAIZ = join(dirname(fileURLToPath(import.meta.url)), '..');
 const LUCIDE = join(RAIZ, 'node_modules', 'lucide-static', 'icons');
 // nomes que não aparecem como ic('…') literal (ex.: ícones das etiquetas guardados em tabelas)
-const EXTRA = ['dumbbell', 'pizza', 'party-popper', 'thermometer', 'plane', 'bed', 'hospital'];
+const EXTRA = ['dumbbell', 'pizza', 'party-popper', 'thermometer', 'plane', 'bed', 'hospital',
+  'play', 'pause', 'rotate-ccw', 'flame', 'activity', 'upload', 'layers', 'circle-check', 'sparkles',
+  'timer', 'trophy', 'disc', 'plus', 'trash-2', 'x', 'check', 'chevron-right', 'chevron-down', 'info', 'sliders-horizontal'];
 
 async function fontes(dir) {
   const out = [];

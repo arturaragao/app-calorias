@@ -347,7 +347,7 @@ t('Backup inválido é recusado antes de gravar', () => {
 t('Backup: ida e volta JSON preserva dados', () => {
   const volta = JSON.parse(JSON.stringify(bkOk));
   eq(validarBackup(volta).ok, true); eq(volta.stores.kv[0][1].peso, 80);
-  eq(migrarBackup(volta).schemaVersion, 1);
+  eq(migrarBackup(volta).schemaVersion, SCHEMA_VERSION);
 });
 {
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
@@ -1128,6 +1128,128 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
   t('Cópia automática não marca "último backup" (só a exportação marca)', () => {
     const corpo = BK.slice(BK.indexOf('export async function montarBackup'), BK.indexOf('export async function exportar'));
     if (/ultimoBackup/.test(corpo)) throw new Error('montarBackup não pode mexer no lembrete de backup');
+  });
+}
+
+// ---------- v29: Aba Treino, fadiga granular, anilhas, progressão e migração ----------
+{
+  const DB = await import('../js/db.js');
+  const BK = await import('../js/backup.js');
+  const EX = await import('../js/exercicios.js');
+  const TR = await import('../js/treino.js');
+  const MM = await import('../js/mapa-muscular.js');
+
+  t('Migração v1 -> v2 adiciona equipamentosCasa preservando config e perfil', () => {
+    const v1 = { kv: { meta: { schemaVersion: 1 }, perfil: { peso: 80 }, config: { tema: 'escuro' } } };
+    const v2 = DB.migrar(v1, 1);
+    if (v2.kv.meta.schemaVersion !== 2) throw new Error('schemaVersion esperado 2');
+    if (v2.kv.config.tema !== 'escuro' || v2.kv.perfil.peso !== 80) throw new Error('perdeu dados existentes');
+    if (!v2.kv.config.equipamentosCasa.includes('barra_olimpica')) throw new Error('equipamentosCasa ausente');
+    if (!DB.STORES.includes('workouts') || !DB.STORES.includes('routines')) throw new Error('stores ausentes');
+  });
+
+  t('Backup v1 (sem workouts/routines) continua válido e migra para v2', () => {
+    const oldBk = { app: 'app-calorias', schemaVersion: 1, exportadoEm: '2026-10-09T00:00:00Z', comFotos: false, stores: { kv: [['perfil', { peso: 80 }]] } };
+    const val = BK.validarBackup(oldBk);
+    if (!val.ok) throw new Error(val.erro);
+    const mig = BK.migrarBackup(oldBk);
+    if (mig.schemaVersion !== DB.SCHEMA_VERSION) throw new Error('não migrou backup');
+  });
+
+  t('1RM (Epley) e calculadora de anilhas por lado', () => {
+    if (TR.calcular1RM(100, 1) !== 100) throw new Error('1RM de 1 rep');
+    if (TR.calcular1RM(100, 10) !== 133.3) throw new Error('1RM esperado 133.3, veio ' + TR.calcular1RM(100, 10));
+    const an = TR.calcularAnilhas(105, 20, [20, 15, 10, 5, 2.5, 1.25]);
+    if (an.pesoPorLado !== 42.5 || an.sobraKg !== 0) throw new Error(JSON.stringify(an));
+    if (an.porLado.map((x) => `${x.qtd}x${x.kg}`).join('+') !== '2x20+1x2.5') throw new Error(JSON.stringify(an.porLado));
+    const soBarra = TR.calcularAnilhas(20, 20);
+    if (soBarra.porLado.length !== 0 || soBarra.totalAlcancado !== 20) throw new Error('só barra');
+  });
+
+  t('Catálogo granular: sub-músculos válidos, pesos 0.1–1.0 e rotinas padrão íntegras', () => {
+    if (EX.EXERCICIOS.length < 70) throw new Error('poucos exercícios: ' + EX.EXERCICIOS.length);
+    for (const ex of EX.EXERCICIOS) {
+      if (!ex.submusculos || !Object.keys(ex.submusculos).length) throw new Error('sem submusculos: ' + ex.id);
+      for (const [subId, peso] of Object.entries(ex.submusculos)) {
+        if (!EX.SUBMUSCULO_POR_ID[subId]) throw new Error(`sub-músculo inválido ${subId} em ${ex.id}`);
+        if (!(peso > 0 && peso <= 1)) throw new Error(`peso inválido ${peso} em ${ex.id}`);
+      }
+    }
+    for (const rot of EX.ROTINAS_PADRAO) {
+      for (const it of rot.exercicios) if (!EX.EXERCICIO_POR_ID[it.id]) throw new Error('exercício inexistente na rotina: ' + it.id);
+    }
+  });
+
+  t('Fadiga granular diferencia peitoral superior × inferior e decai com o tempo', () => {
+    const agora = Date.parse('2026-12-19T12:00:00Z');
+    const sesRecente = {
+      id: 'w1', inicioMs: agora - 2 * 3600000, fimMs: agora - 2 * 3600000,
+      exercicios: [{ id: 'supino-inclinado-barra', series: Array.from({ length: 5 }, () => ({ tipo: 'trabalho', kg: 80, reps: 8, rir: 1, feita: true })) }],
+    };
+    const fAgora = TR.calcularFadigaSubmusculos([sesRecente], agora, EX.EXERCICIOS);
+    if (!(fAgora.peito_sup.fadiga > fAgora.peito_med.fadiga && fAgora.peito_med.fadiga > fAgora.peito_inf.fadiga)) {
+      throw new Error(`ordem esperada sup>med>inf: ${fAgora.peito_sup.fadiga}/${fAgora.peito_med.fadiga}/${fAgora.peito_inf.fadiga}`);
+    }
+    const fDepois = TR.calcularFadigaSubmusculos([sesRecente], agora + 72 * 3600000, EX.EXERCICIOS);
+    if (!(fDepois.peito_sup.recuperacao > fAgora.peito_sup.recuperacao)) throw new Error('decaimento temporal falhou');
+    if (fAgora.isquiotibiais.series7d !== 0 || !fAgora.isquiotibiais.negligenciado) throw new Error('isquiotibiais deveria estar negligenciado');
+  });
+
+  t('Progressão dupla sobe carga ao bater topo da faixa sem falha dura', () => {
+    const ses = [{
+      id: 'w1', inicioMs: 1000, fimMs: 2000,
+      exercicios: [{ id: 'supino-reto-barra', series: [{ tipo: 'trabalho', kg: 80, reps: 10, rir: 1, feita: true }, { tipo: 'trabalho', kg: 80, reps: 10, rir: 1, feita: true }] }],
+    }];
+    const sug = TR.sugerirProximaCarga('supino-reto-barra', ses, [6, 10], 2.5);
+    if (sug.acao !== 'subir_carga' || sug.kg !== 82.5 || sug.reps !== 6) throw new Error(JSON.stringify(sug));
+    const ses2 = [{
+      id: 'w2', inicioMs: 3000, fimMs: 4000,
+      exercicios: [{ id: 'supino-reto-barra', series: [{ tipo: 'trabalho', kg: 80, reps: 8, rir: 1, feita: true }, { tipo: 'trabalho', kg: 80, reps: 8, rir: 1, feita: true }] }],
+    }];
+    const sug2 = TR.sugerirProximaCarga('supino-reto-barra', ses2, [6, 10], 2.5);
+    if (sug2.acao !== 'subir_reps' || sug2.kg !== 80 || sug2.reps !== 9) throw new Error(JSON.stringify(sug2));
+  });
+
+  t('Detector de negligenciados, gerador inteligente e mapa SVG funcionam', () => {
+    const agora = Date.parse('2026-12-19T12:00:00Z');
+    const fad = TR.calcularFadigaSubmusculos([], agora, EX.EXERCICIOS);
+    const negl = TR.detectarNegligenciados(fad, EX.EQUIPAMENTOS_PADRAO, EX.EXERCICIOS, 4);
+    if (negl.length !== 4 || !negl[0].sugeridos.length) throw new Error('sem sugestões');
+    const sugTreino = TR.gerarSugestaoTreino([], EX.EQUIPAMENTOS_PADRAO, EX.EXERCICIOS, { qtdExercicios: 5, agoraMs: agora });
+    if (sugTreino.length !== 5) throw new Error('esperava 5 exercícios');
+    const svg = MM.renderMapaMuscular(fad);
+    if (!svg.includes('data-sub="peito_sup"') || !svg.includes('data-sub="latissimo"')) throw new Error('mapa SVG incompleto');
+  });
+
+  t('Importador de CSV do Hevy agrupa sessões e casa exercícios', () => {
+    const csv = [
+      'title,start_time,end_time,exercise_title,superset_id,set_index,set_type,weight_kg,reps,rpe',
+      'Push Day,2026-12-18 10:00:00,2026-12-18 11:00:00,Incline Bench Press (Barbell),,0,warmup,40,10,',
+      'Push Day,2026-12-18 10:00:00,2026-12-18 11:00:00,Incline Bench Press (Barbell),,1,normal,80,8,9',
+      'Push Day,2026-12-18 10:00:00,2026-12-18 11:00:00,Exercicio Inventado XYZ,,0,normal,20,12,8',
+    ].join('\n');
+    const res = TR.importarHevyCSV(csv, EX.EXERCICIOS);
+    if (res.sessoes.length !== 1) throw new Error('deveria gerar 1 sessão');
+    if (res.sessoes[0].exercicios[0].id !== 'supino-inclinado-barra') throw new Error('não casou supino inclinado: ' + res.sessoes[0].exercicios[0].id);
+    if (res.sessoes[0].exercicios[0].series[0].tipo !== 'aquec') throw new Error('warmup deveria virar aquec');
+    if (res.sessoes[0].exercicios[0].series[1].rir !== 1) throw new Error('RPE 9 deveria virar RIR 1');
+    if (res.customizados.length !== 1) throw new Error('deveria criar 1 exercício customizado');
+    // reimportar com linha extra antes não pode mudar ID determinístico da sessão
+    const csv2 = csv + '\nLeg Day,2026-12-19 10:00:00,2026-12-19 11:00:00,Bench Press (Dumbbell),,0,normal,30,10,8';
+    const res2 = TR.importarHevyCSV(csv2, EX.EXERCICIOS);
+    const pushAntes = res.sessoes[0].id;
+    const pushDepois = res2.sessoes.find((s) => s.nome === 'Push Day')?.id;
+    if (pushAntes !== pushDepois) throw new Error(`ID mudou na reimportação: ${pushAntes} vs ${pushDepois}`);
+    const leg = res2.sessoes.find((s) => s.nome === 'Leg Day');
+    if (leg?.exercicios[0]?.id !== 'supino-reto-halter') throw new Error('esperava supino-reto-halter, veio ' + leg?.exercicios[0]?.id);
+  });
+
+  t('Casos extremos: barraKg=0 e peso corporal em progressão dupla', () => {
+    const an = TR.calcularAnilhas(20, 0, [10, 5]);
+    if (an.pesoPorLado !== 10 || an.totalAlcancado !== 20) throw new Error(JSON.stringify(an));
+    const sesBw = [{ id: 'wb', inicioMs: 1000, fimMs: 2000, exercicios: [{ id: 'flexao-braco', series: [{ tipo: 'trabalho', kg: 0, reps: 20, rir: 1, feita: true }] }] }];
+    const sug = TR.sugerirProximaCarga('flexao-braco', sesBw, [10, 20], 2.5);
+    if (sug.kg !== 0 || sug.reps !== 21) throw new Error(JSON.stringify(sug));
   });
 }
 

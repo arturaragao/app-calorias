@@ -75,6 +75,7 @@ export async function importar(obj) {
   }
   const meta = (await kvGet('meta', {})) || {};
   await kvSet('meta', { ...meta, schemaVersion: SCHEMA_VERSION, ultimoBackup: Date.now() });
+  try { localStorage.removeItem('treinoAtivo'); } catch {}
 }
 
 export async function apagarTudo() {

@@ -11,6 +11,7 @@ import { folhaOrganizar } from './layout.js';
 
 const ROTAS = {
   diario: () => import('./views/diario.js'),
+  treino: () => import('./views/treino.js'),
   adicionar: () => import('./views/adicionar.js'),
   registros: () => import('./views/registros.js'),
   progresso: () => import('./views/progresso.js'),
@@ -22,12 +23,18 @@ const ROTAS = {
   compartilhado: () => import('./views/compartilhado.js'),
   plano: () => import('./views/plano.js'),
 };
-const ABA_DA_ROTA = { metas: 'config', perfil: 'config', importar: 'config', receita: 'adicionar', compartilhado: 'diario', plano: 'diario' };
+const ABA_DA_ROTA = { metas: 'config', perfil: 'config', importar: 'config', receita: 'diario', compartilhado: 'diario', plano: 'diario', adicionar: 'diario' };
 
 // ---------- Tema ----------
 export function aplicarTema(tema) {
   const r = document.documentElement;
-  if (tema === 'claro' || tema === 'escuro') r.dataset.tema = tema; else delete r.dataset.tema;
+  if (tema === 'claro' || tema === 'escuro') {
+    r.dataset.tema = tema;
+    r.dataset.theme = tema === 'escuro' ? 'dark' : 'light';
+  } else {
+    delete r.dataset.tema;
+    delete r.dataset.theme;
+  }
   try { localStorage.setItem('tema', tema); } catch {}
   // barra de status do Android acompanha o fundo (inclusive com cores personalizadas)
   const bg = getComputedStyle(document.body).backgroundColor;
@@ -41,6 +48,8 @@ const HANDLERS_TELA = ['onclick', 'oninput', 'onchange', 'onkeydown', 'onsubmit'
   'onpointerdown', 'onpointermove', 'onpointerup', 'onpointercancel', 'oncontextmenu'];
 function limparHandlers(tela) {
   for (const h of HANDLERS_TELA) tela[h] = null;
+  const topoEl = $('#topo');
+  if (topoEl) topoEl.onclick = null;
   tela.style.touchAction = ''; tela.style.transform = ''; tela.classList.remove('dia-esq', 'dia-dir');
 }
 
@@ -114,8 +123,9 @@ async function iniciar() {
   aplicarTema(estado.config.tema);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => aplicarTema(estado.config.tema));
   window.addEventListener('hashchange', navegar);
-  // "+" central: segurar ou arrastar para cima abre as ações rápidas
-  import('./views/acoes.js').then((m) => m.ligarBotaoMais($('.nav a.fab'))).catch(() => {});
+  // "+" central (se existir em algum layout legado): segurar ou arrastar para cima abre as ações rápidas
+  const fabEl = $('.nav a.fab');
+  if (fabEl) import('./views/acoes.js').then((m) => m.ligarBotaoMais(fabEl)).catch(() => {});
   // "Organizar" no fim de cada tela (ordem e visibilidade dos blocos)
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-organizar]');

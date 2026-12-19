@@ -78,7 +78,7 @@ code { font-size: .85em; background: var(--sup2); padding: 1px 4px; border-radiu
 .num, b, .kcal, input[inputmode] { font-variant-numeric: tabular-nums; }
 
 /* ---------- Ícones (sprite Lucide) ---------- */
-.i { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; vertical-align: -.25em; }
+.i { display: inline-block; width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; vertical-align: -.25em; }
 .i.g { width: 24px; height: 24px; }
 .i.p { width: 1.05em; height: 1.05em; vertical-align: -.17em; stroke-width: 2; }
 .i.cheio { fill: currentColor; }
@@ -149,7 +149,7 @@ code { font-size: .85em; background: var(--sup2); padding: 1px 4px; border-radiu
 .card-tit { display: flex; align-items: center; justify-content: space-between; gap: var(--e2); margin-bottom: var(--e2); }
 .secao { font-size: var(--fs-12); font-weight: var(--fw-sb); letter-spacing: .06em; text-transform: uppercase; color: var(--txt2); margin: 18px 4px 8px; }
 /* chip estático (rótulo); chips de filtro/ação = .chip-tog */
-.chip { display: inline-flex; align-items: center; gap: var(--e1); font-size: var(--fs-12); font-weight: var(--fw-sb); padding: 3px 10px; border-radius: var(--r-pilula); background: var(--acento-suave); color: var(--txt); white-space: nowrap; }
+.chip { display: inline-flex; align-items: center; gap: var(--e1); min-height: auto; cursor: default; font-size: var(--fs-12); font-weight: var(--fw-sb); padding: 3px 10px; border-radius: var(--r-pilula); background: var(--acento-suave); color: var(--txt); white-space: nowrap; }
 
 /* ---------- Linha de lista (1 ou 2 linhas): ui.linhaLista ---------- */
 .ll { display: flex; align-items: center; gap: var(--e3); width: 100%; min-height: 56px; padding: var(--e2) 2px; border: 0; border-bottom: 1px solid var(--borda);
@@ -161,7 +161,7 @@ code { font-size: .85em; background: var(--sup2); padding: 1px 4px; border-radiu
 .ll .ll-fim { color: var(--txt2); flex: none; display: flex; align-items: center; gap: var(--e1); }
 
 /* ---------- Esqueleto de carregamento ---------- */
-.esqueleto { display: grid; gap: var(--e3); }
+.esqueleto { display: grid; gap: var(--e3); background: none; animation: none; }
 .esqueleto i { display: block; height: 16px; border-radius: var(--r-xs); background: var(--sup2); position: relative; overflow: hidden; }
 .esqueleto i.alto { height: 132px; border-radius: var(--r-m); }
 .esqueleto i.medio { height: 64px; border-radius: var(--r-m); }
@@ -193,7 +193,7 @@ dialog.dialogo .acoes { display: flex; justify-content: flex-end; gap: var(--e2)
 
 /* ---------- Resumo do dia (anel + barras) ---------- */
 .resumo { display: grid; grid-template-columns: 148px 1fr; gap: 16px; align-items: center; cursor: pointer; }
-.anel { position: relative; width: 148px; height: 148px; }
+.anel { position: relative; display: block; width: 148px; height: 148px; background: none; border-radius: 0; }
 .anel svg { width: 100%; height: 100%; transform: rotate(-90deg); }
 .anel circle { fill: none; stroke-width: 13; }
 .anel .fundo { stroke: var(--anel-fundo); }
@@ -351,10 +351,14 @@ a.nota { display: block; text-decoration: none; }
 
 /* ---------- Navegação inferior ---------- */
 .nav {
-  position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; height: calc(var(--nav-h) + env(safe-area-inset-bottom));
-  padding-bottom: env(safe-area-inset-bottom); background: color-mix(in srgb, var(--sup) 94%, transparent);
-  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border-top: 1px solid var(--borda); display: flex;
+  position: fixed; top: auto; left: 0; right: 0; bottom: 0; z-index: 10; height: calc(var(--nav-h) + env(safe-area-inset-bottom));
+  min-height: 0; padding: 0 0 env(safe-area-inset-bottom); align-items: stretch; justify-content: stretch; gap: 0;
+  background: color-mix(in srgb, var(--sup) 94%, transparent);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border-top: 1px solid var(--borda); box-shadow: none; display: flex;
 }
+.diario-acoes { display: flex; gap: var(--e2); margin: 0 0 var(--e3); }
+.diario-acoes .btn.prim { flex: 1; }
+.diario-acoes .btn.suave { flex: 0 0 auto; }
 .nav a { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: var(--txt2); text-decoration: none; font-size: var(--fs-12); font-weight: var(--fw-m); }
 .nav a .pilula { width: 60px; height: 32px; border-radius: var(--r-pilula); display: grid; place-items: center; transition: background-color var(--dur-m) var(--curva), width var(--dur-m) var(--curva); }
 .nav a[aria-current=page] { color: var(--txt); font-weight: 600; }

@@ -1,0 +1,522 @@
+// treino.js — motor puro de treino: 1RM, anilhas, progressão dupla, fadiga/recuperação por sub-região,
+// detector de musculatura negligenciada, gerador inteligente de sessão e importação de CSV do Hevy.
+
+import { SUBMUSCULOS, EXERCICIOS, compativelComEquipamentos } from './exercicios.js';
+import { chaveData } from './utils.js';
+
+const LN2 = Math.LN2;
+const HORA_MS = 3600000;
+const DIA_MS = 86400000;
+
+/** 1RM estimado pela fórmula de Epley (1985): kg × (1 + reps / 30). */
+export function calcular1RM(kg, reps) {
+  const k = Number(kg), r = Number(reps);
+  if (!(k > 0) || !(r > 0)) return 0;
+  if (r <= 1) return Math.round(k * 10) / 10;
+  return Math.round(k * (1 + r / 30) * 10) / 10;
+}
+
+/**
+ * Calculadora de anilhas por lado para barra olímpica.
+ * Retorna { porLado: [{ kg, qtd }], sobraKg, totalAlcancado, pesoPorLado }.
+ */
+export function calcularAnilhas(pesoTotalKg, barraKg = 20, disponiveis = [20, 15, 10, 5, 2.5, 1.25]) {
+  const total = Number(pesoTotalKg) || 0;
+  const barraNum = Number(barraKg);
+  const barra = Number.isFinite(barraNum) && barraNum >= 0 ? barraNum : 20;
+  if (total <= barra) return { porLado: [], sobraKg: Math.max(0, total - barra), totalAlcancado: barra, pesoPorLado: 0 };
+  const alvoLado = (total - barra) / 2;
+  let resta = Math.round(alvoLado * 1000) / 1000;
+  const ordenadas = [...new Set(disponiveis.map(Number).filter((x) => x > 0))].sort((a, b) => b - a);
+  const porLado = [];
+  for (const kg of ordenadas) {
+    const qtd = Math.floor((resta + 1e-6) / kg);
+    if (qtd > 0) {
+      porLado.push({ kg, qtd });
+      resta = Math.round((resta - qtd * kg) * 1000) / 1000;
+    }
+  }
+  const ladoReal = Math.round((alvoLado - resta) * 1000) / 1000;
+  return {
+    porLado,
+    sobraKg: Math.round(resta * 2 * 100) / 100,
+    totalAlcancado: Math.round((barra + ladoReal * 2) * 100) / 100,
+    pesoPorLado: Math.round(ladoReal * 100) / 100,
+  };
+}
+
+/** Volume total (kg) de uma lista de exercícios, ignorando séries de aquecimento e não concluídas. */
+export function volumeSessao(sessao) {
+  let vol = 0, series = 0;
+  for (const ex of sessao?.exercicios || []) {
+    for (const s of ex.series || []) {
+      if (s.feita === false || s.tipo === 'aquec') continue;
+      const kg = Number(s.kg) || 0, reps = Number(s.reps) || 0;
+      if (!(reps > 0)) continue;
+      series += 1;
+      if (kg > 0) vol += kg * reps;
+    }
+  }
+  return { volumeKg: Math.round(vol), seriesEfetivas: series };
+}
+
+/** Fator de intensidade/fadiga conforme tipo e RIR (repetições na reserva). */
+function fatorSerie(s) {
+  if (s.tipo === 'aquec' || s.feita === false || !(Number(s.reps) > 0)) return 0;
+  if (s.tipo === 'falha') return 1.2;
+  if (s.tipo === 'drop') return 1.15;
+  const rir = s.rir === '' || s.rir == null ? null : Number(s.rir);
+  if (rir === 0) return 1.15;
+  if (rir != null && rir <= 2) return 1.0;
+  if (rir != null && rir >= 3) return 0.85;
+  return 1.0;
+}
+
+/** Retorna as sessões ordenadas da mais recente para a mais antiga. */
+export function ordenarSessoes(sessoes = []) {
+  return [...sessoes].sort((a, b) => (b.inicioMs || 0) - (a.inicioMs || 0));
+}
+
+/** Última execução de um exercício em sessões anteriores. */
+export function ultimaExecucao(exercicioId, sessoes = []) {
+  for (const ses of ordenarSessoes(sessoes)) {
+    const achou = (ses.exercicios || []).find((e) => e.id === exercicioId && (e.series || []).some((s) => s.tipo !== 'aquec' && s.feita !== false && (Number(s.reps) > 0)));
+    if (achou) return { sessao: ses, exercicio: achou };
+  }
+  return null;
+}
+
+/** Maior 1RM estimado já registrado para o exercício. */
+export function melhor1RM(exercicioId, sessoes = []) {
+  let max = 0;
+  for (const ses of sessoes) {
+    for (const ex of ses.exercicios || []) {
+      if (ex.id !== exercicioId) continue;
+      for (const s of ex.series || []) {
+        if (s.tipo === 'aquec' || s.feita === false) continue;
+        const rm = calcular1RM(s.kg, s.reps);
+        if (rm > max) max = rm;
+      }
+    }
+  }
+  return max;
+}
+
+/**
+ * Progressão dupla: analisa a última sessão concluída.
+ * Se todas as séries de trabalho atingiram o topo da faixa com RIR >= 1 (ou sem falha),
+ * sugere subir carga (+incrementoKg) e voltar à base da faixa. Caso contrário, manter carga e subir +1 rep.
+ */
+export function sugerirProximaCarga(exercicioId, sessoes = [], faixaReps = [8, 12], incrementoKg = 2.5) {
+  const ult = ultimaExecucao(exercicioId, sessoes);
+  if (!ult) return null;
+  const trabalho = (ult.exercicio.series || []).filter((s) => s.tipo !== 'aquec' && s.feita !== false && Number(s.reps) > 0);
+  if (!trabalho.length) return null;
+  const [minR, maxR] = faixaReps;
+  const cargaBase = Math.max(...trabalho.map((s) => Number(s.kg) || 0));
+  const cargaMin = Math.min(...trabalho.map((s) => Number(s.kg) || 0));
+  const repsMin = Math.min(...trabalho.map((s) => Number(s.reps) || 0));
+  const repsMax = Math.max(...trabalho.map((s) => Number(s.reps) || 0));
+  const semFalhaDura = trabalho.every((s) => s.tipo !== 'falha' && (s.rir == null || s.rir === '' || Number(s.rir) >= 1));
+  const mesmaCarga = cargaMin >= cargaBase;
+  if (repsMin >= maxR && semFalhaDura && mesmaCarga) {
+    if (cargaBase === 0) {
+      return {
+        acao: 'subir_reps',
+        kg: 0,
+        reps: maxR + 1,
+        motivo: `Bateu ${maxR} reps no peso corporal — busque ${maxR + 1} reps ou adicione carga.`,
+      };
+    }
+    const novaCarga = Math.round((cargaBase + incrementoKg) * 4) / 4;
+    return {
+      acao: 'subir_carga',
+      kg: novaCarga,
+      reps: minR,
+      motivo: `Bateu ${maxR} reps em todas as séries com ${cargaBase} kg — suba para ${novaCarga} kg × ${minR}.`,
+    };
+  }
+  const proxRep = repsMin < maxR ? Math.min(maxR, repsMax + (repsMin === repsMax ? 1 : 0)) : maxR;
+  return {
+    acao: 'subir_reps',
+    kg: cargaBase,
+    reps: proxRep,
+    motivo: cargaBase > 0
+      ? `Mantenha ${cargaBase} kg e busque ${proxRep} reps com execução limpa.`
+      : `Mantenha peso corporal e busque ${proxRep} reps limpas.`,
+  };
+}
+
+/**
+ * Calcula fadiga/recuperação e volume semanal (7d e 14d) por sub-região anatômica.
+ * Decaimento exponencial: cada estímulo perde metade da fadiga a cada `meiaVidaH` horas.
+ */
+export function calcularFadigaSubmusculos(sessoes = [], agoraMs = Date.now(), catalogo = EXERCICIOS) {
+  const mapaEx = new Map(catalogo.map((e) => [e.id, e]));
+  const estado = {};
+  for (const sm of SUBMUSCULOS) {
+    estado[sm.id] = {
+      ...sm,
+      cargaFadiga: 0,
+      fadiga: 0,
+      recuperacao: 100,
+      horasAteRecuperar: 0,
+      status: 'fresco',
+      series7d: 0,
+      series14d: 0,
+      ultimoEstimuloMs: null,
+      ultimosExercicios: [],
+    };
+  }
+  const limite14 = agoraMs - 14 * DIA_MS;
+  const limite7 = agoraMs - 7 * DIA_MS;
+
+  for (const ses of ordenarSessoes(sessoes)) {
+    const tMs = ses.fimMs || ses.inicioMs || 0;
+    if (!tMs || tMs < limite14 || tMs > agoraMs + HORA_MS) continue;
+    const horas = Math.max(0, (agoraMs - tMs) / HORA_MS);
+    const dentro7 = tMs >= limite7;
+
+    for (const item of ses.exercicios || []) {
+      const def = mapaEx.get(item.id);
+      if (!def?.submusculos) continue;
+      let efetivas = 0;
+      for (const s of item.series || []) efetivas += fatorSerie(s);
+      if (efetivas <= 0) continue;
+
+      for (const [subId, peso] of Object.entries(def.submusculos)) {
+        const alvo = estado[subId];
+        if (!alvo) continue;
+        const eq = efetivas * peso;
+        alvo.series14d += eq;
+        if (dentro7) alvo.series7d += eq;
+        // Decaimento exponencial: 4 séries efetivas primárias ≈ 60–75% fadiga aguda imediata
+        const dec = Math.exp((-LN2 * horas) / alvo.meiaVidaH);
+        alvo.cargaFadiga += eq * dec;
+        if (!alvo.ultimoEstimuloMs || tMs > alvo.ultimoEstimuloMs) alvo.ultimoEstimuloMs = tMs;
+        if (alvo.ultimosExercicios.length < 3 && !alvo.ultimosExercicios.includes(def.nome)) {
+          alvo.ultimosExercicios.push(def.nome);
+        }
+      }
+    }
+  }
+
+  // Normaliza carga de fadiga → 0–100 (escala saturante suave, proporcional ao MAV semanal)
+  for (const sm of SUBMUSCULOS) {
+    const alvo = estado[sm.id];
+    const escala = Math.max(3.5, alvo.mav * 0.48);
+    const fadiga = Math.min(100, Math.round(100 * (1 - Math.exp(-alvo.cargaFadiga / escala))));
+    const recuperacao = Math.max(0, 100 - fadiga);
+    // Tempo até voltar a >= 85% de recuperação (fadiga <= 15)
+    let horasRest = 0;
+    if (fadiga > 15 && alvo.cargaFadiga > 0) {
+      const cargaAlvo = -escala * Math.log(1 - 15 / 100);
+      horasRest = Math.ceil((alvo.meiaVidaH / LN2) * Math.log(alvo.cargaFadiga / cargaAlvo));
+    }
+    alvo.fadiga = fadiga;
+    alvo.recuperacao = recuperacao;
+    alvo.horasAteRecuperar = Math.max(0, horasRest);
+    alvo.series7d = Math.round(alvo.series7d * 10) / 10;
+    alvo.series14d = Math.round(alvo.series14d * 10) / 10;
+    alvo.status = recuperacao >= 85 ? 'fresco' : recuperacao >= 55 ? 'recuperando' : 'fadigado';
+    alvo.negligenciado = alvo.series7d < alvo.mev;
+  }
+  return estado;
+}
+
+/**
+ * Identifica até `limite` sub-regiões com volume semanal abaixo do MEV, ordenadas pelo maior déficit relativo,
+ * e sugere exercícios compatíveis com os equipamentos disponíveis na casa do usuário.
+ */
+export function detectarNegligenciados(estadoFadiga, equipamentosUsuario, catalogo = EXERCICIOS, limite = 5) {
+  const candidatos = Object.values(estadoFadiga || {})
+    .filter((s) => s.series7d < s.mev)
+    .map((s) => ({
+      ...s,
+      deficit: Math.round((s.mev - s.series7d) * 10) / 10,
+      deficitRel: s.mev > 0 ? (s.mev - s.series7d) / s.mev : 0,
+    }))
+    .sort((a, b) => (b.deficitRel - a.deficitRel) || (b.mev - a.mev));
+
+  return candidatos.slice(0, limite).map((sub) => {
+    const sugeridos = catalogo
+      .filter((ex) => compativelComEquipamentos(ex, equipamentosUsuario) && (ex.submusculos?.[sub.id] || 0) >= 0.5)
+      .sort((a, b) => (b.submusculos[sub.id] || 0) - (a.submusculos[sub.id] || 0))
+      .slice(0, 3)
+      .map((ex) => ({ id: ex.id, nome: ex.nome, peso: ex.submusculos[sub.id] }));
+    return { ...sub, sugeridos };
+  });
+}
+
+/**
+ * Monta uma sessão inteligente priorizando sub-regiões frescas e negligenciadas,
+ * compatível com os equipamentos da casa.
+ */
+export function gerarSugestaoTreino(sessoes = [], equipamentosUsuario, catalogo = EXERCICIOS, opcoes = {}) {
+  const foco = opcoes.foco || 'auto';
+  const qtd = Math.max(3, Math.min(8, Number(opcoes.qtdExercicios) || 5));
+  const fadiga = calcularFadigaSubmusculos(sessoes, opcoes.agoraMs || Date.now(), catalogo);
+  const compativeis = catalogo.filter((e) => compativelComEquipamentos(e, equipamentosUsuario));
+
+  // pontua cada exercício: + recuperação média ponderada, + bônus se ataca sub-região negligenciada, - se ataca algo muito fadigado
+  const pontuados = compativeis
+    .filter((e) => foco === 'auto' || e.categoria === foco || (foco === 'sub' && opcoes.subId && (e.submusculos?.[opcoes.subId] || 0) >= 0.5))
+    .map((e) => {
+      let score = 0, pesoTotal = 0, penalidade = 0;
+      for (const [subId, peso] of Object.entries(e.submusculos || {})) {
+        const s = fadiga[subId];
+        if (!s) continue;
+        pesoTotal += peso;
+        score += (s.recuperacao / 100) * peso * 2;
+        if (s.series7d < s.mev) score += ((s.mev - s.series7d) / s.mev) * peso * 3;
+        if (s.status === 'fadigado') penalidade += peso * 2.2;
+        if (opcoes.subId && subId === opcoes.subId) score += peso * 5;
+      }
+      const bonus = e.composto ? 0.4 : 0;
+      const norm = pesoTotal > 0 ? (score - penalidade) / Math.sqrt(pesoTotal) + bonus : bonus;
+      return { ex: e, score: norm };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  const escolhidos = [];
+  const pulados = [];
+  const subCobertos = new Set();
+  for (const item of pontuados) {
+    if (escolhidos.length >= qtd) break;
+    // evita repetir 3 exercícios quase idênticos
+    const primarios = Object.entries(item.ex.submusculos || {}).filter(([, p]) => p >= 0.8).map(([id]) => id);
+    const jaTemTodos = primarios.length > 0 && primarios.every((id) => subCobertos.has(id));
+    if (jaTemTodos && pontuados.length > qtd * 2 && escolhidos.length < qtd - 1) {
+      pulados.push(item.ex);
+      continue;
+    }
+    escolhidos.push(item.ex);
+    for (const id of primarios) subCobertos.add(id);
+  }
+  // segunda passada: garante `qtd` quando o filtro de diversidade pulou candidatos demais
+  for (const ex of pulados) {
+    if (escolhidos.length >= qtd) break;
+    escolhidos.push(ex);
+  }
+
+  return escolhidos.map((ex) => {
+    const sug = sugerirProximaCarga(ex.id, sessoes, ex.faixaReps);
+    const numSeries = ex.composto ? 4 : 3;
+    return {
+      id: ex.id,
+      nome: ex.nome,
+      faixaReps: ex.faixaReps,
+      descansoS: ex.descansoS || (ex.composto ? 90 : 60),
+      series: Array.from({ length: numSeries }, (_, idx) => ({
+        tipo: 'trabalho',
+        kg: sug?.kg ?? 0,
+        reps: sug?.reps ?? ex.faixaReps[0],
+        rir: idx === numSeries - 1 ? 1 : 2,
+        feita: false,
+      })),
+    };
+  });
+}
+
+/** Calcula PRs e resumo de uma sessão recém-concluída comparando com o histórico anterior. */
+export function resumoSessao(sessao, sessoesAnteriores = [], catalogo = EXERCICIOS) {
+  const mapaEx = new Map(catalogo.map((e) => [e.id, e]));
+  const { volumeKg, seriesEfetivas } = volumeSessao(sessao);
+  const prs = [];
+  const impacto = {};
+  for (const item of sessao.exercicios || []) {
+    const def = mapaEx.get(item.id);
+    const melhorAntes = melhor1RM(item.id, sessoesAnteriores);
+    let melhorHoje = 0;
+    for (const s of item.series || []) {
+      if (s.tipo === 'aquec' || s.feita === false) continue;
+      const rm = calcular1RM(s.kg, s.reps);
+      if (rm > melhorHoje) melhorHoje = rm;
+      if (def?.submusculos) {
+        for (const [subId, peso] of Object.entries(def.submusculos)) {
+          impacto[subId] = (impacto[subId] || 0) + peso;
+        }
+      }
+    }
+    if (melhorHoje > 0 && melhorAntes > 0 && melhorHoje > melhorAntes) {
+      prs.push({ id: item.id, nome: def?.nome || item.nome, antes: melhorAntes, agora: melhorHoje });
+    }
+  }
+  const topSubs = Object.entries(impacto)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([id, series]) => ({ id, series: Math.round(series * 10) / 10 }));
+  return {
+    duracaoMin: sessao.inicioMs && sessao.fimMs ? Math.max(1, Math.round((sessao.fimMs - sessao.inicioMs) / 60000)) : 0,
+    volumeKg,
+    seriesEfetivas,
+    prs,
+    topSubs,
+  };
+}
+
+// ---------- Importação de CSV do Hevy ----------
+
+/** Parser CSV compatível com quebras de linha e vírgulas dentro de aspas. */
+function parseCSV(texto) {
+  const linhas = [];
+  let row = [], cur = '', aspas = false;
+  const src = String(texto || '');
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === '"') {
+      if (aspas && src[i + 1] === '"') { cur += '"'; i++; }
+      else aspas = !aspas;
+    } else if (c === ',' && !aspas) {
+      row.push(cur); cur = '';
+    } else if ((c === '\n' || c === '\r') && !aspas) {
+      if (c === '\r' && src[i + 1] === '\n') i++;
+      row.push(cur); cur = '';
+      if (row.some((cell) => cell.trim() !== '')) linhas.push(row);
+      row = [];
+    } else cur += c;
+  }
+  row.push(cur);
+  if (row.some((cell) => cell.trim() !== '')) linhas.push(row);
+  return linhas;
+}
+
+const normTxt = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+
+function detectarEquipHint(alvo) {
+  if (/\bdumbbell\b/.test(alvo)) return 'halteres';
+  if (/\bbarbell\b/.test(alvo)) return 'barra_olimpica';
+  if (/\bbodyweight\b/.test(alvo)) return 'peso_corporal';
+  return null;
+}
+
+function casarExercicioHevy(nomeHevy, catalogo) {
+  const alvo = normTxt(nomeHevy);
+  if (!alvo) return null;
+  for (const ex of catalogo) {
+    if (normTxt(ex.nome) === alvo) return ex;
+    if ((ex.aliases || []).some((a) => normTxt(a) === alvo)) return ex;
+  }
+  const eqHint = detectarEquipHint(alvo);
+  const limpo = alvo.replace(/\b(barbell|dumbbell|bodyweight|cable|machine)\b/g, '').trim();
+  // casamento parcial por alias — prefere mesmo equipamento e alias mais longo/específico
+  let melhorAlias = null, melhorScore = 0;
+  for (const ex of catalogo) {
+    const eqBonus = eqHint && (ex.equipamentos || []).includes(eqHint) ? 100 : 0;
+    for (const a of ex.aliases || []) {
+      const na = normTxt(a);
+      if (na.length >= 4 && (alvo.includes(na) || limpo.includes(na))) {
+        const score = eqBonus + na.length;
+        if (score > melhorScore) {
+          melhorScore = score;
+          melhorAlias = ex;
+        }
+      }
+    }
+  }
+  if (melhorAlias) return melhorAlias;
+  const tokens = limpo.split(' ').filter((t) => t.length >= 3);
+  let melhor = null, melhorHits = 0;
+  for (const ex of catalogo) {
+    const ref = normTxt(ex.nome + ' ' + (ex.aliases || []).join(' '));
+    const hits = tokens.filter((t) => ref.includes(t)).length;
+    const eqBonus = eqHint && (ex.equipamentos || []).includes(eqHint) ? 0.5 : 0;
+    if (tokens.length > 0 && hits / tokens.length >= 0.65 && hits + eqBonus > melhorHits) {
+      melhorHits = hits + eqBonus; melhor = ex;
+    }
+  }
+  return melhor;
+}
+
+/**
+ * Faz parse do CSV exportado pelo Hevy (`workouts.csv`).
+ * Retorna { sessoes, customizados, totalLinhas }.
+ */
+export function importarHevyCSV(textoCsv, catalogo = EXERCICIOS) {
+  const linhas = parseCSV(textoCsv);
+  if (linhas.length < 2) return { sessoes: [], customizados: [], totalLinhas: 0 };
+  const cab = linhas[0].map((h) => normTxt(h));
+  const idx = (nomes) => {
+    for (const n of nomes) {
+      const i = cab.indexOf(n);
+      if (i >= 0) return i;
+    }
+    return -1;
+  };
+  const iTit = idx(['title']);
+  const iIni = idx(['start time', 'starttime']);
+  const iFim = idx(['end time', 'endtime']);
+  const iEx = idx(['exercise title', 'exercisetitle']);
+  const iTipo = idx(['set type', 'settype']);
+  const iKg = idx(['weight kg', 'weightkg']);
+  const iLbs = idx(['weight lbs', 'weightlbs']);
+  const iReps = idx(['reps']);
+  const iRpe = idx(['rpe']);
+  if (iEx < 0 || iIni < 0) return { sessoes: [], customizados: [], totalLinhas: 0, erro: 'Colunas esperadas do Hevy não encontradas (start_time, exercise_title).' };
+
+  const sessoesMap = new Map();
+  const customMap = new Map();
+  const tipoMap = { warmup: 'aquec', normal: 'trabalho', failure: 'falha', dropset: 'drop' };
+  let ignoradasData = 0;
+
+  for (let i = 1; i < linhas.length; i++) {
+    const col = linhas[i];
+    const nomeEx = (col[iEx] || '').trim();
+    const rawIni = (col[iIni] || '').trim();
+    if (!nomeEx || !rawIni) continue;
+    const parsedIni = Date.parse(rawIni.replace(' ', 'T'));
+    const iniMs = Number.isFinite(parsedIni) ? parsedIni : Date.parse(rawIni);
+    if (!Number.isFinite(iniMs)) { ignoradasData += 1; continue; }
+    const rawFim = iFim >= 0 ? (col[iFim] || '').trim() : '';
+    const parsedFim = rawFim ? (Number.isFinite(Date.parse(rawFim.replace(' ', 'T'))) ? Date.parse(rawFim.replace(' ', 'T')) : Date.parse(rawFim)) : NaN;
+    const fimMs = Number.isFinite(parsedFim) && parsedFim >= iniMs ? parsedFim : iniMs + 3600000;
+    const titulo = (iTit >= 0 ? col[iTit] : '').trim() || 'Treino importado';
+    const chaveSes = `${iniMs}|${normTxt(titulo)}`;
+    if (!sessoesMap.has(chaveSes)) {
+      sessoesMap.set(chaveSes, {
+        id: `hevy-${iniMs}-${normTxt(titulo).replace(/ /g, '-').slice(0, 24) || 'treino'}`,
+        nome: titulo,
+        origem: 'hevy',
+        data: chaveData(new Date(iniMs)),
+        inicioMs: iniMs,
+        fimMs,
+        exercicios: [],
+        _exMap: new Map(),
+      });
+    }
+    const ses = sessoesMap.get(chaveSes);
+    let def = casarExercicioHevy(nomeEx, catalogo);
+    if (!def) {
+      const slug = 'custom-' + normTxt(nomeEx).replace(/ /g, '-').slice(0, 40);
+      if (!customMap.has(slug)) {
+        customMap.set(slug, {
+          id: slug, nome: nomeEx, categoria: 'Outros', equipamentos: ['peso_corporal'],
+          composto: false, faixaReps: [8, 12], descansoS: 75, submusculos: {}, dica: 'Importado do Hevy', custom: true,
+        });
+      }
+      def = customMap.get(slug);
+    }
+    if (!ses._exMap.has(def.id)) {
+      const bloco = { id: def.id, nome: def.nome, faixaReps: def.faixaReps, series: [] };
+      ses._exMap.set(def.id, bloco);
+      ses.exercicios.push(bloco);
+    }
+    const rpe = iRpe >= 0 && col[iRpe] !== '' ? Number(col[iRpe]) : null;
+    const rir = rpe != null && rpe >= 5 && rpe <= 10 ? Math.max(0, Math.round(10 - rpe)) : null;
+    let kg = iKg >= 0 && col[iKg] !== '' ? (Number(String(col[iKg]).replace(',', '.')) || 0) : 0;
+    if (!kg && iLbs >= 0 && col[iLbs] !== '') {
+      const lbs = Number(String(col[iLbs]).replace(',', '.')) || 0;
+      kg = Math.round(lbs * 0.453592 * 100) / 100;
+    }
+    ses._exMap.get(def.id).series.push({
+      tipo: tipoMap[normTxt(col[iTipo])] || 'trabalho',
+      kg,
+      reps: iReps >= 0 ? (Number(col[iReps]) || 0) : 0,
+      rir,
+      feita: true,
+    });
+  }
+
+  const sessoes = [...sessoesMap.values()].map(({ _exMap, ...s }) => s);
+  return { sessoes, customizados: [...customMap.values()], totalLinhas: linhas.length - 1, ignoradasData };
+}
