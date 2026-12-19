@@ -14,8 +14,8 @@ const temNFC = () => 'NDEFReader' in window;
 
 export function cardAtalhos() {
   const j = estado.config.jejum || {};
-  return `<div class="card" id="c-atalhos"><h2 style="margin-bottom:6px">${ic('zap')} Atalhos, rotinas e jejum</h2>
-    <p class="mudo" style="margin-top:0">Segure o ícone do app para os atalhos (o Android mostra cerca de 4). Para Modos e Rotinas da Samsung,
+  return `<details class="card cfg-det" id="c-atalhos"><summary>${ic('zap', 'p')} Atalhos, rotinas e jejum</summary>
+    <div class="cfg-det-corpo"><p class="mudo" style="margin-top:0">Segure o ícone do app para os atalhos (o Android mostra cerca de 4). Para Modos e Rotinas da Samsung,
       use a ação de abrir site (se o seu aparelho tiver) com um destes endereços:</p>
     <ul class="lista atalhos-url">${ATALHOS_URL.map(([n, h]) => `<li><button type="button" data-copiar-url="${esc(h)}"><span><span class="nome">${esc(n)}</span>
       <span class="mudo url">${esc(base() + h)}</span></span>${ic('copy')}</button></li>`).join('')}</ul>
@@ -26,7 +26,7 @@ export function cardAtalhos() {
     <p class="secao" style="margin:14px 0 6px">Jejum intermitente</p>
     <label class="linha-chave"><span>Mostrar no Diário<small>Tempo desde o último lançamento, meta e últimas noites. Sem notificações.</small></span>
       <span class="chave"><input type="checkbox" name="jejum-ativo" ${j.ativo ? 'checked' : ''}><i></i></span></label>
-    <label class="campo"><span>Meta de jejum</span><select name="jejum-meta">${[12, 13, 14, 16, 18, 20].map((h) => `<option value="${h}" ${(j.meta || 16) === h ? 'selected' : ''}>${h} horas</option>`).join('')}</select></label></div>`;
+    <label class="campo"><span>Meta de jejum</span><select name="jejum-meta">${[12, 13, 14, 16, 18, 20].map((h) => `<option value="${h}" ${(j.meta || 16) === h ? 'selected' : ''}>${h} horas</option>`).join('')}</select></label></div></details>`;
 }
 
 export function ligarAtalhos(el) {

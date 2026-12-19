@@ -277,7 +277,10 @@ async function desenhar() {
   tela.onclick = clique;
   tela.onkeydown = (e) => { if (e.key === 'Enter' && e.target.matches('[data-detalhe], [data-painel-ref]')) e.target.click(); };
   ligarDeslizar();
-  if (ehHoje && restante >= 50) desenharAgora(restMacros);
+  if (ehHoje && restante >= 50) {
+    const ocioso = window.requestIdleCallback || ((f) => setTimeout(f, 400));
+    ocioso(() => { if (tela?.isConnected && tela.querySelector('.agora-card')) desenharAgora(restMacros); });
+  }
   if (ehHoje && estado.config.jejum?.ativo) desenharJejum();
   if (ehHoje) import('./checkin-ui.js').then((m) => m.cartaoCheckin(tela.querySelector('.checkin-card'), desenhar)).catch(() => {});
   if (estado.config.tourVisto) setTimeout(() => (location.hash.slice(1) || 'diario').startsWith('diario') && talvezDica([

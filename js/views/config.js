@@ -24,6 +24,7 @@ import { kvGet } from '../db.js';
 import { VERSAO_APP } from '../versao.js';
 import { CORES_PADRAO, NOMES_CORES, PALETAS, aplicarCores } from '../cores.js';
 import { NOME_TELA } from '../layout.js';
+import { MODALIDADES_TREINO, METAS_VOLUME_PRESETS } from '../exercicios.js';
 
 const cores = () => estado.config.cores || {};
 async function salvarCores(c) {
@@ -34,8 +35,9 @@ async function salvarCores(c) {
 }
 
 export async function render(tela) {
-  topo('<h1 class="esq">Ajustes</h1>');
+  topo('<h1 class="esq">Configurações</h1>');
   const p = estado.perfil;
+  const tr = estado.config.treino || {};
   const item = (href, ico, tit, sub) => `<a href="${href}"><span class="ref-ico" aria-hidden="true">${ico}</span><span>${tit}<small>${sub}</small></span></a>`;
   const I = {
     perfil: ic('user-round'),
@@ -47,7 +49,23 @@ export async function render(tela) {
   tela.innerHTML = `
     <div class="card config-lista" style="padding:4px 16px">
       ${item('#perfil', I.perfil, 'Perfil', `${p.sexo === 'F' ? 'Mulher' : 'Homem'} · ${fmtNum(p.peso)} kg · ${fmtNum(p.altura)} cm`)}
-      ${item('#metas', I.metas, 'Metas', `${fmtKcal(estado.metas.base.kcal)} kcal · ${estado.metas.modo === 'semana' ? 'por dia da semana' : 'todos os dias iguais'}`)}
+      ${item('#metas', I.metas, 'Metas de dieta', `${fmtKcal(estado.metas.base.kcal)} kcal · ${estado.metas.modo === 'semana' ? 'por dia da semana' : 'todos os dias iguais'}`)}
+    </div>
+    <p class="secao">Treino</p>
+    <div class="card" id="cfg-treino">
+      <div class="card-tit" style="margin-bottom:8px"><h2>Configurações de treino</h2><a class="btn peq suave" href="#treino">Abrir Treino</a></div>
+      <label class="campo"><span>Modalidade</span><select name="tr-modalidade">
+        ${Object.values(MODALIDADES_TREINO).map((m) => `<option value="${m.id}" ${(tr.modalidade || 'academia_casa') === m.id ? 'selected' : ''}>${esc(m.nome)}</option>`).join('')}
+      </select></label>
+      <div class="grade2">
+        <label class="campo"><span>Ciclo por série</span><select name="tr-ciclo">
+          ${[[180, '3:00 min (padrão)'], [120, '2:00 min'], [90, '1:30 min'], [60, '1:00 min'], [0, 'Desligado']].map(([v, r]) => `<option value="${v}" ${(tr.cicloPadraoS ?? 180) === v ? 'selected' : ''}>${r}</option>`).join('')}
+        </select></label>
+        <label class="campo"><span>Barra olímpica (kg)</span><input type="text" inputmode="decimal" name="tr-barra" value="${fmtNum(tr.barraKg ?? 20)}"></label>
+      </div>
+      <label class="campo" style="margin-bottom:0"><span>Meta semanal de volume</span><select name="tr-preset-vol">
+        ${Object.values(METAS_VOLUME_PRESETS).map((pr) => `<option value="${pr.id}" ${(tr.presetVolume || 'superior') === pr.id ? 'selected' : ''}>${esc(pr.nome)}</option>`).join('')}
+      </select></label>
     </div>
     <p class="secao">Alimentos</p>
     <div class="card config-lista" style="padding:4px 16px">
@@ -64,15 +82,17 @@ export async function render(tela) {
       <h2 style="margin:4px 0 8px">Cor principal</h2>
       <div class="paletas">${PALETAS.map(([n, c]) => `<button type="button" data-paleta="${c}" aria-label="${n}" title="${n}"
         aria-pressed="${(cores().acento || CORES_PADRAO.acento).toLowerCase() === c}" style="--c:${c}"></button>`).join('')}</div>
-      <h2 style="margin:14px 0 4px">Cores</h2>
-      <p class="mudo" style="margin:0 0 6px">Cada macronutriente aparece sempre na mesma cor (diário, detalhes, gráficos). No tema escuro o app clareia o tom automaticamente.</p>
-      <div class="cores-lista">${Object.entries(NOMES_CORES).map(([k, n]) => `<label class="cor-linha"><span><i style="background:var(--${k === 'acento' ? 'acento' : k})"></i>${n}</span>
-        <input type="color" data-cor="${k}" value="${cores()[k] || CORES_PADRAO[k]}" aria-label="Cor de ${n}"></label>`).join('')}</div>
-      <button class="btn peq suave" data-cores-padrao style="margin-top:10px">Restaurar cores padrão</button></div>
-    <p class="secao">Organizar telas</p>
-    <div class="card config-lista" style="padding:4px 16px">
-      ${Object.entries(NOME_TELA).map(([id, n]) => `<a role="button" tabindex="0" data-organizar="${id}"><span class="ref-ico" aria-hidden="true">${ic('arrow-up-down')}</span><span>${n}<small>Ordem dos blocos e o que aparece</small></span></a>`).join('')}
-    </div>
+      <details class="cfg-det inner"><summary>Cores avançadas (macros e tema)</summary>
+        <div class="cfg-det-corpo"><p class="mudo" style="margin:0 0 6px">Cada macronutriente aparece sempre na mesma cor (diário, detalhes, gráficos).</p>
+        <div class="cores-lista">${Object.entries(NOMES_CORES).map(([k, n]) => `<label class="cor-linha"><span><i style="background:var(--${k === 'acento' ? 'acento' : k})"></i>${n}</span>
+          <input type="color" data-cor="${k}" value="${cores()[k] || CORES_PADRAO[k]}" aria-label="Cor de ${n}"></label>`).join('')}</div>
+        <button class="btn peq suave" data-cores-padrao style="margin-top:10px">Restaurar cores padrão</button></div>
+      </details></div>
+    <details class="card cfg-det"><summary>${ic('arrow-up-down', 'p')} Organizar telas (Diário, Adicionar e Corpo)</summary>
+      <div class="cfg-det-corpo config-lista" style="padding:0">
+        ${Object.entries(NOME_TELA).map(([id, n]) => `<a role="button" tabindex="0" data-organizar="${id}"><span class="ref-ico" aria-hidden="true">${ic('arrow-up-down')}</span><span>${n}<small>Ordem dos blocos e o que aparece</small></span></a>`).join('')}
+      </div>
+    </details>
     <p class="secao">Diário</p>
     <div class="card"><div class="card-tit"><h2>Refeições</h2><button class="btn peq suave" data-nova>+ Nova</button></div>
       <ul class="lista" id="refs"></ul>
@@ -86,9 +106,9 @@ export async function render(tela) {
         <label class="btn">Importar backup<input type="file" accept=".json,application/json" id="bk-arq" hidden></label></div>
       <p class="mudo">Guarde o arquivo fora do celular (Drive, e-mail para você). Importar substitui os dados atuais.</p>
     </div>
-    <div class="card" id="c-copias"><h2 style="margin-bottom:6px">${ic('history')} Cópias automáticas (neste aparelho)</h2>
-      <p class="mudo" style="margin-top:0">Uma por dia, ao abrir o app (as últimas 7, sem fotos). Servem para voltar atrás se algo der errado; não substituem o backup fora do celular.</p>
-      <ul class="lista" id="copias"><li class="mudo" style="padding:8px 0">…</li></ul></div>
+    <details class="card cfg-det" id="c-copias"><summary>${ic('history', 'p')} Cópias automáticas (neste aparelho)</summary>
+      <div class="cfg-det-corpo"><p class="mudo" style="margin-top:0">Uma por dia, ao abrir o app (as últimas 7, sem fotos). Servem para voltar atrás se algo der errado; não substituem o backup fora do celular.</p>
+      <ul class="lista" id="copias"><li class="mudo" style="padding:8px 0">…</li></ul></div></details>
     <div class="card" id="ia"><h2 style="margin-bottom:6px">IA: foto, texto, rótulo, cardápio e coach</h2>
       <p class="mudo" style="margin-top:0">Usa a cota gratuita da API do Gemini com a sua chave. Crie em
         <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> e <b>não ative faturamento</b>
@@ -105,8 +125,8 @@ export async function render(tela) {
       <label class="campo"><span>Limite diário de chamadas ao Gemini (do app; padrão ${LIMITE_PADRAO})</span>
         <input type="text" inputmode="numeric" name="ia-limite" value="${limiteDiario()}" style="max-width:120px"></label>
       <p class="mudo" style="margin:0;font-size:.76rem">O Google não informa a cota restante; este limite do app evita esbarrar nela. Se o Chrome tiver a IA embutida (Gemini Nano) pronta, ela é usada primeiro: offline e sem contar no limite.</p>
-      <hr style="border:0;border-top:1px solid var(--borda);margin:14px 0">
-      <h3 style="margin:0 0 4px;font-size:1rem">Ponte Privada (PC via Tailscale)</h3>
+      <details class="cfg-det inner" style="margin-top:12px"><summary>Ponte Privada (PC via Tailscale · Helium)</summary>
+      <div class="cfg-det-corpo">
       <p class="mudo" style="margin:0 0 8px">Opcional: usa suas cotas locais do Antigravity (padrão <b>Helium</b>, rápido e barato) ou Claude Code pelo seu computador — ideal para fotos privadas e revisões completas. Rode <code>scripts/ponte-ia.mjs</code> no PC.</p>
       <form id="f-ponte" novalidate>
         <label class="campo"><span>Endereço da ponte (use HTTPS via <code>tailscale serve</code>)</span><input type="url" name="ponteUrl" value="${esc(lerPonte().url)}" placeholder="https://sua-maquina.sua-tailnet.ts.net" autocomplete="off"></label>
@@ -118,7 +138,7 @@ export async function render(tela) {
         </select></label>
         <div class="grade2"><button class="btn prim">Salvar ponte</button><button type="button" class="btn suave" data-testar-ponte>Testar conexão</button></div>
       </form>
-      <p class="mudo" id="ponte-status" style="margin:8px 0 0"></p></div>
+      <p class="mudo" id="ponte-status" style="margin:8px 0 0"></p></div></details></div>
     <div class="card"><h2 style="margin-bottom:6px">Exportar diário (planilha)</h2>
       <p class="mudo" style="margin-top:0">Arquivo CSV que abre no Excel ou no Planilhas Google (separador “;”, vírgula decimal).</p>
       <div class="grade2"><button class="btn" data-csv="itens">Item por item</button><button class="btn" data-csv="totais">Totais por dia</button></div></div>
@@ -192,6 +212,38 @@ export async function render(tela) {
 
   tela.onchange = (e) => {
     if (e.target.id === 'vibrar') { try { localStorage.setItem('vibrar', e.target.checked ? 'sim' : 'nao'); } catch {} if (e.target.checked) navigator.vibrate?.(15); return; }
+    if (e.target.name === 'tr-modalidade') {
+      const m = MODALIDADES_TREINO[e.target.value];
+      if (!m) return;
+      estado.config.equipamentosCasa = [...m.equipamentos];
+      estado.config.treino = { ...(estado.config.treino || {}), modalidade: m.id, qtdHalteres: m.qtdHalteres, maxHalterKg: m.maxHalterKg };
+      salvarConfig();
+      aviso(`Modalidade: ${m.nome}`);
+      return;
+    }
+    if (e.target.name === 'tr-ciclo') {
+      const v = Number(e.target.value);
+      estado.config.treino = { ...(estado.config.treino || {}), cicloPadraoS: v, descansoCompostoS: v || 90 };
+      salvarConfig();
+      aviso(v ? `Ciclo padrão: ${Math.floor(v / 60)}:${String(v % 60).padStart(2, '0')} min` : 'Ciclo desligado');
+      return;
+    }
+    if (e.target.name === 'tr-barra') {
+      const kg = lerNumero(e.target.value);
+      if (!(kg >= 5 && kg <= 40)) { e.target.value = String(estado.config.treino?.barraKg ?? 20); return aviso('Use entre 5 e 40 kg.'); }
+      estado.config.treino = { ...(estado.config.treino || {}), barraKg: kg };
+      salvarConfig();
+      aviso(`Barra: ${fmtNum(kg)} kg`);
+      return;
+    }
+    if (e.target.name === 'tr-preset-vol') {
+      const pr = METAS_VOLUME_PRESETS[e.target.value];
+      if (!pr) return;
+      estado.config.treino = { ...(estado.config.treino || {}), presetVolume: pr.id, metasVolume: { ...pr.metas } };
+      salvarConfig();
+      aviso(`Metas: ${pr.nome}`);
+      return;
+    }
     if (e.target.name === 'ia-perfil-modelo') {
       salvarPerfilModelo(e.target.value);
       aviso(e.target.value === 'rapido' ? 'Perfil rápido ativado (Flash-Lite).' : 'Perfil equilibrado ativado (Flash).');

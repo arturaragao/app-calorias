@@ -61,7 +61,7 @@ export async function render(tela) {
       <button class="btn peq" data-organizar="adicionar" aria-label="Organizar abas e atalhos">${ic('arrow-up-down')}</button></div>
     <div id="sug"></div>
     <div class="mudo" id="info"></div><ul class="lista" id="res"></ul><div id="mais" style="height:1px"></div>
-    <div id="off" hidden><button class="btn bloco" data-off-buscar style="margin-top:10px"></button><ul class="lista" id="resoff"></ul></div>
+    <div id="off" hidden><button type="button" class="btn bloco off-btn" data-off-buscar style="margin-top:10px"></button><ul class="lista" id="resoff"></ul></div>
     <div class="cesta-barra" hidden role="region" aria-label="Seleção"><button type="button" class="btn texto" data-cesta-sair>Cancelar</button>
       <span class="num" id="cesta-n"></span><button type="button" class="btn prim" data-cesta-ok>Lançar</button></div>`;
   aplicarLayout(tela, 'adicionar');
@@ -143,9 +143,9 @@ export async function render(tela) {
     res.innerHTML = ''; mostrados = 0;
     desenharSugestoes(buscando);
     desenharLote();
-    // busca online opcional (só quando o usuário toca)
+    // busca online opcional (botão ou Enter quando não houver resultado local)
     $('#off', tela).hidden = !buscando;
-    $('[data-off-buscar]', tela).innerHTML = `${ic('globe')} Buscar “${esc(q.value.trim())}” no Open Food Facts (industrializados)`;
+    $('[data-off-buscar]', tela).innerHTML = `${ic('search', 'p')} <span>Buscar “<b>${esc(q.value.trim())}</b>” no Open Food Facts</span>`;
     $('#resoff', tela).innerHTML = '';
     offRes = [];
   };
@@ -167,6 +167,12 @@ export async function render(tela) {
     }
   }
   q.addEventListener('input', pesquisar);
+  q.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && q.value.trim().length >= 3 && !lista.length) {
+      e.preventDefault();
+      buscarOFF();
+    }
+  });
   tela.addEventListener('trocou-ref', () => { bonus = pesosBusca(diarios60, { refId: estado.refeicaoAlvo, hoje: chaveData() }); desenharSugestoes(!!q.value.trim()); });
   pesquisar();
 

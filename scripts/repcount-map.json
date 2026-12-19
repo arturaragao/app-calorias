@@ -1,13 +1,98 @@
 {
   "base": "https://www.repcountapp.com",
   "total_catalogo": 130,
-  "total_mapeados": 111,
+  "total_mapeados": 110,
+  "total_extras": 264,
   "slugs_verificados": {
+    "90-90-hip-stretch": {
+      "img": true,
+      "vid": false
+    },
+    "ab-wheel-rollout": {
+      "img": true,
+      "vid": true
+    },
+    "arm-circles": {
+      "img": true,
+      "vid": true
+    },
     "arnold-press": {
       "img": true,
       "vid": true
     },
+    "around-the-world": {
+      "img": true,
+      "vid": true
+    },
+    "assisted-chin-up": {
+      "img": true,
+      "vid": false
+    },
+    "assisted-dips": {
+      "img": true,
+      "vid": true
+    },
+    "assisted-pull-up": {
+      "img": true,
+      "vid": true
+    },
+    "back-extension": {
+      "img": true,
+      "vid": true
+    },
+    "band-assisted-pull-up": {
+      "img": true,
+      "vid": false
+    },
+    "band-biceps-curl": {
+      "img": true,
+      "vid": true
+    },
+    "band-chest-press": {
+      "img": true,
+      "vid": false
+    },
+    "band-external-rotation": {
+      "img": true,
+      "vid": false
+    },
+    "band-face-pull": {
+      "img": true,
+      "vid": true
+    },
+    "band-lat-pulldown": {
+      "img": true,
+      "vid": false
+    },
+    "band-overhead-press": {
+      "img": true,
+      "vid": false
+    },
+    "band-row": {
+      "img": true,
+      "vid": false
+    },
+    "band-triceps-extension": {
+      "img": true,
+      "vid": false
+    },
+    "band-triceps-pushdown": {
+      "img": true,
+      "vid": false
+    },
     "barbell-biceps-curl": {
+      "img": true,
+      "vid": true
+    },
+    "barbell-front-raise": {
+      "img": true,
+      "vid": true
+    },
+    "barbell-glute-bridge": {
+      "img": false,
+      "vid": true
+    },
+    "barbell-hack-squat": {
       "img": true,
       "vid": true
     },
@@ -15,11 +100,31 @@
       "img": true,
       "vid": true
     },
+    "barbell-rear-delt-row": {
+      "img": true,
+      "vid": false
+    },
     "barbell-row": {
       "img": true,
       "vid": true
     },
+    "barbell-split-squat": {
+      "img": true,
+      "vid": true
+    },
+    "battle-ropes": {
+      "img": true,
+      "vid": true
+    },
+    "bayesian-curl": {
+      "img": true,
+      "vid": false
+    },
     "bear-plank": {
+      "img": true,
+      "vid": false
+    },
+    "belt-squat": {
       "img": true,
       "vid": false
     },
@@ -31,9 +136,49 @@
       "img": true,
       "vid": true
     },
+    "bent-knee-fallout": {
+      "img": true,
+      "vid": false
+    },
+    "bicycle-crunches": {
+      "img": true,
+      "vid": true
+    },
+    "bird-dog": {
+      "img": true,
+      "vid": false
+    },
+    "bodyweight-split-squat": {
+      "img": true,
+      "vid": false
+    },
+    "bodyweight-squat": {
+      "img": true,
+      "vid": true
+    },
+    "box-jumps": {
+      "img": true,
+      "vid": false
+    },
+    "box-squat": {
+      "img": true,
+      "vid": true
+    },
+    "broad-jump": {
+      "img": true,
+      "vid": false
+    },
     "bulgarian-split-squat": {
       "img": true,
       "vid": false
+    },
+    "burpee-broad-jump": {
+      "img": true,
+      "vid": false
+    },
+    "burpees": {
+      "img": true,
+      "vid": true
     },
     "cable-crossover": {
       "img": true,
@@ -47,7 +192,39 @@
       "img": true,
       "vid": true
     },
+    "cable-external-rotation": {
+      "img": true,
+      "vid": false
+    },
+    "cable-front-raise": {
+      "img": true,
+      "vid": true
+    },
+    "cable-hammer-curl": {
+      "img": true,
+      "vid": true
+    },
+    "cable-hip-abduction": {
+      "img": true,
+      "vid": true
+    },
+    "cable-hip-adduction": {
+      "img": true,
+      "vid": true
+    },
     "cable-lateral-raise": {
+      "img": true,
+      "vid": true
+    },
+    "cable-leg-extension": {
+      "img": true,
+      "vid": false
+    },
+    "cable-preacher-curl": {
+      "img": true,
+      "vid": false
+    },
+    "cable-pull-through": {
       "img": true,
       "vid": true
     },
@@ -55,7 +232,31 @@
       "img": true,
       "vid": true
     },
+    "cable-rear-delt-row": {
+      "img": true,
+      "vid": true
+    },
+    "cable-reverse-curl": {
+      "img": true,
+      "vid": true
+    },
     "cable-shrug": {
+      "img": true,
+      "vid": true
+    },
+    "cable-triceps-kickback": {
+      "img": true,
+      "vid": false
+    },
+    "cable-upright-row": {
+      "img": true,
+      "vid": true
+    },
+    "cable-wood-chop": {
+      "img": true,
+      "vid": false
+    },
+    "cable-wrist-curl": {
       "img": true,
       "vid": true
     },
@@ -67,7 +268,23 @@
       "img": true,
       "vid": true
     },
+    "captains-chair-knee-raise": {
+      "img": true,
+      "vid": true
+    },
+    "captains-chair-leg-raise": {
+      "img": true,
+      "vid": false
+    },
+    "cat-cow-stretch": {
+      "img": true,
+      "vid": false
+    },
     "chest-dip": {
+      "img": true,
+      "vid": true
+    },
+    "chest-press": {
       "img": true,
       "vid": true
     },
@@ -75,11 +292,23 @@
       "img": true,
       "vid": true
     },
+    "chest-supported-t-bar-row": {
+      "img": true,
+      "vid": true
+    },
     "chin-up": {
       "img": true,
       "vid": true
     },
+    "clamshell": {
+      "img": true,
+      "vid": false
+    },
     "close-grip-bench-press": {
+      "img": true,
+      "vid": true
+    },
+    "close-grip-pulldown": {
       "img": true,
       "vid": true
     },
@@ -87,9 +316,37 @@
       "img": true,
       "vid": true
     },
-    "crunch": {
+    "copenhagen-plank": {
+      "img": true,
+      "vid": false
+    },
+    "couch-stretch": {
+      "img": true,
+      "vid": false
+    },
+    "cross-body-hammer-curl": {
       "img": true,
       "vid": true
+    },
+    "crunch": {
+      "img": false,
+      "vid": true
+    },
+    "cuban-press": {
+      "img": true,
+      "vid": true
+    },
+    "curtsy-lunge": {
+      "img": true,
+      "vid": false
+    },
+    "dead-bug": {
+      "img": true,
+      "vid": false
+    },
+    "dead-hang": {
+      "img": true,
+      "vid": false
     },
     "deadlift": {
       "img": true,
@@ -99,6 +356,14 @@
       "img": true,
       "vid": true
     },
+    "decline-crunch": {
+      "img": true,
+      "vid": true
+    },
+    "decline-dumbbell-fly": {
+      "img": true,
+      "vid": false
+    },
     "decline-dumbbell-press": {
       "img": true,
       "vid": true
@@ -107,9 +372,37 @@
       "img": true,
       "vid": true
     },
+    "decline-sit-up": {
+      "img": true,
+      "vid": false
+    },
+    "deficit-reverse-lunge": {
+      "img": true,
+      "vid": false
+    },
     "diamond-push-up": {
       "img": true,
       "vid": true
+    },
+    "dips": {
+      "img": true,
+      "vid": true
+    },
+    "donkey-calf-raise": {
+      "img": true,
+      "vid": false
+    },
+    "donkey-kicks": {
+      "img": true,
+      "vid": true
+    },
+    "drag-curl": {
+      "img": true,
+      "vid": true
+    },
+    "dragon-flag": {
+      "img": true,
+      "vid": false
     },
     "dumbbell-bench-press": {
       "img": true,
@@ -119,6 +412,14 @@
       "img": true,
       "vid": true
     },
+    "dumbbell-clean": {
+      "img": true,
+      "vid": false
+    },
+    "dumbbell-deadlift": {
+      "img": true,
+      "vid": false
+    },
     "dumbbell-floor-press": {
       "img": true,
       "vid": false
@@ -127,13 +428,25 @@
       "img": true,
       "vid": true
     },
+    "dumbbell-hamstring-curl": {
+      "img": true,
+      "vid": false
+    },
     "dumbbell-lateral-raise": {
+      "img": true,
+      "vid": true
+    },
+    "dumbbell-preacher-curl": {
       "img": true,
       "vid": true
     },
     "dumbbell-pullover": {
       "img": true,
       "vid": true
+    },
+    "dumbbell-push-press": {
+      "img": true,
+      "vid": false
     },
     "dumbbell-reverse-lunge": {
       "img": true,
@@ -155,11 +468,43 @@
       "img": true,
       "vid": true
     },
+    "dumbbell-side-bend": {
+      "img": true,
+      "vid": true
+    },
     "dumbbell-skull-crusher": {
       "img": true,
       "vid": true
     },
+    "dumbbell-split-squat": {
+      "img": true,
+      "vid": false
+    },
+    "dumbbell-squat": {
+      "img": true,
+      "vid": true
+    },
+    "dumbbell-squeeze-press": {
+      "img": true,
+      "vid": true
+    },
     "dumbbell-upright-row": {
+      "img": true,
+      "vid": true
+    },
+    "dumbbell-wrist-curl": {
+      "img": true,
+      "vid": true
+    },
+    "dumbbell-y-raise": {
+      "img": true,
+      "vid": false
+    },
+    "elliptical-trainer": {
+      "img": true,
+      "vid": true
+    },
+    "ez-bar-curl": {
       "img": true,
       "vid": true
     },
@@ -171,11 +516,47 @@
       "img": true,
       "vid": true
     },
+    "fire-hydrant": {
+      "img": true,
+      "vid": false
+    },
+    "flutter-kicks": {
+      "img": true,
+      "vid": false
+    },
+    "frog-pumps": {
+      "img": true,
+      "vid": false
+    },
+    "front-foot-elevated-split-squat": {
+      "img": true,
+      "vid": false
+    },
+    "front-plank": {
+      "img": true,
+      "vid": true
+    },
     "front-raise": {
       "img": true,
       "vid": true
     },
     "front-squat": {
+      "img": true,
+      "vid": true
+    },
+    "glute-bridge": {
+      "img": true,
+      "vid": true
+    },
+    "glute-ham-raise": {
+      "img": true,
+      "vid": false
+    },
+    "glute-kickback": {
+      "img": true,
+      "vid": true
+    },
+    "glute-kickback-machine": {
       "img": true,
       "vid": true
     },
@@ -203,7 +584,31 @@
       "img": true,
       "vid": false
     },
+    "hanging-knee-raise": {
+      "img": true,
+      "vid": true
+    },
     "hanging-leg-raise": {
+      "img": true,
+      "vid": true
+    },
+    "heel-slide": {
+      "img": true,
+      "vid": false
+    },
+    "heel-tap-dead-bug": {
+      "img": true,
+      "vid": false
+    },
+    "heel-touches": {
+      "img": true,
+      "vid": false
+    },
+    "high-cable-curl": {
+      "img": true,
+      "vid": true
+    },
+    "high-row": {
       "img": true,
       "vid": true
     },
@@ -219,9 +624,29 @@
       "img": true,
       "vid": true
     },
+    "hip-thrust-machine": {
+      "img": true,
+      "vid": true
+    },
+    "hollow-body-hold": {
+      "img": true,
+      "vid": false
+    },
+    "hollow-rocks": {
+      "img": true,
+      "vid": false
+    },
     "incline-bench-press": {
       "img": true,
       "vid": true
+    },
+    "incline-cable-fly": {
+      "img": true,
+      "vid": false
+    },
+    "incline-cable-press": {
+      "img": true,
+      "vid": false
     },
     "incline-dumbbell-curl": {
       "img": true,
@@ -235,11 +660,159 @@
       "img": true,
       "vid": true
     },
+    "incline-dumbbell-triceps-extension": {
+      "img": true,
+      "vid": true
+    },
+    "incline-hammer-curl": {
+      "img": true,
+      "vid": true
+    },
+    "incline-machine-press": {
+      "img": true,
+      "vid": true
+    },
     "incline-push-up": {
       "img": true,
       "vid": true
     },
+    "inverted-row": {
+      "img": true,
+      "vid": true
+    },
+    "jm-press": {
+      "img": true,
+      "vid": true
+    },
+    "jump-rope": {
+      "img": true,
+      "vid": false
+    },
+    "jump-squats": {
+      "img": true,
+      "vid": true
+    },
+    "jumping-jacks": {
+      "img": true,
+      "vid": false
+    },
+    "jumping-lunge": {
+      "img": true,
+      "vid": true
+    },
+    "katana-extensions": {
+      "img": true,
+      "vid": false
+    },
+    "kettlebell-around-the-world": {
+      "img": true,
+      "vid": false
+    },
+    "kettlebell-clean": {
+      "img": true,
+      "vid": true
+    },
+    "kettlebell-clean-and-jerk": {
+      "img": true,
+      "vid": false
+    },
+    "kettlebell-clean-and-press": {
+      "img": true,
+      "vid": false
+    },
+    "kettlebell-deadlift": {
+      "img": true,
+      "vid": true
+    },
+    "kettlebell-floor-press": {
+      "img": true,
+      "vid": false
+    },
+    "kettlebell-front-squat": {
+      "img": true,
+      "vid": false
+    },
+    "kettlebell-halo": {
+      "img": false,
+      "vid": true
+    },
+    "kettlebell-press": {
+      "img": true,
+      "vid": true
+    },
+    "kettlebell-push-press": {
+      "img": true,
+      "vid": false
+    },
+    "kettlebell-row": {
+      "img": true,
+      "vid": true
+    },
+    "kettlebell-snatch": {
+      "img": true,
+      "vid": false
+    },
+    "kettlebell-swings": {
+      "img": true,
+      "vid": true
+    },
+    "kettlebell-thruster": {
+      "img": true,
+      "vid": false
+    },
+    "kettlebell-windmill": {
+      "img": true,
+      "vid": true
+    },
+    "knee-push-up": {
+      "img": true,
+      "vid": false
+    },
+    "kneeling-machine-leg-curl": {
+      "img": true,
+      "vid": true
+    },
+    "l-sit": {
+      "img": true,
+      "vid": true
+    },
+    "landmine-press": {
+      "img": true,
+      "vid": false
+    },
+    "landmine-rotation": {
+      "img": true,
+      "vid": false
+    },
+    "larsen-press": {
+      "img": true,
+      "vid": false
+    },
     "lat-pulldown": {
+      "img": true,
+      "vid": true
+    },
+    "lateral-band-walk": {
+      "img": true,
+      "vid": false
+    },
+    "lateral-bound": {
+      "img": true,
+      "vid": false
+    },
+    "lateral-lunge": {
+      "img": true,
+      "vid": false
+    },
+    "lateral-step-up": {
+      "img": true,
+      "vid": false
+    },
+    "leaning-lateral-raise": {
+      "img": true,
+      "vid": false
+    },
+    "leg-curl": {
       "img": true,
       "vid": true
     },
@@ -251,7 +824,23 @@
       "img": true,
       "vid": true
     },
+    "low-to-high-cable-fly": {
+      "img": true,
+      "vid": true
+    },
+    "lunge": {
+      "img": true,
+      "vid": true
+    },
     "lying-leg-curl": {
+      "img": true,
+      "vid": true
+    },
+    "lying-leg-raise": {
+      "img": true,
+      "vid": true
+    },
+    "lying-windshield-wiper": {
       "img": true,
       "vid": true
     },
@@ -259,11 +848,75 @@
       "img": true,
       "vid": true
     },
+    "machine-crunch": {
+      "img": true,
+      "vid": false
+    },
+    "machine-dip": {
+      "img": true,
+      "vid": true
+    },
+    "machine-lateral-raise": {
+      "img": true,
+      "vid": true
+    },
+    "machine-preacher-curl": {
+      "img": true,
+      "vid": true
+    },
+    "machine-pullover": {
+      "img": true,
+      "vid": false
+    },
+    "machine-row": {
+      "img": true,
+      "vid": true
+    },
+    "machine-shoulder-press": {
+      "img": true,
+      "vid": true
+    },
+    "machine-triceps-extension": {
+      "img": true,
+      "vid": true
+    },
+    "meadows-row": {
+      "img": true,
+      "vid": false
+    },
+    "medicine-ball-slam": {
+      "img": true,
+      "vid": false
+    },
+    "mountain-climbers": {
+      "img": true,
+      "vid": false
+    },
     "neutral-grip-pull-up": {
       "img": true,
       "vid": true
     },
+    "nordic-hamstring-curl": {
+      "img": true,
+      "vid": false
+    },
+    "oblique-crunch": {
+      "img": true,
+      "vid": true
+    },
+    "one-arm-push-up": {
+      "img": true,
+      "vid": true
+    },
+    "open-book-stretch": {
+      "img": true,
+      "vid": false
+    },
     "overhead-cable-triceps-extension": {
+      "img": true,
+      "vid": true
+    },
+    "overhead-dumbbell-triceps-extension": {
       "img": true,
       "vid": true
     },
@@ -279,7 +932,47 @@
       "img": true,
       "vid": true
     },
+    "pallof-press": {
+      "img": true,
+      "vid": false
+    },
+    "pelvic-tilt": {
+      "img": true,
+      "vid": false
+    },
     "pendlay-row": {
+      "img": true,
+      "vid": false
+    },
+    "pin-bench-press": {
+      "img": true,
+      "vid": false
+    },
+    "pistol-squat": {
+      "img": true,
+      "vid": true
+    },
+    "plank-shoulder-taps": {
+      "img": true,
+      "vid": false
+    },
+    "plank-to-push-up": {
+      "img": true,
+      "vid": false
+    },
+    "plate-front-raise": {
+      "img": true,
+      "vid": true
+    },
+    "plate-pinch": {
+      "img": true,
+      "vid": false
+    },
+    "plyometric-push-up": {
+      "img": true,
+      "vid": false
+    },
+    "pogo-jumps": {
       "img": true,
       "vid": false
     },
@@ -294,6 +987,10 @@
     "preacher-curl": {
       "img": true,
       "vid": true
+    },
+    "preacher-hammer-curl": {
+      "img": true,
+      "vid": false
     },
     "pull-up": {
       "img": true,
@@ -315,6 +1012,10 @@
       "img": true,
       "vid": true
     },
+    "rear-delt-row": {
+      "img": true,
+      "vid": false
+    },
     "reverse-crunch": {
       "img": true,
       "vid": true
@@ -323,11 +1024,83 @@
       "img": true,
       "vid": true
     },
+    "reverse-dumbbell-curl": {
+      "img": true,
+      "vid": false
+    },
+    "reverse-grip-bench-press": {
+      "img": true,
+      "vid": false
+    },
+    "reverse-grip-lat-pulldown": {
+      "img": true,
+      "vid": true
+    },
+    "reverse-grip-triceps-pushdown": {
+      "img": true,
+      "vid": false
+    },
+    "reverse-hack-squat": {
+      "img": false,
+      "vid": true
+    },
+    "reverse-hyperextension": {
+      "img": true,
+      "vid": true
+    },
+    "reverse-nordic-curl": {
+      "img": true,
+      "vid": false
+    },
+    "reverse-pec-deck": {
+      "img": true,
+      "vid": true
+    },
+    "reverse-plank": {
+      "img": true,
+      "vid": true
+    },
+    "reverse-wrist-curl": {
+      "img": true,
+      "vid": true
+    },
+    "ring-dip": {
+      "img": true,
+      "vid": false
+    },
+    "ring-muscle-up": {
+      "img": true,
+      "vid": false
+    },
     "romanian-deadlift": {
       "img": true,
       "vid": true
     },
+    "rowing-machine": {
+      "img": true,
+      "vid": true
+    },
+    "running": {
+      "img": true,
+      "vid": true
+    },
     "russian-twist": {
+      "img": true,
+      "vid": false
+    },
+    "scapular-pull-up": {
+      "img": true,
+      "vid": false
+    },
+    "scissor-kicks": {
+      "img": true,
+      "vid": false
+    },
+    "seal-row": {
+      "img": true,
+      "vid": false
+    },
+    "seated-cable-fly": {
       "img": true,
       "vid": false
     },
@@ -339,11 +1112,35 @@
       "img": true,
       "vid": true
     },
+    "seated-dumbbell-calf-raise": {
+      "img": true,
+      "vid": false
+    },
+    "seated-dumbbell-curl": {
+      "img": true,
+      "vid": true
+    },
     "seated-dumbbell-lateral-raise": {
       "img": true,
       "vid": true
     },
+    "seated-hammer-curl": {
+      "img": true,
+      "vid": false
+    },
     "seated-leg-curl": {
+      "img": true,
+      "vid": true
+    },
+    "seated-leg-press": {
+      "img": true,
+      "vid": true
+    },
+    "shrimp-squat": {
+      "img": true,
+      "vid": false
+    },
+    "shrugs": {
       "img": true,
       "vid": true
     },
@@ -355,7 +1152,27 @@
       "img": true,
       "vid": false
     },
+    "side-plank-hip-dip": {
+      "img": true,
+      "vid": false
+    },
+    "single-arm-cable-chest-press": {
+      "img": true,
+      "vid": false
+    },
     "single-arm-cable-row": {
+      "img": true,
+      "vid": true
+    },
+    "single-arm-kettlebell-swing": {
+      "img": true,
+      "vid": false
+    },
+    "single-arm-lat-pulldown": {
+      "img": true,
+      "vid": true
+    },
+    "single-arm-tricep-extension": {
       "img": true,
       "vid": true
     },
@@ -367,6 +1184,14 @@
       "img": true,
       "vid": false
     },
+    "single-leg-hip-thrust": {
+      "img": true,
+      "vid": false
+    },
+    "single-leg-leg-press": {
+      "img": true,
+      "vid": true
+    },
     "single-leg-rdl": {
       "img": true,
       "vid": true
@@ -375,7 +1200,59 @@
       "img": true,
       "vid": false
     },
+    "sit-ups": {
+      "img": true,
+      "vid": false
+    },
+    "skater-squat": {
+      "img": true,
+      "vid": false
+    },
+    "ski-erg": {
+      "img": true,
+      "vid": false
+    },
+    "sled-push": {
+      "img": false,
+      "vid": true
+    },
+    "sliding-leg-curl": {
+      "img": false,
+      "vid": true
+    },
     "smith-machine-bench-press": {
+      "img": true,
+      "vid": true
+    },
+    "smith-machine-bulgarian-split-squat": {
+      "img": true,
+      "vid": true
+    },
+    "smith-machine-calf-raise": {
+      "img": true,
+      "vid": true
+    },
+    "smith-machine-deadlift": {
+      "img": true,
+      "vid": true
+    },
+    "smith-machine-front-squat": {
+      "img": true,
+      "vid": false
+    },
+    "smith-machine-hip-thrust": {
+      "img": true,
+      "vid": true
+    },
+    "smith-machine-incline-press": {
+      "img": true,
+      "vid": true
+    },
+    "smith-machine-overhead-press": {
+      "img": true,
+      "vid": true
+    },
+    "smith-machine-row": {
       "img": true,
       "vid": true
     },
@@ -383,7 +1260,15 @@
       "img": true,
       "vid": true
     },
+    "smith-machine-upright-row": {
+      "img": true,
+      "vid": false
+    },
     "snatch": {
+      "img": true,
+      "vid": false
+    },
+    "snatch-balance": {
       "img": true,
       "vid": false
     },
@@ -399,7 +1284,43 @@
       "img": true,
       "vid": true
     },
+    "stability-ball-rollout": {
+      "img": true,
+      "vid": true
+    },
+    "stair-climber": {
+      "img": true,
+      "vid": true
+    },
+    "standing-cable-chest-press": {
+      "img": true,
+      "vid": true
+    },
+    "standing-cable-crunch": {
+      "img": true,
+      "vid": true
+    },
+    "standing-cable-row": {
+      "img": true,
+      "vid": false
+    },
     "standing-calf-raise": {
+      "img": true,
+      "vid": true
+    },
+    "standing-dumbbell-calf-raise": {
+      "img": true,
+      "vid": true
+    },
+    "standing-dumbbell-shoulder-press": {
+      "img": true,
+      "vid": true
+    },
+    "standing-leg-curl": {
+      "img": true,
+      "vid": false
+    },
+    "stationary-bike": {
       "img": true,
       "vid": true
     },
@@ -407,7 +1328,59 @@
       "img": true,
       "vid": false
     },
+    "straight-arm-pulldown": {
+      "img": true,
+      "vid": true
+    },
+    "suitcase-deadlift": {
+      "img": true,
+      "vid": false
+    },
     "sumo-deadlift": {
+      "img": true,
+      "vid": true
+    },
+    "sumo-squat": {
+      "img": true,
+      "vid": false
+    },
+    "superman": {
+      "img": true,
+      "vid": true
+    },
+    "supine-march": {
+      "img": true,
+      "vid": false
+    },
+    "suspension-biceps-curl": {
+      "img": true,
+      "vid": false
+    },
+    "suspension-chest-press": {
+      "img": true,
+      "vid": false
+    },
+    "suspension-fallout": {
+      "img": true,
+      "vid": false
+    },
+    "suspension-hamstring-curl": {
+      "img": true,
+      "vid": false
+    },
+    "suspension-row": {
+      "img": true,
+      "vid": false
+    },
+    "suspension-triceps-extension": {
+      "img": true,
+      "vid": false
+    },
+    "svend-press": {
+      "img": true,
+      "vid": true
+    },
+    "swiss-ball-leg-curl": {
       "img": true,
       "vid": true
     },
@@ -415,9 +1388,29 @@
       "img": true,
       "vid": true
     },
+    "tate-press": {
+      "img": true,
+      "vid": true
+    },
     "thruster": {
       "img": true,
       "vid": false
+    },
+    "tibialis-raise": {
+      "img": true,
+      "vid": false
+    },
+    "toe-touch-crunch": {
+      "img": true,
+      "vid": false
+    },
+    "trap-bar-deadlift": {
+      "img": true,
+      "vid": true
+    },
+    "treadmill": {
+      "img": true,
+      "vid": true
     },
     "tricep-kickback": {
       "img": true,
@@ -427,7 +1420,23 @@
       "img": true,
       "vid": true
     },
+    "triceps-extension": {
+      "img": true,
+      "vid": true
+    },
     "triceps-pushdown": {
+      "img": true,
+      "vid": true
+    },
+    "tuck-jumps": {
+      "img": true,
+      "vid": false
+    },
+    "turkish-get-up": {
+      "img": true,
+      "vid": false
+    },
+    "two-arm-dumbbell-row": {
       "img": true,
       "vid": true
     },
@@ -435,23 +1444,90 @@
       "img": true,
       "vid": true
     },
+    "upright-row": {
+      "img": true,
+      "vid": true
+    },
+    "v-up": {
+      "img": true,
+      "vid": false
+    },
+    "vertical-leg-press": {
+      "img": true,
+      "vid": false
+    },
+    "walking": {
+      "img": true,
+      "vid": true
+    },
     "walking-lunges": {
       "img": true,
       "vid": true
     },
+    "wall-angels": {
+      "img": true,
+      "vid": false
+    },
+    "wall-ball-shot": {
+      "img": true,
+      "vid": false
+    },
+    "wall-push-up": {
+      "img": true,
+      "vid": false
+    },
+    "wall-sit": {
+      "img": true,
+      "vid": false
+    },
+    "weighted-crunch": {
+      "img": true,
+      "vid": false
+    },
+    "weighted-dip": {
+      "img": true,
+      "vid": false
+    },
+    "weighted-plank": {
+      "img": true,
+      "vid": false
+    },
     "weighted-pull-up": {
+      "img": true,
+      "vid": false
+    },
+    "weighted-push-up": {
       "img": true,
       "vid": false
     },
     "wrist-curl": {
       "img": true,
       "vid": false
+    },
+    "wrist-roller": {
+      "img": true,
+      "vid": false
+    },
+    "z-press": {
+      "img": true,
+      "vid": false
+    },
+    "zercher-carry": {
+      "img": true,
+      "vid": true
+    },
+    "zercher-squat": {
+      "img": true,
+      "vid": false
+    },
+    "zottman-curl": {
+      "img": true,
+      "vid": true
     }
   },
   "mapa": {
     "abdominal-infra-invertido": "reverse-crunch",
     "abdominal-polia-cabo": "cable-crunch",
-    "abdominal-remador": "crunch",
     "abducao-quadril-lateral": "side-lying-leg-raise",
     "afundo-barra": "barbell-lunge",
     "afundo-halter": "dumbbell-reverse-lunge",

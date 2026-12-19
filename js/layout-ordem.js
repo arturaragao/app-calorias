@@ -19,7 +19,7 @@ export const BLOCOS = {
     ['pdf', 'Relatório em PDF'],
   ],
 };
-export const NOME_TELA = { diario: 'Diário', adicionar: 'Adicionar', registros: 'Registros', progresso: 'Progresso' };
+export const NOME_TELA = { diario: 'Diário', adicionar: 'Adicionar', registros: 'Corpo · Registros', progresso: 'Corpo · Evolução' };
 
 /**
  * Ordem efetiva: a salva (só ids conhecidos) + blocos ausentes (ex.: de versão nova) na posição padrão.

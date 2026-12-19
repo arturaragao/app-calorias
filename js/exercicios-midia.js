@@ -337,6 +337,15 @@ export function imagensExercicio(exId) {
       repcountSlug: slug,
     };
   }
+  if (typeof exId === 'string' && exId.startsWith('rc-')) {
+    const slug = exId.slice(3);
+    return {
+      thumb: `${RC_BASE}/images/exercises/${slug}.jpg`,
+      video: `${RC_BASE}/videos/exercises/${slug}.mp4`,
+      frames: [],
+      repcountSlug: slug,
+    };
+  }
   if (!frames.length) return null;
   return { thumb: f0, video: null, frames, repcountSlug: null };
 }

@@ -90,6 +90,10 @@ function idbBackend(db) {
     get: (s, k) => tx(s, 'readonly', (o) => o.get(k)),
     put: (s, k, v) => tx(s, 'readwrite', (o) => o.put(v, k)).then(() => v),
     del: (s, k) => tx(s, 'readwrite', (o) => o.delete(k)),
+    replaceStore: (s, entries) => tx(s, 'readwrite', (o) => {
+      o.clear();
+      for (const [k, v] of entries) o.put(v, k);
+    }),
     async getAll(s) {
       const [keys, vals] = await Promise.all([tx(s, 'readonly', (o) => o.getAllKeys()), tx(s, 'readonly', (o) => o.getAll())]);
       return keys.map((k, i) => [k, vals[i]]);
@@ -108,6 +112,7 @@ function lsBackend() {
     get: async (s, k) => ler(s)[k],
     async put(s, k, v) { if (s === 'photos') throw new Error('Fotos exigem IndexedDB'); const o = ler(s); o[k] = v; gravar(s, o); return v; },
     async del(s, k) { const o = ler(s); delete o[k]; gravar(s, o); },
+    async replaceStore(s, entries) { const o = {}; for (const [k, v] of entries) o[k] = v; gravar(s, o); },
     getAll: async (s) => Object.entries(ler(s)),
   };
 }
@@ -119,6 +124,7 @@ function memoriaBackend() {
     get: async (s, k) => m[s].get(k),
     put: async (s, k, v) => (m[s].set(k, v), v),
     del: async (s, k) => { m[s].delete(k); },
+    replaceStore: async (s, entries) => { m[s].clear(); for (const [k, v] of entries) m[s].set(k, v); },
     getAll: async (s) => [...m[s].entries()],
   };
 }
@@ -142,9 +148,10 @@ function marcarAlteracoes(b) {
     try { localStorage.setItem('alteradoEm', String(Date.now())); } catch {}
     try { if (typeof window !== 'undefined') window.dispatchEvent(new Event('dieta-mudou')); } catch {}
   };
-  const { put, del } = b;
+  const { put, del, replaceStore } = b;
   b.put = async (...a) => { const r = await put(...a); marca(); return r; };
   b.del = async (...a) => { const r = await del(...a); marca(); return r; };
+  if (replaceStore) b.replaceStore = async (...a) => { const r = await replaceStore(...a); marca(); return r; };
 }
 
 export async function iniciarDB() {

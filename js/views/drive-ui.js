@@ -1,7 +1,7 @@
 // views/drive-ui.js — cartão "Backup no Google Drive" (Ajustes), restaurar (Ajustes e primeiro uso) e envio com um toque.
 
 import { validarBackup, importar } from '../backup.js';
-import { estadoDrive, salvarEstadoDrive, clientId, obterToken, enviarBackup, baixarBackup, desconectar } from '../drive.js';
+import { estadoDrive, salvarEstadoDrive, clientId, obterToken, enviarBackup, baixarBackup, desconectar, sincronizarAgora, horaUltimoSync, statusSync } from '../drive.js';
 import { lerSessaoAuth, sairConta } from '../auth.js';
 import { $, esc, aviso, confirmar } from '../ui.js';
 
@@ -69,14 +69,13 @@ export function ligarCartaoDrive(tela, aoMudar) {
         <button class="btn" data-dr="restaurar">Restaurar do Drive</button></div>
       <button class="btn peq suave" data-dr="trocar-id" style="margin-top:8px">Trocar ID do cliente</button>` : `
       ${blocoConta}
-      <p class="mudo" style="margin-top:0">${st.ultimo ? `Último envio: ${quando(st.ultimo)}.` : 'Conectado. Nenhum envio ainda.'}</p>
-      <label class="linha" style="margin-bottom:6px"><input type="checkbox" data-dr-op="auto" ${st.auto ? 'checked' : ''} style="flex:0;width:22px;height:22px"><span>Backup automático diário</span></label>
+      <p class="mudo" style="margin-top:0">${st.ultimo ? `Última sincronização: <b>${quando(st.ultimo)}</b>${horaUltimoSync() ? ` (${statusSync() === 'ok' ? 'em dia' : statusSync()})` : ''}.` : 'Conectado. Nenhum envio ainda.'}</p>
+      <label class="linha" style="margin-bottom:6px"><input type="checkbox" data-dr-op="auto" ${st.auto ? 'checked' : ''} style="flex:0;width:22px;height:22px"><span>Sincronização automática em tempo real</span></label>
       <label class="linha" style="margin-bottom:8px"><input type="checkbox" data-dr-op="fotos" ${st.fotos ? 'checked' : ''} style="flex:0;width:22px;height:22px"><span>Incluir fotos (arquivo maior)</span></label>
-      <div class="grade2"><button class="btn prim" data-dr="enviar">Enviar agora</button>
+      <div class="grade2"><button class="btn prim" data-dr="sync">Sincronizar agora</button>
         <button class="btn" data-dr="restaurar">Restaurar do Drive</button></div>
       <button class="btn peq suave" data-dr="desconectar" style="margin-top:8px">Desconectar</button>
-      <p class="mudo">Envia sozinho quando o app está aberto e há novidades. O Google exige login a cada ~1 h em apps sem servidor:
-        quando vencer, o Diário mostra “tocar para enviar” (um toque por dia, no máximo).</p>`;
+      <p class="mudo">Envia e busca alterações automaticamente entre celular e computador (mesclando sem perder nada). Quando a sessão do Google precisa ser renovada, o app renova com 1 toque usando sua conta já salva.</p>`;
   };
   desenhar();
   raiz.onsubmit = (e) => {
@@ -104,7 +103,16 @@ export function ligarCartaoDrive(tela, aoMudar) {
       desconectar(); return desenhar();
     }
     b.disabled = true;
-    try { await enviarAgora({ consentir: op === 'conectar' }); salvarEstadoDrive({ conectado: true }); aoMudar?.(); }
+    try {
+      if (op === 'sync') {
+        const r = await sincronizarAgora({ interativo: true });
+        aviso(r?.atualizado ? 'Novidades do Drive trazidas para este aparelho!' : 'Tudo sincronizado com o Google Drive.');
+      } else {
+        await enviarAgora({ consentir: op === 'conectar' });
+      }
+      salvarEstadoDrive({ conectado: true });
+      aoMudar?.();
+    }
     catch (err) { aviso(err.message, { ms: 8000 }); }
     b.disabled = false;
     desenhar();

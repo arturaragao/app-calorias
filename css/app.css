@@ -1112,3 +1112,42 @@ label.linha:has(> input[type=checkbox]) { min-height: 48px; }
 }
 .esp-form input[type=text] { flex: 1; min-width: 0; min-height: 46px; height: 46px; border-radius: 12px; }
 .esp-form .btn { flex: none; min-height: 46px; padding: 0 18px; }
+
+/* ---------- Seções retráteis (Configurações) e botão Open Food Facts ---------- */
+.cfg-det summary {
+  cursor: pointer; font-weight: 600; font-size: 0.98rem; color: var(--txt);
+  display: flex; align-items: center; gap: 8px; list-style: none; padding: 4px 0;
+  min-height: 36px;
+}
+.cfg-det summary::-webkit-details-marker { display: none; }
+.cfg-det summary::after {
+  content: ''; margin-left: auto; width: 8px; height: 8px;
+  border-right: 2px solid var(--txt2); border-bottom: 2px solid var(--txt2);
+  transform: rotate(45deg); transition: transform var(--dur-c) var(--curva);
+}
+.cfg-det[open] summary::after { transform: rotate(-135deg); }
+.cfg-det-corpo { padding-top: 10px; border-top: 1px solid var(--borda); margin-top: 8px; }
+.cfg-det.inner {
+  margin-top: 10px; padding: 8px 12px; border: 1px solid var(--borda);
+  border-radius: 12px; background: var(--sup2);
+}
+.cfg-det.inner summary { font-size: 0.9rem; min-height: 32px; }
+.off-btn {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  border-color: color-mix(in srgb, var(--acento) 40%, var(--borda));
+  background: var(--acento-suave); color: var(--txt); font-weight: 500;
+}
+.off-btn svg { color: var(--acento); flex: none; }
+
+/* Rótulos mobile/desktop para caber os 6 ícones da barra inferior em telas estreitas */
+.nav-lbl-desk { display: none; }
+.nav-lbl-mob { display: inline; }
+@media (max-width: 440px) {
+  .nav a { font-size: 10px; gap: 2px; padding: 0 2px; }
+  .nav a .pilula { width: 32px; height: 24px; }
+  .nav svg { width: 20px; height: 20px; }
+}
+@media (min-width: 960px) {
+  .nav-lbl-desk { display: inline; }
+  .nav-lbl-mob { display: none; }
+}

@@ -127,18 +127,53 @@ let enviando = null;
 let timerPush = null;
 let ultimoCheckMs = 0;
 let sincronizandoAgora = false;
+let verificadoNestaSessao = false;
+let renovandoNoClique = false;
+const PAUSA_RENOVAR_MS = 10 * 60000;
 
 function notificarStatus() {
   try { if (typeof window !== 'undefined') window.dispatchEvent(new Event('dieta-sync-status')); } catch {}
 }
 
-/** Estado atual da sincronização para o indicador discreto. */
+/** Hora legível (HH:MM) da última sincronização real confirmada, ou ''. */
+export function horaUltimoSync() {
+  const ts = estadoDrive().ultimo || 0;
+  if (!ts) return '';
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** Estado atual da sincronização (só diz 'ok' após confirmação real do Drive nesta sessão). */
 export function statusSync() {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'offline';
-  if (sincronizandoAgora || enviando) return 'sincronizando';
+  if (sincronizandoAgora || enviando || renovandoNoClique) return 'sincronizando';
   if (!tokenValido()) return estadoDrive().conectado ? 'expirado' : 'pendente';
   if (alteradoEm() > (estadoDrive().ultimo || 0)) return 'pendente';
-  return 'ok';
+  return verificadoNestaSessao ? 'ok' : 'pendente';
+}
+
+/** Renovação silenciosa do token no próximo clique do usuário (mesma técnica do app Rádio). */
+export async function renovarNoClique({ aoAtualizar = null } = {}) {
+  if (tokenValido() || renovandoNoClique || !estadoDrive().conectado) return false;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  const falhouEm = Number(lerLS('driveFalhouEm', 0)) || 0;
+  if (Date.now() - falhouEm < PAUSA_RENOVAR_MS) return false;
+  if (!window.google?.accounts?.oauth2) return false;
+  renovandoNoClique = true;
+  notificarStatus();
+  try {
+    const token = await obterToken({ interativo: true, consentir: false });
+    if (!token) return false;
+    gravarLS('driveFalhouEm', 0);
+    await puxarSeMaisNovo({ aoAtualizar, forcar: true, tokenExplicito: token });
+    return true;
+  } catch {
+    gravarLS('driveFalhouEm', Date.now());
+    return false;
+  } finally {
+    renovandoNoClique = false;
+    notificarStatus();
+  }
 }
 
 /** Exporta tudo e envia ao Drive (sobrescreve o arquivo). Devolve o tamanho em bytes. */
@@ -153,6 +188,7 @@ export function enviarBackup(token) {
       try { res = await subir(token, blob, st.fileId || (await acharArquivo(token))?.id); }
       catch (e) { if (e.status !== 404 || !st.fileId) throw e; res = await subir(token, blob, null); }
       const remMs = Date.parse(res?.modifiedTime || '') || Date.now();
+      verificadoNestaSessao = true;
       salvarEstadoDrive({ fileId: res.id, ultimo: Date.now(), ultimoRemotoMs: remMs, conectado: true });
       return blob.size;
     } finally {
@@ -214,13 +250,16 @@ export async function puxarSeMaisNovo({ aoAtualizar = null, forcar = false, toke
         salvarEstadoDrive({ fileId: arq.id, ultimo: Date.now(), ultimoRemotoMs: remMs, conectado: true });
         try { localStorage.setItem('alteradoEm', String(Date.now() - 100)); } catch {}
       }
+      verificadoNestaSessao = true;
       await aoAtualizar?.();
       return { atualizado: true };
     }
     if (temLocalNovo) {
       sincronizandoAgora = false;
       await enviarBackup(token);
+      return { atualizado: false };
     }
+    verificadoNestaSessao = true;
     return { atualizado: false };
   } catch (e) {
     console.warn('Sync pull:', e?.message || e);

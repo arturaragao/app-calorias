@@ -3,17 +3,17 @@
 Baixa fotos (.jpg) e vídeos (.mp4) anatômicos do RepCount com zero uso de tokens de IA.
 
 Uso:
-  python scripts/baixar_repcount.py          # baixa os exercícios mapeados do catálogo (130)
-  python scripts/baixar_repcount.py --todos  # baixa todos os ~510 exercícios do site
-  python scripts/baixar_repcount.py --so-mapa # apenas verifica HTTP 200 e gera scripts/repcount-map.json
+  python scripts/baixar_repcount.py           # baixa os exercícios mapeados do catálogo (130)
+  python scripts/baixar_repcount.py --todos   # baixa todos os ~508 exercícios do site + gera exercicios-repcount.json
+  python scripts/baixar_repcount.py --so-mapa # apenas verifica HTTP 200 e gera scripts/repcount-map.json + exercicios-repcount.json
 
 Os binários ficam em media/repcount/ (ignorado pelo git para manter o repo leve e limpo).
 """
 
 import argparse
 import concurrent.futures as cf
+import html as htmllib
 import json
-import os
 import re
 import sys
 import urllib.error
@@ -26,7 +26,27 @@ ROOT = Path(__file__).resolve().parent.parent
 EXERCICIOS_JS = ROOT / "js" / "exercicios.js"
 OUT_DIR = ROOT / "media" / "repcount"
 MAP_OUT = ROOT / "scripts" / "repcount-map.json"
+EXTRA_OUT = ROOT / "exercicios-repcount.json"
 UA = "Mozilla/5.0 (compatible; DietaMediaSync/1.0)"
+
+MUSCLE_PAGES = [
+    ("chest", "Peitoral", "peito_med"),
+    ("back", "Costas", "latissimo"),
+    ("biceps", "Braços", "biceps_longa"),
+    ("triceps", "Braços", "triceps_lat_med"),
+    ("forearms", "Braços", "antebraco"),
+    ("shoulders", "Ombros", "delt_lat"),
+    ("rear-delts", "Ombros", "delt_post"),
+    ("quads", "Pernas", "quad_vastos"),
+    ("hamstrings", "Pernas", "isquiotibiais"),
+    ("glutes", "Pernas", "gluteo_max"),
+    ("adductors", "Pernas", "adutores"),
+    ("abductors", "Pernas", "gluteo_med"),
+    ("calves", "Pernas", "pant_gastro"),
+    ("shins", "Pernas", "pant_soleo"),
+    ("hip-flexors", "Core", "reto_abd"),
+    ("core", "Core", "reto_abd"),
+]
 
 # Mapeamentos exatos para os exercícios principais do catálogo Dieta.
 EXACT_OVERRIDES = {
@@ -36,7 +56,7 @@ EXACT_OVERRIDES = {
     "supino-pegada-fechada": "close-grip-barbell-bench-press",
     "supino-reto-halter": "dumbbell-bench-press",
     "supino-inclinado-halter": "incline-dumbbell-press",
-    "supino-declinado-halter": "decline-dumbbell-bench-press",
+    "supino-declinado-halter": "decline-dumbbell-press",
     "crucifixo-reto-halter": "dumbbell-fly",
     "crucifixo-inclinado-halter": "incline-dumbbell-fly",
     "pullover-halter": "dumbbell-pullover",
@@ -154,6 +174,7 @@ EXACT_OVERRIDES = {
 }
 
 STOP = {"with", "the", "and", "on", "of", "a", "an", "to", "in", "by", "or", "for"}
+IGNORAR_SLUGS = {"alternatives", "muscles", "equipment", "category"}
 
 
 def http_get(url: str, timeout: int = 20) -> bytes:
@@ -185,33 +206,76 @@ def tokens(s: str) -> set[str]:
 
 def extrair_slugs_repcount() -> list[str]:
     html = http_get(LIST_URL, timeout=25).decode("utf-8", errors="ignore")
-    ignorar = {"alternatives", "muscles", "equipment", "category"}
     slugs = sorted(
         {
             m.group(1)
             for m in re.finditer(r"/pt-br/exercises/([a-z0-9-]+)", html)
-            if m.group(1) not in ignorar
+            if m.group(1) not in IGNORAR_SLUGS
         }
     )
     return slugs
 
 
+def inferir_equipamento(slug: str) -> list[str]:
+    s = slug.lower()
+    if "smith" in s:
+        return ["smith"]
+    if "cable" in s or "pulldown" in s or "pushdown" in s or "crossover" in s or "face-pull" in s or "polia" in s:
+        return ["polia_cabo"]
+    if "machine" in s or "leg-press" in s or "pec-deck" in s or "hack-squat" in s:
+        return ["maquinas"]
+    if "leg-extension" in s or "leg-curl" in s:
+        return ["extensora_flexora"]
+    if "dumbbell" in s or "arnold" in s or "goblet" in s:
+        return ["halteres"]
+    if "barbell" in s or "ez-bar" in s or "trap-bar" in s or "deadlift" in s or "squat" in s or "bench-press" in s or "clean" in s or "snatch" in s:
+        return ["barra_olimpica"]
+    if "pull-up" in s or "chin-up" in s or "hanging" in s:
+        return ["barra_fixa"]
+    if "dip" in s:
+        return ["paralelas"]
+    return ["peso_corporal"]
+
+
+def coletar_metadados_musculos() -> dict[str, dict]:
+    """Lê as 16 páginas de músculo em PT-BR para obter título, categoria e sub-músculo."""
+    meta = {}
+
+    def buscar_pag(info):
+        slug_m, cat, sub = info
+        try:
+            raw = http_get(f"{BASE}/pt-br/exercises/muscles/{slug_m}", timeout=20).decode("utf-8", errors="ignore")
+        except Exception:
+            return []
+        achados = []
+        for m in re.finditer(r'href="/pt-br/exercises/([a-z0-9-]+)"[^>]*>(.*?)</a>', raw, re.S):
+            sl = m.group(1)
+            if sl in IGNORAR_SLUGS:
+                continue
+            txt = htmllib.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", m.group(2)))).strip()
+            txt = re.sub(r"[↗→]+$", "", txt).strip()
+            if not txt or len(txt) > 80:
+                continue
+            achados.append((sl, txt, cat, sub))
+        return achados
+
+    with cf.ThreadPoolExecutor(max_workers=6) as ex:
+        for res in ex.map(buscar_pag, MUSCLE_PAGES):
+            for sl, nome, cat, sub in res:
+                if sl not in meta:
+                    meta[sl] = {"nome": nome, "categoria": cat, "sub": sub}
+    return meta
+
+
 def extrair_exercicios_catalogo() -> list[dict]:
     txt = EXERCICIOS_JS.read_text(encoding="utf-8")
-    padrao = re.compile(
-        r"ex\(\s*'([^']+)'\s*,\s*'([^']+)'\s*,.*?\['([^']*)'(?:\s*,\s*'([^']*)')?(?:\s*,\s*'([^']*)')?\]\s*\)",
-        re.S,
-    )
     itens = []
-    # Parse mais confiável linha-por-bloco
     for m in re.finditer(r"ex\(\s*'([^']+)'\s*,\s*'([^']+)'", txt):
         ex_id, nome = m.group(1), m.group(2)
         bloco_end = txt.find("),", m.start())
         bloco = txt[m.start(): bloco_end if bloco_end > 0 else m.start() + 450]
         arr_m = re.findall(r"\[([^\[\]]*)\]", bloco)
-        aliases = []
-        if arr_m:
-            aliases = re.findall(r"'([^']+)'", arr_m[-1])
+        aliases = re.findall(r"'([^']+)'", arr_m[-1]) if arr_m else []
         itens.append({"id": ex_id, "nome": nome, "aliases": aliases})
     return itens
 
@@ -231,7 +295,6 @@ def escolher_slug(item: dict, slugs: list[str], slug_set: set[str], slug_toks: d
         if f"{c}s" in slug_set:
             return f"{c}s"
 
-    # Fuzzy por sobreposição de tokens com os aliases em inglês
     melhor_slug, melhor_score = None, 0.0
     for a in item["aliases"]:
         at = tokens(a)
@@ -271,14 +334,15 @@ def baixar_arquivo(url: str, destino: Path) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--todos", action="store_true", help="Baixa todos os ~510 exercícios do RepCount")
-    ap.add_argument("--so-mapa", action="store_true", help="Apenas gera scripts/repcount-map.json")
-    ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument("--todos", action="store_true", help="Baixa todos os ~508 exercícios do RepCount")
+    ap.add_argument("--so-mapa", action="store_true", help="Apenas gera scripts/repcount-map.json e exercicios-repcount.json")
+    ap.add_argument("--workers", type=int, default=10)
     args = ap.parse_args()
 
-    print("1) Lendo lista de exercícios do RepCount...")
+    print("1) Lendo lista de exercícios e títulos PT-BR do RepCount...")
     slugs = extrair_slugs_repcount()
-    print(f"   {len(slugs)} slugs encontrados.")
+    meta_pt = coletar_metadados_musculos()
+    print(f"   {len(slugs)} slugs encontrados ({len(meta_pt)} com metadados PT-BR).")
     if not slugs:
         print("ERRO: nenhum slug encontrado.", file=sys.stderr)
         return 1
@@ -294,8 +358,7 @@ def main() -> int:
         if s:
             mapa_bruto[item["id"]] = s
 
-    # Verifica quais slugs realmente têm jpg/mp4 HTTP 200
-    unicos = sorted(set(slugs if args.todos else mapa_bruto.values()))
+    unicos = sorted(set(slugs if args.todos or args.so_mapa else mapa_bruto.values()))
     print(f"3) Verificando mídia HTTP 200 de {len(unicos)} slugs...")
     status_slug = {}
 
@@ -314,12 +377,38 @@ def main() -> int:
         for ex_id, slug in sorted(mapa_bruto.items())
         if slug in status_slug and status_slug[slug]["img"]
     }
+    usados = set(mapa_final.values())
+
+    # Gera exercicios-repcount.json leve com todos os extras não mapeados nos 130 curados
+    extras = []
+    for sl in sorted(slugs):
+        if sl in usados:
+            continue
+        st = status_slug.get(sl)
+        if not st or not st["img"]:
+            continue
+        info = meta_pt.get(sl)
+        nome = info["nome"] if info else sl.replace("-", " ").title()
+        cat = info["categoria"] if info else "Geral"
+        sub = info["sub"] if info else "reto_abd"
+        eq = inferir_equipamento(sl)
+        extras.append({
+            "id": f"rc-{sl}",
+            "n": nome,
+            "c": cat,
+            "e": eq,
+            "s": sl,
+            "v": 1 if st["vid"] else 0,
+            "m": sub,
+        })
+
     MAP_OUT.write_text(
         json.dumps(
             {
                 "base": BASE,
                 "total_catalogo": len(catalogo),
                 "total_mapeados": len(mapa_final),
+                "total_extras": len(extras),
                 "slugs_verificados": status_slug,
                 "mapa": mapa_final,
             },
@@ -329,7 +418,11 @@ def main() -> int:
         + "\n",
         encoding="utf-8",
     )
-    print(f"   Mapeados com imagem verificada: {len(mapa_final)}/{len(catalogo)} -> {MAP_OUT}")
+    EXTRA_OUT.write_text(
+        json.dumps(extras, ensure_ascii=False, separators=(",", ":")),
+        encoding="utf-8",
+    )
+    print(f"   Mapeados: {len(mapa_final)}/{len(catalogo)} | Extras gerados: {len(extras)} -> {EXTRA_OUT}")
 
     if args.so_mapa:
         return 0
@@ -344,7 +437,7 @@ def main() -> int:
         if st["vid"]:
             tarefas.append((f"{BASE}/videos/exercises/{s}.mp4", OUT_DIR / "videos" / f"{s}.mp4"))
 
-    print(f"4) Baixando {len(tarefas)} arquivos em {OUT_DIR} ...")
+    print(f"4) Baixando/atualizando {len(tarefas)} arquivos em {OUT_DIR} ...")
     cont = {}
     with cf.ThreadPoolExecutor(max_workers=args.workers) as ex:
         futs = [ex.submit(baixar_arquivo, u, d) for u, d in tarefas]

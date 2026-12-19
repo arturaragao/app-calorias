@@ -4,8 +4,7 @@ import { iniciarDB } from './db.js';
 import { estado, carregarEstado } from './state.js';
 import { $, $$, aviso, fecharFolha, esqueleto } from './ui.js';
 import { chaveData } from './utils.js';
-import { clientId, baixarBackup, agendarPush, puxarSeMaisNovo, sincronizarAgora, statusSync } from './drive.js';
-import { importar } from './backup.js';
+import { clientId, agendarPush, puxarSeMaisNovo, sincronizarAgora, statusSync, horaUltimoSync, renovarNoClique } from './drive.js';
 import { carregarBase } from './foods.js';
 import { exigeLogin, lerSessaoAuth, renderTelaLogin } from './auth.js';
 import { aplicarCores } from './cores.js';
@@ -29,7 +28,7 @@ const ROTAS = {
 };
 const ABA_DA_ROTA = {
   metas: 'config', perfil: 'config', importar: 'config',
-  receita: 'diario', compartilhado: 'diario', plano: 'diario', adicionar: 'diario',
+  receita: 'diario', compartilhado: 'diario', plano: 'diario',
   registros: 'corpo', progresso: 'corpo',
 };
 
@@ -174,17 +173,11 @@ async function iniciar() {
   });
   if (exigeLogin(clientId(), lerSessaoAuth())) {
     renderTelaLogin($('#tela'), clientId(), async ({ accessToken } = {}) => {
-      if (!estado.perfil && accessToken) {
+      if (accessToken) {
         try {
-          const b = await baixarBackup(accessToken);
-          if (b?.obj) {
-            await importar(b.obj);
-            await carregarEstado();
-            aviso('Dados sincronizados do seu Google Drive.');
-          }
+          await puxarSeMaisNovo({ forcar: true, tokenExplicito: accessToken, aoAtualizar: aoAtualizarRemoto });
         } catch (err) {
-          // Sem backup prévio no Drive: segue normalmente para o onboarding inicial
-          if (err?.message && !/nenhum backup/i.test(err.message)) console.warn('Sync Drive inicial:', err.message);
+          console.warn('Sync Drive inicial:', err?.message || err);
         }
       }
       await iniciarAppPosAuth();
@@ -212,7 +205,9 @@ function atualizarIndicadorSync() {
   const st = statusSync();
   btn.dataset.status = st;
   const txt = $('#nav-sync-txt');
-  if (txt) txt.textContent = SYNC_ROTULO[st] || 'Sync';
+  if (!txt) return;
+  const h = horaUltimoSync();
+  txt.textContent = st === 'ok' && h ? `Sync · ${h}` : (SYNC_ROTULO[st] || 'Sync');
 }
 
 async function aoAtualizarRemoto() {
@@ -222,14 +217,17 @@ async function aoAtualizarRemoto() {
 }
 
 function aquecerAppEmOcioso() {
-  const ocioso = window.requestIdleCallback || ((f) => setTimeout(f, 700));
+  const ocioso = window.requestIdleCallback || ((f) => setTimeout(f, 1200));
   ocioso(() => {
     try { navigator.serviceWorker?.controller?.postMessage('aquecer-cache'); } catch {}
-    for (const r of ['diario', 'nutri', 'treino', 'corpo', 'adicionar', 'config']) {
+    for (const r of ['diario', 'adicionar', 'nutri', 'treino', 'corpo', 'config']) {
       carregarModulo(r).catch(() => {});
     }
-    carregarBase().catch(() => {});
   });
+  // Base TACO (3 MB) só aquece mais tarde em segundo plano, sem pesar na abertura.
+  setTimeout(() => {
+    if (document.visibilityState === 'visible') carregarBase().catch(() => {});
+  }, 3200);
 }
 
 async function iniciarAppPosAuth() {
@@ -256,6 +254,10 @@ async function iniciarAppPosAuth() {
         puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto, forcar: true }).catch(() => {});
       }
     });
+    // Renovação silenciosa no próximo toque caso o token OAuth tenha expirado (padrão Rádio)
+    document.addEventListener('click', () => {
+      renovarNoClique({ aoAtualizar: aoAtualizarRemoto }).catch(() => {});
+    }, { passive: true });
     const btnSync = $('#btn-sync-nav');
     if (btnSync) {
       btnSync.onclick = async () => {

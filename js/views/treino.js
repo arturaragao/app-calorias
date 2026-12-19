@@ -9,7 +9,7 @@ import { chaveData, fmtData, fmtNum, lerNumero } from '../utils.js';
 import {
   EQUIPAMENTOS, EQUIPAMENTOS_PADRAO, MODALIDADES_TREINO, MODELOS_ROTINA_MODALIDADE,
   METAS_VOLUME_PRESETS, ROTINAS_PADRAO_INFERIOR,
-  SUBMUSCULOS, SUBMUSCULO_POR_ID, ROTINAS_PADRAO, montarCatalogo, buscarExercicio,
+  SUBMUSCULOS, SUBMUSCULO_POR_ID, ROTINAS_PADRAO, montarCatalogo, carregarExtrasRepcount, buscarExercicio,
   compativelComEquipamentos, formatarNomeExercicio,
 } from '../exercicios.js';
 import {
@@ -1508,7 +1508,7 @@ function folhaEquipamentos() {
 }
 
 function folhaSeletorExercicio({ modo = 'sessao', aoEscolher = null } = {}) {
-  const cat = catalogoAtual();
+  let cat = catalogoAtual();
   let filtroCat = 'Todos', soCasa = true, busca = '';
   const cats = ['Todos', ...new Set(cat.map((e) => e.categoria))];
   const p = abrirFolha(modo === 'ver' ? 'Catálogo de exercícios' : 'Adicionar exercício', `
@@ -1519,8 +1519,17 @@ function folhaSeletorExercicio({ modo = 'sessao', aoEscolher = null } = {}) {
     <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--txt2);margin-bottom:8px">
       <input type="checkbox" id="tr-so-casa" checked style="width:18px;height:18px;accent-color:var(--acento)"> Só compatíveis com meus equipamentos
     </label>
+    <p class="mudo" id="tr-cat-info" style="margin:0 0 6px;font-size:12px">${cat.length} exercícios (carregando biblioteca completa…)</p>
     <div class="tr-grupo" id="tr-lista" style="max-height:46vh;overflow:auto"></div>
     ${modo === 'sessao' ? `<button type="button" class="tr-btn-largo" style="margin-top:10px" data-novo-ex>${ic('plus', 'p')} Criar exercício personalizado</button>` : ''}`);
+  carregarExtrasRepcount().then((extras) => {
+    if (!extras?.length || !document.body.contains(p)) return;
+    const ids = new Set(cat.map((e) => e.id));
+    cat = [...cat, ...extras.filter((e) => !ids.has(e.id))];
+    const info = $('#tr-cat-info', p);
+    if (info) info.textContent = `${cat.length} exercícios (catálogo + RepCount 3D)`;
+    pintar();
+  }).catch(() => {});
 
   const pintar = () => {
     const q = busca.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();

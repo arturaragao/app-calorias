@@ -186,14 +186,30 @@ export function densidadeDe(food, tabela) {
 let cache = null;
 let promessaBase = null;
 
+/** Cria índice normalizado em lotes (não trava a interface em celulares). */
+export async function criarIndiceAsync(foods, lote = 500) {
+  const out = new Array(foods.length);
+  for (let i = 0; i < foods.length; i += lote) {
+    const fim = Math.min(foods.length, i + lote);
+    for (let j = i; j < fim; j++) {
+      const f = foods[j];
+      const norm = normalizar(f.fonte === 'TBCA' ? semParenteses(f.nome) : f.nome);
+      out[j] = { f, norm, palavras: norm.split(' ') };
+    }
+    if (fim < foods.length) await new Promise((r) => setTimeout(r, 0));
+  }
+  return out;
+}
+
 export async function carregarBase() {
   if (cache) return cache;
   if (promessaBase) return promessaBase;
   promessaBase = Promise.all([
     fetch('./foods.json').then((r) => r.json()),
     fetch('./porcoes.json').then((r) => r.json()).catch(() => ({})),
-  ]).then(([foods, porcoes]) => {
-    cache = { foods, porcoes, indice: criarIndice(foods), porId: new Map(foods.map((f) => [f.id, f])) };
+  ]).then(async ([foods, porcoes]) => {
+    const indice = await criarIndiceAsync(foods);
+    cache = { foods, porcoes, indice, porId: new Map(foods.map((f) => [f.id, f])) };
     return cache;
   }).finally(() => { promessaBase = null; });
   return promessaBase;

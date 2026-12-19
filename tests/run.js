@@ -1658,6 +1658,23 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
     eq(d.treino28d.topPRs.length, 1);
     eq(d.memoriaLonga.length, 3);
   });
+
+  t('v39: db.replaceStore em transação única e biblioteca RepCount extra', async () => {
+    const { readFileSync } = await import('node:fs');
+    const extras = JSON.parse(readFileSync(new URL('../exercicios-repcount.json', import.meta.url), 'utf8'));
+    if (!Array.isArray(extras) || extras.length < 200) throw new Error('exercicios-repcount.json pequeno: ' + extras?.length);
+    for (const x of extras.slice(0, 10)) {
+      if (!x.id?.startsWith('rc-') || !x.n || !x.s) throw new Error('item inválido em exercicios-repcount.json: ' + JSON.stringify(x));
+    }
+    const m = EM.imagensExercicio(extras[0].id);
+    if (!m || !m.thumb.startsWith('https://www.repcountapp.com/images/exercises/')) throw new Error('imagensExercicio falhou para rc-');
+    const DB = await import('../js/db.js');
+    await DB.iniciarDB();
+    await DB.db.replaceStore('workouts', [['a', { id: 'a' }], ['b', { id: 'b' }]]);
+    eq((await DB.db.getAll('workouts')).length, 2);
+    await DB.db.replaceStore('workouts', [['c', { id: 'c' }]]);
+    eq((await DB.db.getAll('workouts')).length, 1);
+  });
 }
 
 // ---------- Resultado ----------

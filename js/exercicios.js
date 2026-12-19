@@ -718,6 +718,36 @@ export function montarCatalogo(custom = []) {
   return [...EXERCICIOS, ...(Array.isArray(custom) ? custom : [])];
 }
 
+let extrasCache = null;
+let promExtras = null;
+
+/** Carrega sob demanda os ~264 exercícios extras verificados do RepCount (sem pesar a abertura do app). */
+export async function carregarExtrasRepcount() {
+  if (extrasCache) return extrasCache;
+  if (promExtras) return promExtras;
+  promExtras = fetch('./exercicios-repcount.json')
+    .then((r) => (r.ok ? r.json() : []))
+    .then((lista) => {
+      extrasCache = (Array.isArray(lista) ? lista : []).map((x) => ({
+        id: x.id,
+        nome: formatarNomeExercicio(x.n),
+        categoria: x.c || 'Geral',
+        equipamentos: Array.isArray(x.e) && x.e.length ? x.e : ['peso_corporal'],
+        composto: /agachamento|supino|remada|terra|desenvolvimento|puxada|barra fixa/i.test(x.n || ''),
+        faixaReps: [8, 12],
+        descansoS: 120,
+        submusculos: { [x.m || 'reto_abd']: 1.0 },
+        repcountSlug: x.s,
+        temVideo: !!x.v,
+        extra: true,
+      }));
+      return extrasCache;
+    })
+    .catch(() => { extrasCache = []; return extrasCache; })
+    .finally(() => { promExtras = null; });
+  return promExtras;
+}
+
 export function buscarExercicio(id, catalogo = EXERCICIOS) {
   return catalogo.find((e) => e.id === id) || null;
 }

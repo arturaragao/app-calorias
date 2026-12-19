@@ -1,10 +1,10 @@
 // sw.js — cache versionado leve (offline). Ao mudar arquivos, incremente VERSAO.
-const VERSAO = 'v38';   // manter igual a js/versao.js
+const VERSAO = 'v39';   // manter igual a js/versao.js
 const CACHE = `calorias-${VERSAO}`;
 const ARQUIVOS = [
   './', 'index.html', 'css/app.css', 'css/treino.css', 'css/nutri.css', 'manifest.webmanifest', 'foods.json', 'porcoes.json',
   'js/app.js', 'js/auth.js', 'js/db.js', 'js/diary.js', 'js/foods.js', 'js/goals.js', 'js/state.js', 'js/ui.js', 'js/utils.js',
-  'js/exercicios.js', 'js/exercicios-midia.js', 'js/treino.js', 'js/treino-pro.js', 'js/mapa-muscular.js', 'js/views/treino.js', 'js/views/corpo.js',
+  'js/exercicios.js', 'js/exercicios-midia.js', 'exercicios-repcount.json', 'js/treino.js', 'js/treino-pro.js', 'js/mapa-muscular.js', 'js/views/treino.js', 'js/views/corpo.js',
   'icons/corpo-anatomia.png',
   'js/nutri-plus.js', 'js/projetos.js', 'js/views/nutri.js', 'js/views/projeto-ui.js',
   'js/custom.js', 'js/csv.js', 'js/photos.js', 'js/off.js', 'js/views/scanner.js',
@@ -56,13 +56,14 @@ async function aquecerCache() {
   for (const u of ARQUIVOS) {
     if (!(await c.match(u, { ignoreSearch: true }))) faltam.push(u);
   }
-  for (let i = 0; i < faltam.length; i += 6) {
-    await Promise.allSettled(faltam.slice(i, i + 6).map(async (u) => {
+  for (let i = 0; i < faltam.length; i += 3) {
+    await Promise.allSettled(faltam.slice(i, i + 3).map(async (u) => {
       try {
         const r = await fetch(u);
         if (r && r.ok) await c.put(u, r);
       } catch {}
     }));
+    await new Promise((r) => setTimeout(r, 150));
   }
 }
 

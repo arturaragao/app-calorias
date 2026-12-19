@@ -169,16 +169,24 @@ function mapOutroEntries(arr) {
   return Array.isArray(arr) ? arr : [];
 }
 
-/** Substitui todos os dados pelos do backup (já validado e confirmado). Fotos só são trocadas se o backup as tiver. */
+/** Substitui todos os dados pelos do backup (já validado e confirmado) em 1 transação por store. Fotos só são trocadas se o backup as tiver. */
 export async function importar(obj, { preservarTreinoAtivo = false } = {}) {
   const b = migrarBackup(obj);
   await pausarEventosAlteracao(async () => {
     for (const s of STORES) {
       if (s === 'photos' && !b.comFotos) continue;
-      for (const [k] of await db.getAll(s)) await db.del(s, k);
-      for (let [k, v] of b.stores[s] || []) {
-        if (s === 'photos') v = { fotos: await Promise.all(v.fotos.map(async (f) => ({ ...f, blob: await dataURLParaBlob(f.blob) }))) };
-        await db.put(s, k, v);
+      let linhas = b.stores[s] || [];
+      if (s === 'photos') {
+        linhas = await Promise.all(linhas.map(async ([k, v]) => [
+          k,
+          { fotos: await Promise.all(v.fotos.map(async (f) => ({ ...f, blob: await dataURLParaBlob(f.blob) }))) },
+        ]));
+      }
+      if (typeof db.replaceStore === 'function') {
+        await db.replaceStore(s, linhas);
+      } else {
+        for (const [k] of await db.getAll(s)) await db.del(s, k);
+        for (const [k, v] of linhas) await db.put(s, k, v);
       }
     }
     const meta = (await kvGet('meta', {})) || {};
