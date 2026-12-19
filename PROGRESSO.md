@@ -1,6 +1,15 @@
 # PROGRESSO
 
-**Etapa atual:** v31 publicada (Edição PRO: RP Hypertrophy, Hevy Pro, Strength Score, Consistência 12 semanas e Cronometer Gold). Pendente só o backup no Drive (ID OAuth).
+**Etapa atual:** v33 publicada (**Dieta** — reconstrução visual Hevy OLED, ícone monograma `D` + arco azul, mapa anatômico realista frente/costas e 5 abas separadas). Pendente só o backup no Drive (ID OAuth).
+
+**Dieta v33 — Visual Hevy OLED + Mapa Anatômico Real + 5 Abas (v33, 2026-12-19)**
+- **Identidade & Ícone:** app renomeado para **Dieta** (`index.html`, `manifest.webmanifest`, `README.md`), novo ícone minimalista monograma `D` branco com arco circular azul elétrico `#1a8cff` sobre `#0d0f14` (`icon-192`, `icon-512` e `icon-maskable-512`).
+- **Tema Hevy OLED (`css/app.css`, `js/cores.js`):** removido `css/kit-ui.css` e todos os tokens pastéis residuais; modo escuro preto puro (`#000000`) / carvão (`#121214`/`#1c1c1f`) / azul elétrico (`#1a8cff` para links/timers/abas e `#006ee0` com texto branco AA nos botões primários); modo claro nítido (`#f4f5f7`/`#ffffff`/`#0066dc`/`#475569`). Paletas vibrantes em `js/cores.js` preservando contraste AA.
+- **5 Abas separadas + hub Corpo (`index.html`, `js/app.js`, `js/views/corpo.js`):** `Diário | Nutrição | Treino | Corpo | Ajustes`, barra inferior limpa sem pílula pálida, sub-abas underline (`.subtabs`). Novo hub `Corpo` agrupa `Evolução`, `Registros` e `Fotos & IA` sem quebrar atalhos legados (`#registros?aba=peso`).
+- **Mapa Anatômico Real (`js/mapa-muscular.js`, `icons/corpo-anatomia.png`):** ilustração anatômica masculina realista frente/costas (900×783 grayscale sobre preto puro) com overlay SVG em `mix-blend-mode: screen` alinhado às fibras musculares, miniatura na sessão ativa e resumo por grupo muscular com indicação de sub-região mais fadigada.
+- **Treino estilo Hevy (`js/views/treino.js`, `css/treino.css`, `js/treino-pro.js`):** sub-abas `Rotinas | Corpo | Histórico`, cards de rotina com botão azul largo, sessão ativa com cronômetro no topo, coluna `ANTERIOR`, pílulas `Descanso`/`Nota`, menu `⋮`, folha `Distribuição muscular` ao vivo e folha `Detalhe do exercício` (`Resumo | Histórico | Instruções`) com gráfico SVG escuro (`--acento`/`--acento-suave`). Lógica v29–v31 preservada integralmente.
+- **Nutrição e Diário (`css/nutri.css`, `js/views/nutri.js`, `js/views/diario.js`, `js/views/projeto-ui.js`, `js/views/reg-fotos.js`):** sub-abas underline, cards OLED sem pastel, removido botão redundante `Nutri` no Diário.
+- **Verificações:** 187 aprovados / 0 reprovados (contraste AA nos dois temas, sprite sem emoji, integridade de imports/exports e parity do `sw.js`); 6 prints reais claro/escuro inspecionados via Edge headless.
 
 **Edição PRO — RP Hypertrophy + Hevy Pro + Strength Score + Cronometer Gold (v31, 2026-12-19)**
 - **Treino PRO (`js/treino-pro.js`, `js/views/treino.js`, `css/treino.css`):**

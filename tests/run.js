@@ -1319,10 +1319,10 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
     if (negl[0].id !== 'delt_post' || !negl[0].prioritario) throw new Error('prioridade não ficou em 1º: ' + negl[0].id);
   });
 
-  t('Paletas Kit UI v3 mapeadas corretamente em cores.js', () => {
-    if (CO.paletaKitParaCor('#3d5e3a') !== 'salvia') throw new Error('salvia');
-    if (CO.paletaKitParaCor('#34548a') !== 'nevoa') throw new Error('nevoa');
-    if (CO.paletaKitParaCor('#5b3e8c') !== 'lavcinza') throw new Error('lavcinza');
+  t('Paletas vibrantes mapeadas corretamente em cores.js', () => {
+    if (CO.paletaKitParaCor('#0066dc') !== 'azul') throw new Error('azul');
+    if (CO.paletaKitParaCor('#10b981') !== 'esmeralda') throw new Error('esmeralda');
+    if (CO.paletaKitParaCor('#6366f1') !== 'indigo') throw new Error('indigo');
   });
 }
 

@@ -34,8 +34,8 @@ const fk = (v) => fmtKcal(v);
 export const sinal = (v, f = f1) => (v > 0 ? '+' : v < 0 ? '−' : '') + f(Math.abs(v));
 const dd5 = (c) => fmtData(c).slice(0, 5);
 
-export async function render(tela) {
-  topo('<h1 class="esq">Progresso</h1>');
+export async function render(tela, opts = {}) {
+  if (!opts.semTopo) topo('<h1 class="esq">Progresso</h1>');
   estado.periodoProg ||= '30';
   const hoje = chaveData();
   const pesos = await lerPesos();
@@ -438,8 +438,8 @@ export async function render(tela) {
     m.base.kcal = Math.round(m.base.kcal + delta);
     m.semana.forEach((c) => { c.kcal = Math.round(c.kcal + delta); });
     await salvarMetas(registrarHistorico(m, hoje));
-    await render(tela);
-    aviso(`Meta ajustada para ${fk(media(m))} kcal`, { acao: async () => { await salvarMetas(antes); render(tela); } });
+    await render(tela, opts);
+    aviso(`Meta ajustada para ${fk(media(m))} kcal`, { acao: async () => { await salvarMetas(antes); render(tela, opts); } });
   }
 
   desenhar();

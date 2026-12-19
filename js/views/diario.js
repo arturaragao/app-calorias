@@ -243,7 +243,6 @@ async function desenhar() {
     ${faixaSemana(ativos, sits)}
     <div class="diario-acoes" data-bloco="acoes">
       <a class="btn prim" href="#adicionar">${ic('plus', 'p')} Registrar alimento</a>
-      <a class="btn suave" href="#nutri">${ic('chef-hat', 'p')} Nutri</a>
       <button type="button" class="btn suave" data-acoes aria-label="Mais ações rápidas">${ic('zap', 'p')} Ações</button>
     </div>
     ${ehHoje ? htmlFaixaProjeto(peso) : ''}

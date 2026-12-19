@@ -1,10 +1,11 @@
 // sw.js — cache versionado do app (offline). Ao mudar arquivos, incremente VERSAO.
-const VERSAO = 'v32';   // manter igual a js/versao.js
+const VERSAO = 'v33';   // manter igual a js/versao.js
 const CACHE = `calorias-${VERSAO}`;
 const ARQUIVOS = [
-  './', 'index.html', 'css/kit-ui.css', 'css/app.css', 'css/treino.css', 'css/nutri.css', 'manifest.webmanifest', 'foods.json', 'porcoes.json',
+  './', 'index.html', 'css/app.css', 'css/treino.css', 'css/nutri.css', 'manifest.webmanifest', 'foods.json', 'porcoes.json',
   'js/app.js', 'js/db.js', 'js/diary.js', 'js/foods.js', 'js/goals.js', 'js/state.js', 'js/ui.js', 'js/utils.js',
-  'js/exercicios.js', 'js/treino.js', 'js/treino-pro.js', 'js/mapa-muscular.js', 'js/views/treino.js',
+  'js/exercicios.js', 'js/treino.js', 'js/treino-pro.js', 'js/mapa-muscular.js', 'js/views/treino.js', 'js/views/corpo.js',
+  'icons/corpo-anatomia.png',
   'js/nutri-plus.js', 'js/projetos.js', 'js/views/nutri.js', 'js/views/projeto-ui.js',
   'js/custom.js', 'js/csv.js', 'js/photos.js', 'js/off.js', 'js/views/scanner.js',
   'js/body.js', 'js/chart.js', 'js/views/registros.js', 'js/views/reg-peso.js', 'js/views/reg-agua.js',

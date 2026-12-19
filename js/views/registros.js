@@ -10,14 +10,14 @@ const MODULOS = {
   medidas: () => import('./reg-medidas.js'), dobras: () => import('./reg-dobras.js'), fotos: () => import('./reg-fotos.js'),
 };
 
-export async function render(tela) {
+export async function render(tela, opts = {}) {
   const aba = new URLSearchParams(location.hash.split('?')[1] || '').get('aba');
   if (MODULOS[aba]) estado.abaRegistros = aba;
   // aba escondida só abre se pedida pelo link (ex.: atalho "Peso"); senão vale a primeira visível
   if (!estado.abaRegistros || (!visivel('registros', estado.abaRegistros) && estado.abaRegistros !== aba)) {
     estado.abaRegistros = ordemDe('registros').find((id) => visivel('registros', id)) || 'peso';
   }
-  topo('<h1 class="esq">Registros</h1>');
+  if (!opts.semTopo) topo('<h1 class="esq">Registros</h1>');
   tela.innerHTML = `<div class="seg" role="tablist">${ABAS.map(([v, r]) =>
     `<button type="button" role="tab" data-bloco="${v}" data-aba="${v}" aria-pressed="${v === estado.abaRegistros}">${r}</button>`).join('')}</div>
     <div id="sub"></div>
@@ -26,6 +26,7 @@ export async function render(tela) {
   const abrir = async () => {
     $$('[data-aba]', tela).forEach((b) => b.setAttribute('aria-pressed', b.dataset.aba === estado.abaRegistros));
     const sub = $('#sub', tela);
+    sub.onclick = null; sub.oninput = null; sub.onchange = null;
     sub.innerHTML = '';
     (await MODULOS[estado.abaRegistros]()).render(sub);
   };

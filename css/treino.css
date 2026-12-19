@@ -1,378 +1,433 @@
-/* treino.css — aba Treino (Kit UI v3 + sinais semânticos nítidos inspirados em Hevy Pro, RP Hypertrophy e Fitbod). */
-:root {
-  --tp-accent: #2563eb;
-  --tp-accent-ink: #ffffff;
-  --tp-accent-soft: color-mix(in srgb, #2563eb 18%, transparent);
-  --tp-ok: #15803d;
-  --tp-ok-soft: color-mix(in srgb, #16a34a 20%, transparent);
-  --tp-warn: #b45309;
-  --tp-warn-ink: #ffffff;
-  --tp-warn-soft: color-mix(in srgb, #f59e0b 22%, transparent);
-  --tp-ss-a: #2563eb;
-  --tp-ss-b: #d97706;
-  --tp-ss-c: #7c3aed;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-tema="claro"]) {
-    --tp-accent: #60a5fa;
-    --tp-accent-ink: #0f172a;
-    --tp-accent-soft: color-mix(in srgb, #60a5fa 22%, transparent);
-    --tp-ok: #4ade80;
-    --tp-ok-soft: color-mix(in srgb, #4ade80 20%, transparent);
-    --tp-warn: #fbbf24;
-    --tp-warn-ink: #1c1c1e;
-    --tp-warn-soft: color-mix(in srgb, #fbbf24 22%, transparent);
-    --tp-ss-a: #60a5fa;
-    --tp-ss-b: #fbbf24;
-    --tp-ss-c: #a78bfa;
-  }
-}
-:root[data-theme="dark"], :root[data-tema="escuro"] {
-  --tp-accent: #60a5fa;
-  --tp-accent-ink: #0f172a;
-  --tp-accent-soft: color-mix(in srgb, #60a5fa 22%, transparent);
-  --tp-ok: #4ade80;
-  --tp-ok-soft: color-mix(in srgb, #4ade80 20%, transparent);
-  --tp-warn: #fbbf24;
-  --tp-warn-ink: #1c1c1e;
-  --tp-warn-soft: color-mix(in srgb, #fbbf24 22%, transparent);
-  --tp-ss-a: #60a5fa;
-  --tp-ss-b: #fbbf24;
-  --tp-ss-c: #a78bfa;
-}
+/* treino.css — Aba Treino no padrão Hevy OLED (preto puro / carvão / azul elétrico, zero pastel). */
 
-.tr-wrap { display: flex; flex-direction: column; gap: var(--e3); padding-bottom: 16px; }
+.tr-wrap { display: flex; flex-direction: column; gap: 14px; padding-bottom: 20px; }
 .tr-wrap.com-timer { padding-bottom: 92px; }
 
-/* Cabeçalho compacto */
-.tr-head { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: var(--e2) var(--e3); padding: 4px 2px 2px; }
-.tr-titulo { font: 700 1.75rem/1.15 var(--fonte); letter-spacing: -.022em; margin: 0; color: var(--txt); }
-.tr-sub { font-size: var(--fs-13); color: var(--txt2); margin: 2px 0 0; }
-.tr-cta {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  min-height: 44px; padding: 0 18px; border: 0; border-radius: var(--r-s);
-  background: var(--btn-forte-bg); color: var(--btn-forte-ink); font-weight: 600; font-size: var(--fs-14);
-  cursor: pointer; white-space: nowrap; transition: transform .12s var(--ease-out);
-}
-.tr-cta:active { transform: scale(.97); }
-.tr-cta.sec { background: var(--salvia-bg); color: var(--salvia-ink); }
-
-/* Resumo semanal (1 número principal maior + 2 compactos, sem 4 KPIs iguais) */
-.tr-resumo {
-  display: grid; grid-template-columns: 1.25fr 1fr 1fr; gap: var(--e2);
-  background: var(--salvia-bg); color: var(--salvia-ink);
-  border-radius: 20px; padding: 14px 16px;
-}
-.tr-resumo-p { display: flex; flex-direction: column; justify-content: center; }
-.tr-resumo-p b { font-size: 1.6rem; line-height: 1.05; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-.tr-resumo-p span { font-size: var(--fs-12); opacity: .88; margin-top: 2px; }
-.tr-resumo-s {
-  display: flex; flex-direction: column; justify-content: center;
-  border-left: .5px solid color-mix(in srgb, var(--salvia-ink) 22%, transparent);
-  padding-left: 12px;
-}
-.tr-resumo-s b { font-size: 1.05rem; line-height: 1.15; font-variant-numeric: tabular-nums; }
-.tr-resumo-s span { font-size: var(--fs-12); opacity: .85; margin-top: 2px; }
-
-/* Cartão/seção Kit UI v3 */
+/* ---------- Cabeçalhos e botões Hevy ---------- */
 .tr-sec-h {
-  display: flex; align-items: center; justify-content: space-between; gap: var(--e2);
-  margin: 10px 4px 2px; font-size: var(--fs-13); font-weight: 600; color: var(--txt2);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin: 6px 2px 0;
 }
-.tr-sec-h h2 { font-size: 1.05rem; font-weight: 600; color: var(--txt); margin: 0; }
+.tr-sec-h h2 { font-size: 1.1rem; font-weight: 700; color: var(--txt); margin: 0; letter-spacing: -.01em; }
 .tr-link {
-  background: none; border: 0; color: var(--salvia-ink); font-size: var(--fs-13); font-weight: 600;
-  min-height: 36px; padding: 0 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+  background: none; border: 0; color: var(--acento); font-size: var(--fs-14); font-weight: 600;
+  min-height: 36px; padding: 0 4px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
 }
+
+/* Botão carvão "+ Iniciar treino vazio" (Hevy Print 3) */
+.hv-start-empty {
+  display: flex; align-items: center; justify-content: flex-start; gap: 10px;
+  width: 100%; min-height: 50px; padding: 0 16px; border: 1px solid var(--borda);
+  border-radius: 12px; background: var(--sup); color: var(--txt);
+  font-size: 1rem; font-weight: 600; cursor: pointer;
+  transition: transform var(--dur-c) var(--curva), background-color var(--dur-c) var(--curva);
+}
+.hv-start-empty:active { transform: scale(.98); background: var(--sup2); }
+.hv-start-empty.ativo { background: var(--acento-forte); border-color: transparent; color: #ffffff; justify-content: space-between; }
+
+/* Dupla de botões "Nova rotina" | "Explorar / Inteligente" */
+.hv-duo { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.hv-duo-btn {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 46px; padding: 0 12px; border: 1px solid var(--borda); border-radius: 12px;
+  background: var(--sup); color: var(--txt); font-size: var(--fs-14); font-weight: 600;
+  cursor: pointer; transition: transform var(--dur-c) var(--curva), background-color var(--dur-c) var(--curva);
+}
+.hv-duo-btn:active { transform: scale(.98); background: var(--sup2); }
+.hv-duo-btn svg { color: var(--txt); opacity: .9; }
+
+/* Card de Rotina (Hevy Print 3) */
+.hv-rotina {
+  background: var(--sup); border: 1px solid var(--borda); border-radius: 14px;
+  padding: 16px; display: flex; flex-direction: column; gap: 10px;
+}
+.hv-rotina-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.hv-rotina-h b { font-size: 1.08rem; font-weight: 700; color: var(--txt); letter-spacing: -.01em; }
+.hv-rotina-menu {
+  width: 36px; height: 36px; border: 0; border-radius: 10px; background: none; color: var(--txt2);
+  display: grid; place-items: center; cursor: pointer; flex: none;
+}
+.hv-rotina-menu:active { background: var(--sup2); }
+.hv-rotina-desc {
+  margin: 0; font-size: var(--fs-14); line-height: 1.4; color: var(--txt2);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.hv-btn-azul {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  width: 100%; min-height: 44px; border: 0; border-radius: 10px;
+  background: var(--acento-forte); color: #ffffff;
+  font-size: 0.96rem; font-weight: 600; cursor: pointer;
+  transition: transform var(--dur-c) var(--curva), background-color var(--dur-c) var(--curva);
+}
+.hv-btn-azul:active { transform: scale(.98); background: var(--acento-forte); }
+
+/* ---------- Listas agrupadas limpas ---------- */
 .tr-grupo {
-  background: var(--sup); border: 1px solid var(--borda); border-radius: 16px; overflow: hidden;
+  background: var(--sup); border: 1px solid var(--borda); border-radius: 14px; overflow: hidden;
 }
 .tr-cel {
-  position: relative; display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px;
-  padding: 11px 14px; background: none; border: 0; color: var(--txt); text-align: left; text-decoration: none;
-  cursor: pointer; transition: background-color .12s var(--ease-out);
+  position: relative; display: flex; align-items: center; gap: 12px; width: 100%; min-height: 54px;
+  padding: 12px 14px; background: none; border: 0; color: var(--txt); text-align: left; text-decoration: none;
+  cursor: pointer; transition: background-color var(--dur-c) var(--curva);
 }
 .tr-cel:active { background: var(--sup2); }
 .tr-cel + .tr-cel::before {
-  content: ""; position: absolute; top: 0; right: 0; left: 56px; border-top: .5px solid var(--borda);
+  content: ""; position: absolute; top: 0; right: 0; left: 56px; border-top: 1px solid var(--borda);
 }
 .tr-cel.sem-ic + .tr-cel::before { left: 14px; }
 .tr-cel-ic {
-  width: 32px; height: 32px; border-radius: 9px; flex: none;
-  display: grid; place-items: center; background: var(--salvia-bg); color: var(--salvia-ink);
+  width: 34px; height: 34px; border-radius: 9px; flex: none;
+  display: grid; place-items: center; background: var(--sup2); color: var(--acento);
 }
-.tr-cel-ic.pessego { background: var(--pessego-bg); color: var(--pessego-ink); }
-.tr-cel-ic.manteiga { background: var(--manteiga-bg); color: var(--manteiga-ink); }
-.tr-cel-ic.cereja { background: var(--cereja-bg); color: var(--cereja-ink); }
-.tr-cel-ic.ceu { background: var(--ceu-bg); color: var(--ceu-ink); }
-.tr-cel-ic.pedra { background: var(--pedra-bg); color: var(--pedra-ink); }
+.tr-cel-ic.ok { color: var(--ok); }
+.tr-cel-ic.alerta { color: var(--alerta); }
+.tr-cel-ic.perigo { color: var(--perigo); }
 .tr-cel-txt { flex: 1; min-width: 0; }
 .tr-cel-txt b { display: block; font-size: var(--fs-16); font-weight: 600; line-height: 1.25; }
 .tr-cel-txt small { display: block; font-size: var(--fs-13); color: var(--txt2); margin-top: 2px; line-height: 1.3; }
 .tr-cel-fim { color: var(--txt2); font-size: var(--fs-13); white-space: nowrap; font-variant-numeric: tabular-nums; display: flex; align-items: center; gap: 6px; }
 .tr-cel-acao {
-  display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 36px; min-width: 44px;
-  padding: 0 12px; border-radius: 999px; border: 0; background: var(--salvia-bg); color: var(--salvia-ink);
-  font-size: var(--fs-13); font-weight: 600; white-space: nowrap; cursor: pointer; transition: transform .12s var(--ease-out);
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 36px;
+  padding: 0 14px; border-radius: 9px; border: 0; background: var(--acento-forte); color: #ffffff;
+  font-size: var(--fs-14); font-weight: 600; white-space: nowrap; cursor: pointer;
 }
-.tr-cel-acao:active { transform: scale(.97); }
+.tr-cel-acao:active { background: var(--acento-forte); }
+.tr-cel-acao.sec { background: var(--sup2); color: var(--txt); }
 
-/* Mapa muscular SVG */
+/* ---------- Mapa Anatômico Realista (Hevy Print 2) ---------- */
 .tr-mapa-card {
-  background: var(--sup); border: 1px solid var(--borda); border-radius: 18px; padding: 14px;
+  background: #000000; border: 1px solid var(--borda); border-radius: 16px;
+  padding: 14px 12px 12px;
 }
-.mm-wrap { display: flex; flex-direction: column; gap: 10px; }
-.mm-par { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: start; }
-.mm-fig { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; }
-.mm-fig figcaption { font-size: var(--fs-12); font-weight: 600; color: var(--txt2); }
-.mm-svg { width: 100%; max-width: 190px; height: auto; display: block; }
-.mm-base ellipse, .mm-base rect { fill: var(--sup2); stroke: var(--borda); stroke-width: 1; }
-.mm-reg {
-  stroke-width: 1.15; stroke-linejoin: round; cursor: pointer;
-  transition: opacity .15s var(--ease-out);
-}
-.mm-reg:hover, .mm-reg:focus-visible { opacity: .82; outline: 2px solid var(--salvia-ink); outline-offset: 2px; stroke-width: 2; }
-.mm-legenda {
-  display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 14px;
-  font-size: var(--fs-12); color: var(--txt2); padding-top: 2px;
-}
-.mm-legenda span { display: inline-flex; align-items: center; gap: 5px; }
-.mm-legenda .sw { width: 11px; height: 11px; border-radius: 3px; display: inline-block; border: 1px solid transparent; }
-.mm-legenda .sw.fresco { background: var(--salvia-mid); border-color: var(--salvia-ink); }
-.mm-legenda .sw.recuperando { background: var(--pessego-mid); border-color: var(--pessego-ink); }
-.mm-legenda .sw.fadigado { background: var(--cereja-mid); border-color: var(--cereja-ink); }
-.mm-legenda .sw.baixo { background: var(--pedra-bg); border-color: var(--pedra-ink); border-style: dashed; }
+:root:not([data-tema="escuro"]) .tr-mapa-card { background: #090b0f; border-color: #1e2430; }
+@media (prefers-color-scheme: dark) { :root:not([data-tema="claro"]) .tr-mapa-card { background: #000000; border-color: var(--borda); } }
+.tr-mapa-card h2 { color: #ffffff; }
+.tr-mapa-card .mudo { color: #8e8e93; }
 
-/* Radar de musculatura negligenciada */
-.tr-radar {
-  background: var(--manteiga-bg); color: var(--manteiga-ink);
-  border-radius: 16px; padding: 14px; display: flex; flex-direction: column; gap: 10px;
+.mm-wrap { display: flex; flex-direction: column; gap: 8px; }
+.mm-stage {
+  position: relative; width: 100%; max-width: 440px; margin: 0 auto;
+  background: #000000; border-radius: 10px; overflow: hidden;
+  aspect-ratio: 900 / 783;
 }
-.tr-radar-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.tr-radar-top b { font-size: var(--fs-16); line-height: 1.25; }
+.mm-img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; user-select: none; }
+.mm-overlay {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  mix-blend-mode: screen;
+}
+.mm-reg { cursor: pointer; transition: opacity .15s ease; }
+.mm-reg:hover, .mm-reg:focus-visible { opacity: .88; outline: none; stroke: #ffffff; stroke-width: 3; }
+.mm-lados {
+  display: grid; grid-template-columns: 1fr 1fr; text-align: center;
+  max-width: 440px; width: 100%; margin: -4px auto 0;
+  font-size: 12px; font-weight: 600; color: #8e8e93; letter-spacing: .04em; text-transform: uppercase;
+}
+.mm-legenda {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 14px;
+  font-size: 12px; color: #a1a1aa; padding-top: 2px;
+}
+.mm-legenda span { display: inline-flex; align-items: center; gap: 6px; }
+.mm-legenda .sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.mm-legenda .sw.ativo { background: #1a8cff; }
+.mm-legenda .sw.sec { background: #38bdf8; }
+.mm-legenda .sw.recuperando { background: #f59e0b; }
+.mm-legenda .sw.fadigado { background: #ef4444; }
+.mm-legenda .sw.neutro { background: #52525b; }
+
+/* Mini mapa na faixa de métricas da sessão ativa */
+.mm-mini-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; border: 0; padding: 2px 4px; border-radius: 8px;
+  cursor: pointer; flex: none;
+}
+.mm-mini-btn:active { background: var(--sup2); }
+.mm-mini {
+  position: relative; display: block; width: 52px; height: 45px;
+  background: #000000; border-radius: 6px; overflow: hidden;
+}
+.mm-mini img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.mm-mini svg { position: absolute; inset: 0; width: 100%; height: 100%; mix-blend-mode: screen; }
+
+/* Lista "Músculo | Recuperação / Séries" (Hevy Print 2) */
+.hv-musc-cab {
+  display: flex; justify-content: space-between; font-size: 13px; font-weight: 500;
+  color: var(--txt2); padding: 10px 14px 6px; border-bottom: 1px solid var(--borda);
+}
+.hv-musc-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 14px; border-bottom: 1px solid var(--borda); font-size: 15px;
+}
+.hv-musc-row:last-child { border-bottom: 0; }
+.hv-musc-row b { font-weight: 600; color: var(--txt); }
+.hv-musc-val { font-variant-numeric: tabular-nums; display: flex; align-items: center; gap: 8px; color: var(--txt2); font-size: 14px; }
+.hv-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.hv-dot.fresco { background: var(--acento); }
+.hv-dot.recuperando { background: var(--alerta); }
+.hv-dot.fadigado { background: var(--perigo); }
+
+/* Pílulas / Badges */
 .tr-radar-lista { display: flex; flex-wrap: wrap; gap: 6px; }
 .tr-pilula {
-  display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 0 11px;
-  border-radius: 999px; border: 0; font-size: var(--fs-12); font-weight: 600;
-  background: color-mix(in srgb, var(--sup) 78%, transparent); color: var(--txt); cursor: pointer;
+  display: inline-flex; align-items: center; gap: 5px; min-height: 34px; padding: 0 12px;
+  border-radius: 999px; border: 1px solid var(--borda); font-size: var(--fs-13); font-weight: 600;
+  background: var(--sup2); color: var(--txt); cursor: pointer;
 }
-.tr-pilula.salvia { background: var(--salvia-bg); color: var(--salvia-ink); }
-.tr-pilula.pessego { background: var(--pessego-bg); color: var(--pessego-ink); }
-.tr-pilula.cereja { background: var(--cereja-bg); color: var(--cereja-ink); }
-.tr-pilula.pedra { background: var(--pedra-bg); color: var(--pedra-ink); }
-.tr-pilula.ativa { background: var(--btn-forte-bg); color: var(--btn-forte-ink); }
+.tr-pilula.salvia, .tr-pilula.azul { background: var(--acento-suave); border-color: transparent; color: var(--acento); }
+.tr-pilula.ativa { background: var(--acento-forte); border-color: transparent; color: #ffffff; }
+.tr-pilula.pedra { background: var(--sup2); border-color: var(--borda); color: var(--txt2); }
 
-/* Sessão ativa (estilo Hevy limpo + Kit UI v3) */
-.tr-ativa-bar {
+/* ---------- Sessão Ativa (Hevy Print 1) ---------- */
+.hv-topo-sessao {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+}
+.hv-topo-timer {
+  font-size: 1.05rem; font-weight: 600; color: var(--acento); font-variant-numeric: tabular-nums;
+  flex: 1; text-align: left; white-space: nowrap;
+}
+.hv-metricas {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  background: var(--sup); border: 1px solid var(--borda); border-radius: 16px; padding: 12px 14px;
+  padding: 10px 2px 12px; border-bottom: 1px solid var(--borda);
+  margin: -4px 0 4px;
 }
-.tr-ativa-stats { display: flex; gap: 16px; font-variant-numeric: tabular-nums; }
-.tr-ativa-stats div b { display: block; font-size: 1.05rem; line-height: 1.15; }
-.tr-ativa-stats div span { font-size: var(--fs-12); color: var(--txt2); }
+.hv-met-item { display: flex; flex-direction: column; gap: 2px; font-variant-numeric: tabular-nums; }
+.hv-met-item span { font-size: 12px; color: var(--txt2); }
+.hv-met-item b { font-size: 1rem; font-weight: 600; color: var(--txt); }
+.hv-met-item.dur b { color: var(--acento); }
 
-.tr-ex {
-  background: var(--sup); border: 1px solid var(--borda); border-radius: 16px; padding: 14px;
+/* Card de exercício ativo limpo (Hevy Print 1) */
+.hv-ex {
+  padding: 12px 0 18px; border-bottom: 1px solid var(--borda);
   display: flex; flex-direction: column; gap: 10px;
 }
-.tr-ex-h { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
-.tr-ex-h b { font-size: 1.02rem; line-height: 1.25; }
-.tr-ex-acoes { display: flex; gap: 4px; flex: none; }
-.tr-ex-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.hv-ex.ss-A { border-left: 3px solid #1a8cff; padding-left: 12px; }
+.hv-ex.ss-B { border-left: 3px solid #f59e0b; padding-left: 12px; }
+.hv-ex.ss-C { border-left: 3px solid #a855f7; padding-left: 12px; }
+
+.hv-ex-h { display: flex; align-items: center; gap: 12px; }
+.hv-ex-ava {
+  width: 42px; height: 42px; border-radius: 50%; flex: none;
+  background: var(--sup2); color: var(--txt); border: 1px solid var(--borda);
+  display: grid; place-items: center; font-weight: 700; font-size: 14px;
+}
+.hv-ex-tit {
+  flex: 1; min-width: 0; background: none; border: 0; padding: 0; text-align: left;
+  color: var(--acento); font-size: 1.06rem; font-weight: 600; cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.hv-ex-tit:active { opacity: .75; }
+.hv-ex-more {
+  width: 38px; height: 38px; border: 0; border-radius: 10px; background: none; color: var(--txt2);
+  display: grid; place-items: center; cursor: pointer; flex: none;
+}
+.hv-ex-more:active { background: var(--sup2); }
+
+.hv-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+.hv-pill {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px;
+  border-radius: 10px; border: 1px solid var(--borda); background: var(--sup);
+  color: var(--txt); font-size: 13px; font-weight: 500; cursor: pointer;
+}
+.hv-pill svg { color: var(--txt2); width: 15px; height: 15px; }
+.hv-pill.dest { border-color: transparent; background: var(--acento-suave); color: var(--acento); font-weight: 600; }
+
+.tp-nota-fixa {
+  font-size: 13px; color: var(--txt2); background: var(--sup);
+  border-left: 3px solid var(--acento); padding: 7px 10px; border-radius: 6px;
+}
 .tr-ex-sug {
-  font-size: var(--fs-13); color: var(--salvia-ink); background: var(--salvia-bg);
-  padding: 7px 10px; border-radius: 10px; line-height: 1.3;
+  font-size: 12px; color: var(--acento); display: flex; align-items: center; gap: 6px;
+  padding: 2px 0;
 }
-.tr-ex-ult { font-size: var(--fs-12); color: var(--txt2); }
 
-/* Grade de séries */
-.tr-series { display: flex; flex-direction: column; gap: 6px; }
-.tr-ser-cab, .tr-ser {
-  display: grid; grid-template-columns: 44px 1fr 1fr 56px 44px; gap: 6px; align-items: center;
+/* Tabela SÉRIE | ANTERIOR | KG | REPS | ✓ (Hevy Print 1) */
+.hv-table { display: flex; flex-direction: column; gap: 6px; }
+.hv-cab, .hv-row {
+  display: grid; grid-template-columns: 38px 1fr 68px 64px 40px; gap: 6px; align-items: center;
 }
-.tr-ser-cab { font-size: var(--fs-12); color: var(--txt2); font-weight: 600; text-align: center; padding: 0 2px; }
-.tr-ser {
-  padding: 3px 0; border-radius: 10px;
-  transition: background-color .15s var(--ease-out);
+.hv-cab {
+  font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--txt2); text-align: center; padding: 2px 6px;
 }
-.tr-ser.feita { background: color-mix(in srgb, var(--salvia-bg) 55%, transparent); }
-.tr-ser-tipo {
-  min-height: 44px; width: 44px; border-radius: 10px; border: 0; background: var(--sup2);
-  color: var(--txt); font-weight: 700; font-size: var(--fs-14); cursor: pointer;
+.hv-cab span:nth-child(2) { text-align: left; padding-left: 4px; }
+.hv-row {
+  padding: 4px 6px; border-radius: 10px;
+  transition: background-color var(--dur-c) var(--curva);
 }
-.tr-ser-tipo.aquec { background: var(--manteiga-bg); color: var(--manteiga-ink); }
-.tr-ser-tipo.falha { background: var(--cereja-bg); color: var(--cereja-ink); }
-.tr-ser-tipo.drop { background: var(--pessego-bg); color: var(--pessego-ink); }
-.tr-inp {
-  width: 100%; min-height: 44px; border: 1px solid var(--borda); border-radius: 10px;
-  background: var(--bg); color: var(--txt); text-align: center; font-size: 1rem; font-weight: 600;
-  font-variant-numeric: tabular-nums; padding: 0 4px;
+.hv-row.feita { background: var(--ok-suave); }
+.hv-set-btn {
+  width: 34px; height: 34px; margin: 0 auto; border-radius: 8px; border: 0;
+  background: var(--sup2); color: var(--txt); font-weight: 700; font-size: 14px; cursor: pointer;
 }
-.tr-inp:focus { outline: 2px solid var(--salvia-mid); outline-offset: 0; border-color: var(--salvia-ink); background: var(--sup); }
-.tr-chk {
-  width: 44px; height: 44px; border-radius: 10px; border: 1.5px solid var(--borda);
-  background: var(--sup); color: var(--txt2); display: grid; place-items: center; cursor: pointer;
-  transition: background-color .12s var(--ease-out), transform .12s var(--ease-out);
+.hv-set-btn.aquec { color: var(--alerta); }
+.hv-set-btn.falha { color: var(--perigo); }
+.hv-set-btn.drop { color: var(--acento); }
+.hv-prev {
+  font-size: 13px; color: var(--txt2); font-variant-numeric: tabular-nums;
+  padding-left: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.tr-chk:active { transform: scale(.94); }
-.tr-chk.on { background: var(--btn-forte-bg); border-color: var(--btn-forte-bg); color: var(--btn-forte-ink); }
+.hv-inp {
+  width: 100%; min-height: 38px; border: 1px solid var(--borda); border-radius: 8px;
+  background: transparent; color: var(--txt); text-align: center;
+  font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; padding: 0 2px;
+}
+.hv-inp:focus { outline: none; border-color: var(--acento); background: var(--sup); }
+.hv-chk {
+  width: 36px; height: 36px; margin: 0 auto; border-radius: 8px; border: 0;
+  background: var(--sup2); color: var(--txt2); display: grid; place-items: center; cursor: pointer;
+  transition: background-color var(--dur-c) var(--curva), color var(--dur-c) var(--curva), transform var(--dur-c) var(--curva);
+}
+.hv-chk:active { transform: scale(.92); }
+.hv-chk.on { background: var(--ok); color: #ffffff; }
 
-.tr-ex-rodape { display: flex; gap: 8px; flex-wrap: wrap; }
-.tr-btn-peq {
-  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-  min-height: 40px; padding: 0 12px; border-radius: 10px; border: 0;
-  background: var(--sup2); color: var(--txt); font-size: var(--fs-13); font-weight: 600; cursor: pointer;
-  transition: transform .12s var(--ease-out);
+.hv-add-set {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  width: 100%; min-height: 44px; border: 0; border-radius: 10px;
+  background: var(--sup2); color: var(--txt); font-size: 15px; font-weight: 600; cursor: pointer;
 }
-.tr-btn-peq:active { transform: scale(.97); }
-.tr-btn-peq.ico-so { width: 40px; padding: 0; }
-.tr-btn-peq.perigo { background: var(--cereja-bg); color: var(--cereja-ink); }
+.hv-add-set:active { opacity: .8; }
 
-/* Barra fixa do timer de descanso */
+/* ---------- Barra flutuante do timer de descanso ---------- */
 .tr-timer {
   position: fixed; left: 12px; right: 12px; bottom: calc(var(--nav-h) + 10px + env(safe-area-inset-bottom));
   z-index: 9; max-width: 696px; margin: 0 auto;
   display: flex; align-items: center; gap: 8px; padding: 8px 12px;
-  border-radius: 16px; background: var(--salvia-bg); color: var(--salvia-ink);
-  border: 1px solid color-mix(in srgb, var(--salvia-ink) 20%, transparent);
-  box-shadow: var(--elev-2);
+  border-radius: 14px; background: var(--sup2); color: var(--txt);
+  border: 1px solid var(--acento); box-shadow: var(--elev-2);
 }
-.tr-timer b { font-size: 1.2rem; font-variant-numeric: tabular-nums; min-width: 56px; }
-.tr-timer span { flex: 1; font-size: var(--fs-13); font-weight: 500; }
+.tr-timer svg { color: var(--acento); }
+.tr-timer b { font-size: 1.15rem; font-variant-numeric: tabular-nums; min-width: 54px; color: var(--acento); }
+.tr-timer span { flex: 1; font-size: var(--fs-13); color: var(--txt2); }
 .tr-timer button {
-  min-height: 40px; min-width: 44px; padding: 0 10px; border-radius: 10px; border: 0;
-  background: color-mix(in srgb, var(--sup) 85%, transparent); color: var(--salvia-ink);
-  font-weight: 600; font-size: var(--fs-13); cursor: pointer;
+  min-height: 36px; min-width: 44px; padding: 0 10px; border-radius: 8px; border: 0;
+  background: var(--sup); color: var(--txt); font-weight: 600; font-size: var(--fs-13); cursor: pointer;
+}
+
+/* ---------- Botões gerais, formulários e ferramentas ---------- */
+.tr-btn-largo {
+  display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%;
+  min-height: 46px; border-radius: 10px; border: 0; background: var(--sup2); color: var(--txt);
+  font-size: var(--fs-16); font-weight: 600; cursor: pointer;
+}
+.tr-btn-largo:active { opacity: .85; }
+.tr-btn-largo.forte { background: var(--acento-forte); color: #ffffff; }
+.tr-btn-largo.perigo { background: var(--perigo-suave); color: var(--perigo); }
+
+.tr-btn-peq {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-height: 38px; padding: 0 12px; border-radius: 9px; border: 0;
+  background: var(--sup2); color: var(--txt); font-size: var(--fs-13); font-weight: 600; cursor: pointer;
+}
+.tr-btn-peq.ico-so { width: 38px; padding: 0; }
+.tr-btn-peq.perigo { background: var(--perigo-suave); color: var(--perigo); }
+
+.tr-busca {
+  width: 100%; min-height: 44px; border: 1px solid var(--borda); border-radius: 10px;
+  background: var(--sup2); color: var(--txt); padding: 0 12px; font-size: 16px; margin-bottom: 10px;
+}
+.tr-chips-scroll { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 8px; scrollbar-width: none; }
+.tr-vazio { text-align: center; padding: 20px 14px; color: var(--txt2); font-size: var(--fs-14); }
+.tr-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.tr-campo-linha { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; font-size: var(--fs-13); color: var(--txt2); }
+.tr-campo-linha input, .tr-campo-linha select {
+  min-height: 44px; border: 1px solid var(--borda); border-radius: 10px; background: var(--bg);
+  color: var(--txt); padding: 0 10px; font-size: 16px;
 }
 
 /* Calculadora de anilhas */
 .tr-barra-vis {
   display: flex; align-items: center; justify-content: center; gap: 4px;
-  min-height: 76px; padding: 12px; border-radius: 14px; background: var(--sup2); margin: 10px 0;
+  min-height: 76px; padding: 12px; border-radius: 12px; background: var(--sup2); margin: 10px 0;
 }
-.tr-barra-haste { width: 28px; height: 10px; border-radius: 4px; background: var(--pedra-ink); opacity: .7; }
+.tr-barra-haste { width: 28px; height: 10px; border-radius: 4px; background: var(--txt2); opacity: .7; }
 .tr-anilha {
-  display: grid; place-items: center; border-radius: 5px; font-size: var(--fs-12); font-weight: 700;
-  background: var(--btn-forte-bg); color: var(--btn-forte-ink); min-width: 24px; padding: 0 4px;
+  display: grid; place-items: center; border-radius: 5px; font-size: 12px; font-weight: 700;
+  background: var(--acento-forte); color: #ffffff; min-width: 24px; padding: 0 4px;
 }
 
-/* Barra de volume semanal (MEV / MAV / MRV) */
-.tr-vol-bar {
-  position: relative; height: 10px; border-radius: 999px; background: var(--sup2); overflow: hidden; margin: 6px 0 4px;
-}
-.tr-vol-bar > i { display: block; height: 100%; border-radius: inherit; background: var(--salvia-mid); }
-.tr-vol-bar.baixo > i { background: var(--manteiga-mid); }
-.tr-vol-bar.alto > i { background: var(--cereja-mid); }
+/* Barra de volume semanal */
+.tr-vol-bar { position: relative; height: 8px; border-radius: 999px; background: var(--sup2); overflow: hidden; margin: 6px 0 4px; }
+.tr-vol-bar > i { display: block; height: 100%; border-radius: inherit; background: var(--acento); }
+.tr-vol-bar.baixo > i { background: var(--alerta); }
+.tr-vol-bar.alto > i { background: var(--perigo); }
 
-/* Botão largo suave */
-.tr-btn-largo {
-  display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%;
-  min-height: 48px; border-radius: 14px; border: 0; background: var(--salvia-bg); color: var(--salvia-ink);
-  font-size: var(--fs-16); font-weight: 600; cursor: pointer; transition: transform .12s var(--ease-out);
+/* Resumo (folha conclusão / submusculo) */
+.tr-resumo {
+  display: grid; grid-template-columns: 1.25fr 1fr 1fr; gap: 8px;
+  background: var(--sup); border: 1px solid var(--borda); border-radius: 14px; padding: 14px 16px;
 }
-.tr-btn-largo:active { transform: scale(.97); }
-.tr-btn-largo.forte { background: var(--btn-forte-bg); color: var(--btn-forte-ink); }
-.tr-btn-largo.perigo { background: var(--cereja-bg); color: var(--cereja-ink); }
+.tr-resumo-p b { font-size: 1.55rem; line-height: 1.05; color: var(--txt); display: block; font-variant-numeric: tabular-nums; }
+.tr-resumo-p span, .tr-resumo-s span { font-size: 12px; color: var(--txt2); }
+.tr-resumo-s { border-left: 1px solid var(--borda); padding-left: 12px; }
+.tr-resumo-s b { font-size: 1.08rem; color: var(--txt); display: block; font-variant-numeric: tabular-nums; }
 
-.tr-busca {
-  width: 100%; min-height: 44px; border: 1px solid var(--borda); border-radius: 12px;
-  background: var(--sup2); color: var(--txt); padding: 0 12px; font-size: 1rem; margin-bottom: 10px;
+/* Radar compacto de prioridades */
+.tr-radar {
+  background: var(--sup); border: 1px solid var(--borda); border-left: 3px solid var(--alerta);
+  border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 8px;
 }
-.tr-chips-scroll { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 8px; scrollbar-width: none; }
-.tr-vazio {
-  text-align: center; padding: 20px 14px; color: var(--txt2); font-size: var(--fs-14);
-}
-.tr-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.tr-campo-linha { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; font-size: var(--fs-13); color: var(--txt2); }
-.tr-campo-linha input, .tr-campo-linha select {
-  min-height: 44px; border: 1px solid var(--borda); border-radius: 10px; background: var(--bg);
-  color: var(--txt); padding: 0 10px; font-size: 1rem;
-}
-@media (max-width: 400px) {
-  .tr-ser-cab, .tr-ser { grid-template-columns: 40px 1fr 1fr 48px 44px; gap: 4px; }
-  .tr-ser-tipo { width: 40px; }
-  .tr-resumo { grid-template-columns: 1fr 1fr; }
-  .tr-resumo-p { grid-column: 1 / -1; }
-  .tr-resumo-s { border-left: 0; padding-left: 0; border-top: .5px solid color-mix(in srgb, var(--salvia-ink) 20%, transparent); padding-top: 8px; }
-}
+.tr-radar-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tr-radar-top b { font-size: 1rem; color: var(--txt); }
 
-/* ---------- Recursos PRO (Hevy Pro, RP Hypertrophy, Strength Score, Consistência) ---------- */
+/* ---------- Recursos PRO (Mesociclo RP, Strength Score, Consistência, Feedback RP) ---------- */
 .tp-card {
-  background: var(--sup); border: 1px solid var(--borda); border-radius: 18px; padding: 14px;
+  background: var(--sup); border: 1px solid var(--borda); border-radius: 14px; padding: 14px;
   display: flex; flex-direction: column; gap: 10px;
 }
 .tp-card-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.tp-card-h h2 { font-size: 1.02rem; margin: 0; color: var(--txt); }
+.tp-card-h h2 { font-size: 1rem; font-weight: 700; margin: 0; color: var(--txt); }
 .tp-badge {
   display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 0 9px;
-  border-radius: 999px; font-size: var(--fs-12); font-weight: 700;
-  background: var(--tp-accent-soft); color: var(--tp-accent); white-space: nowrap;
+  border-radius: 999px; font-size: 12px; font-weight: 700;
+  background: var(--acento-suave); color: var(--acento); white-space: nowrap;
 }
-.tp-badge.ok { background: var(--tp-ok-soft); color: var(--tp-ok); }
-.tp-badge.warn { background: var(--tp-warn-soft); color: var(--tp-warn); }
+.tp-badge.ok { background: var(--ok-suave); color: var(--ok); }
+.tp-badge.warn { background: var(--alerta-suave); color: var(--alerta); }
 
-/* Mesociclo RP */
-.tp-meso-sems { display: grid; grid-template-columns: repeat(auto-fit, minmax(36px, 1fr)); gap: 5px; }
-.tp-sem {
-  text-align: center; padding: 6px 2px; border-radius: 8px; font-size: var(--fs-12); font-weight: 700;
-  background: var(--sup2); color: var(--txt2);
-}
-.tp-sem.passada { background: var(--tp-ok-soft); color: var(--tp-ok); }
-.tp-sem.atual { background: var(--tp-accent); color: var(--tp-accent-ink); }
-.tp-sem.deload.atual { background: var(--tp-warn); color: var(--tp-warn-ink); }
+.tp-meso-sems { display: grid; grid-template-columns: repeat(auto-fit, minmax(38px, 1fr)); gap: 5px; }
+.tp-sem { text-align: center; padding: 6px 2px; border-radius: 8px; font-size: 12px; font-weight: 700; background: var(--sup2); color: var(--txt2); }
+.tp-sem.passada { background: var(--ok-suave); color: var(--ok); }
+.tp-sem.atual { background: var(--acento); color: var(--acento-txt); }
+.tp-sem.deload.atual { background: var(--alerta); color: #ffffff; }
+@media (prefers-color-scheme: dark) { :root:not([data-tema="claro"]) .tp-sem.deload.atual { color: #000000; } }
+:root[data-tema="escuro"] .tp-sem.deload.atual { color: #000000; }
 
-/* Strength Score */
 .tp-score-topo { display: flex; align-items: center; gap: 14px; }
 .tp-score-anel {
-  width: 60px; height: 60px; border-radius: 50%; flex: none; display: grid; place-items: center;
-  background: conic-gradient(var(--tp-accent) calc(var(--p, 0) * 1%), var(--sup2) 0);
-  position: relative;
+  width: 58px; height: 58px; border-radius: 50%; flex: none; display: grid; place-items: center;
+  background: conic-gradient(var(--acento) calc(var(--p, 0) * 1%), var(--sup2) 0); position: relative;
 }
 .tp-score-anel::after { content: ""; position: absolute; inset: 6px; border-radius: 50%; background: var(--sup); }
-.tp-score-anel b { position: relative; z-index: 1; font-size: 1.05rem; font-variant-numeric: tabular-nums; color: var(--txt); }
+.tp-score-anel b { position: relative; z-index: 1; font-size: 1.02rem; font-variant-numeric: tabular-nums; color: var(--txt); }
 .tp-lift { display: flex; flex-direction: column; gap: 3px; }
-.tp-lift-top { display: flex; justify-content: space-between; font-size: var(--fs-13); gap: 8px; }
+.tp-lift-top { display: flex; justify-content: space-between; font-size: 13px; gap: 8px; }
 .tp-lift-top span { color: var(--txt2); font-variant-numeric: tabular-nums; }
-.tp-lift-bar { height: 7px; border-radius: 999px; background: var(--sup2); overflow: hidden; }
-.tp-lift-bar > i { display: block; height: 100%; border-radius: inherit; background: var(--tp-accent); }
+.tp-lift-bar { height: 6px; border-radius: 999px; background: var(--sup2); overflow: hidden; }
+.tp-lift-bar > i { display: block; height: 100%; border-radius: inherit; background: var(--acento); }
 
-/* Heatmap de consistência (12 semanas) */
 .tp-heat { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 4px; max-width: 340px; }
 .tp-heat-col { display: grid; grid-template-rows: repeat(7, minmax(0, 1fr)); gap: 4px; }
-.tp-heat-cel {
-  aspect-ratio: 1 / 1; border-radius: 4px; background: var(--sup2);
-}
-.tp-heat-cel.n1 { background: color-mix(in srgb, var(--tp-ok) 45%, var(--sup2)); }
-.tp-heat-cel.n2 { background: var(--tp-ok); }
+.tp-heat-cel { aspect-ratio: 1 / 1; border-radius: 4px; background: var(--sup2); }
+.tp-heat-cel.n1 { background: color-mix(in srgb, var(--acento) 48%, var(--sup2)); }
+.tp-heat-cel.n2 { background: var(--acento); }
 
-/* Superséries (barra lateral colorida estilo Hevy Pro) */
-.tr-ex.ss-A { border-left: 4px solid var(--tp-ss-a); }
-.tr-ex.ss-B { border-left: 4px solid var(--tp-ss-b); }
-.tr-ex.ss-C { border-left: 4px solid var(--tp-ss-c); }
-.tp-ss-btn {
-  min-width: 36px; height: 40px; padding: 0 8px; border-radius: 10px; border: 0;
-  background: var(--sup2); color: var(--txt2); font-size: var(--fs-12); font-weight: 700; cursor: pointer;
-}
-.tp-ss-btn.ss-A { background: color-mix(in srgb, var(--tp-ss-a) 20%, transparent); color: var(--tp-ss-a); }
-.tp-ss-btn.ss-B { background: color-mix(in srgb, var(--tp-ss-b) 22%, transparent); color: var(--tp-ss-b); }
-.tp-ss-btn.ss-C { background: color-mix(in srgb, var(--tp-ss-c) 22%, transparent); color: var(--tp-ss-c); }
-
-/* Nota fixada do exercício */
-.tp-nota-fixa {
-  font-size: var(--fs-13); color: var(--txt); background: var(--sup2);
-  border-left: 3px solid var(--tp-accent); padding: 6px 10px; border-radius: 6px;
-}
-
-/* Gráfico SVG de evolução */
-.tp-chart { width: 100%; height: auto; display: block; margin: 8px 0; }
-
-/* Feedback RP pós-exercício */
-.tp-rp-row { display: grid; grid-template-columns: 82px repeat(3, minmax(0, 1fr)); gap: 6px; align-items: center; margin-bottom: 8px; font-size: var(--fs-13); }
+.tp-chart { width: 100%; height: auto; display: block; margin: 6px 0; }
+.tp-rp-row { display: grid; grid-template-columns: 82px repeat(3, minmax(0, 1fr)); gap: 6px; align-items: center; margin-bottom: 8px; font-size: 13px; }
 .tp-rp-row button {
   min-height: 36px; border: 1px solid var(--borda); border-radius: 8px; background: var(--sup2);
-  color: var(--txt); font-size: var(--fs-12); font-weight: 600; cursor: pointer;
+  color: var(--txt); font-size: 12px; font-weight: 600; cursor: pointer;
 }
-.tp-rp-row button[aria-pressed="true"] { background: var(--tp-accent); border-color: var(--tp-accent); color: var(--tp-accent-ink); }
-.tp-rp-res { font-size: var(--fs-13); padding: 8px 10px; border-radius: 10px; background: var(--sup2); color: var(--txt); margin-top: 4px; }
-.tp-rp-res.aumentar { background: var(--tp-ok-soft); color: var(--tp-ok); }
-.tp-rp-res.reduzir, .tp-rp-res.proteger { background: var(--tp-warn-soft); color: var(--tp-warn); }
+.tp-rp-row button[aria-pressed="true"] { background: var(--acento); border-color: var(--acento); color: var(--acento-txt); }
+.tp-rp-res { font-size: 13px; padding: 8px 10px; border-radius: 10px; background: var(--sup2); color: var(--txt); margin-top: 4px; }
+.tp-rp-res.aumentar { background: var(--ok-suave); color: var(--ok); }
+.tp-rp-res.reduzir, .tp-rp-res.proteger { background: var(--alerta-suave); color: var(--alerta); }
+.tp-chart-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.tp-chart-pills button {
+  min-height: 34px; padding: 0 13px; border-radius: 999px; border: 0;
+  background: var(--sup2); color: var(--txt); font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.tp-chart-pills button[aria-selected="true"] { background: var(--acento-forte); color: #ffffff; }
+
+@media (max-width: 390px) {
+  .hv-cab, .hv-row { grid-template-columns: 32px 1fr 58px 54px 36px; gap: 4px; }
+  .hv-prev { font-size: 12px; }
+}

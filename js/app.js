@@ -13,6 +13,7 @@ const ROTAS = {
   diario: () => import('./views/diario.js'),
   nutri: () => import('./views/nutri.js'),
   treino: () => import('./views/treino.js'),
+  corpo: () => import('./views/corpo.js'),
   adicionar: () => import('./views/adicionar.js'),
   registros: () => import('./views/registros.js'),
   progresso: () => import('./views/progresso.js'),
@@ -24,7 +25,11 @@ const ROTAS = {
   compartilhado: () => import('./views/compartilhado.js'),
   plano: () => import('./views/plano.js'),
 };
-const ABA_DA_ROTA = { metas: 'config', perfil: 'config', importar: 'config', receita: 'diario', compartilhado: 'diario', plano: 'diario', adicionar: 'diario', nutri: 'diario' };
+const ABA_DA_ROTA = {
+  metas: 'config', perfil: 'config', importar: 'config',
+  receita: 'diario', compartilhado: 'diario', plano: 'diario', adicionar: 'diario',
+  registros: 'corpo', progresso: 'corpo',
+};
 
 // ---------- Tema ----------
 export function aplicarTema(tema) {

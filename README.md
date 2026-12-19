@@ -1,4 +1,4 @@
-# Calorias e Macros
+# Dieta — Calorias, Nutrição e Treino
 
 App pessoal (PWA) para registrar alimentação, metas, peso, água e composição corporal. Funciona offline, sem conta e sem custo. Os dados ficam no celular (e, se você quiser, num backup no seu Google Drive).
 

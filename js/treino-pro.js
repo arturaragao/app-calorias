@@ -134,9 +134,9 @@ export function graficoExercicioSVG(pontos = [], campo = 'melhor1RM', unidade = 
   return `<svg class="tp-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Evolução de ${campoSeg}: atual ${atual} ${unSeg}, pico ${pico} ${unSeg}">
     <line x1="${padX}" y1="${padT}" x2="${W - padX}" y2="${padT}" stroke="var(--borda)" stroke-dasharray="3 3"/>
     <line x1="${padX}" y1="${padT + uh}" x2="${W - padX}" y2="${padT + uh}" stroke="var(--borda)"/>
-    <path d="${dArea}" fill="var(--tp-accent-soft)" opacity=".65"/>
-    <path d="${dLinha}" fill="none" stroke="var(--tp-accent)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
-    ${coords.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3.5" fill="var(--sup)" stroke="var(--tp-accent)" stroke-width="2"/>`).join('')}
+    <path d="${dArea}" fill="var(--acento-suave)" opacity=".55"/>
+    <path d="${dLinha}" fill="none" stroke="var(--acento)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+    ${coords.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3.5" fill="var(--sup)" stroke="var(--acento)" stroke-width="2"/>`).join('')}
     <text x="${padX}" y="${H - 8}" fill="var(--txt2)" font-size="10">${escSvg(fmtDt(pontos[0].data))}</text>
     <text x="${W - padX}" y="${H - 8}" text-anchor="end" fill="var(--txt2)" font-size="10">${escSvg(fmtDt(pontos.at(-1).data))}</text>
     <text x="${padX}" y="12" fill="var(--txt2)" font-size="10">Pico: ${pico} ${unSeg}</text>

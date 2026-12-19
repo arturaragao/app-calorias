@@ -68,10 +68,7 @@ export async function render(tela) {
 }
 
 async function desenhar() {
-  topo(`<button type="button" class="ico" data-voltar-diario aria-label="Voltar ao Diário">${ic('chevron-left')}</button>
-    <h1 class="esq" style="padding-left:0">Nutrição e Despensa</h1>`);
-  const tp = $('#topo');
-  if (tp) tp.onclick = (e) => { if (e.target.closest('[data-voltar-diario]')) location.hash = '#diario'; };
+  topo('<h1 class="esq">Nutrição</h1>');
 
   let corpo = '';
   if (abaAtual === 'despensa') corpo = renderDespensa();
@@ -80,7 +77,7 @@ async function desenhar() {
   else corpo = renderCompras();
 
   telaEl.innerHTML = `<div class="nt-wrap">
-    <div class="nt-tabs" role="tablist" aria-label="Seções de Nutrição">
+    <div class="subtabs" role="tablist" aria-label="Seções de Nutrição">
       ${ABAS.map(([id, rot]) => `<button type="button" role="tab" data-aba="${id}" aria-selected="${abaAtual === id}">${rot}</button>`).join('')}
     </div>
     ${corpo}
@@ -213,9 +210,9 @@ function renderSaude() {
   }
   const fmtMicro = (v) => fmtNum(v >= 100 ? Math.round(v) : v >= 10 ? Math.round(v * 10) / 10 : Math.round(v * 100) / 100);
   return `
-    <div class="nt-tabs" style="grid-template-columns:1fr 1fr" role="group" aria-label="Período da análise">
-      <button type="button" data-per="7" aria-selected="${periodoSaude === 7}">Últimos 7 dias</button>
-      <button type="button" data-per="30" aria-selected="${periodoSaude === 30}">Últimos 30 dias</button>
+    <div class="seg" role="group" aria-label="Período da análise" style="margin-bottom:0">
+      <button type="button" data-per="7" aria-pressed="${periodoSaude === 7}">Últimos 7 dias</button>
+      <button type="button" data-per="30" aria-pressed="${periodoSaude === 30}">Últimos 30 dias</button>
     </div>
 
     <div class="nt-hero">
@@ -228,7 +225,7 @@ function renderSaude() {
       </div>
     </div>
 
-    ${iaNutriCache ? `<section class="nt-dicas" style="background:var(--lavanda-bg);color:var(--lavanda-ink)">
+    ${iaNutriCache ? `<section class="nt-dicas">
       <b>Parecer da IA (${periodoSaude} dias)</b>
       <p>${esc(iaNutriCache.resumo)}</p>
       ${iaNutriCache.pontosFortes.length ? `<p><b>Pontos fortes:</b> ${iaNutriCache.pontosFortes.map(esc).join(' · ')}</p>` : ''}
@@ -445,7 +442,7 @@ function folhaItemDespensa(existente) {
     const box = $('#dp-sugs', p);
     if (q.length < 2 || !indiceAlim.length) { box.innerHTML = ''; return; }
     const hits = buscar(indiceAlim, q).slice(0, 4);
-    box.innerHTML = hits.map((f) => `<button type="button" class="tr-pilula salvia" data-fid="${esc(f.id)}">${esc(f.nome.split(',')[0])}</button>`).join('');
+    box.innerHTML = hits.map((f) => `<button type="button" class="tr-pilula azul" data-fid="${esc(f.id)}">${esc(f.nome.split(',')[0])}</button>`).join('');
     box.querySelectorAll('[data-fid]').forEach((b) => {
       b.onclick = () => {
         const f = baseAlim.find((x) => x.id === b.dataset.fid);

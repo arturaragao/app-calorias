@@ -1,22 +1,23 @@
-/* app.css — mobile-first. Tema escuro verde/preto; claro verde/branco com verdes pastéis.
-   Cores só por variáveis (contraste AA conferido para texto sobre --sup e --bg).
-   Sistema de design 2.0: tokens e componentes documentados em DESIGN.md. */
+/* app.css — mobile-first. Tema Hevy OLED: escuro preto puro com azul elétrico; claro branco nítido.
+   Cores só por variáveis (contraste AA conferido para texto sobre --sup e --bg). */
 
 /* ---------- Tokens de tema ---------- */
 :root {
-  --bg: #f3f6f2; --sup: #ffffff; --sup2: #e9efe7; --sup3: #f7faf6; --borda: #dbe5d8;
-  --txt: #18211b; --txt2: #526157; --acento: #3d5e3a; --acento-forte: #2d492b; --acento-txt: #ffffff; --acento-suave: #dce8d8;
-  --alerta: #8a5a14; --perigo: #8e2f3c;
-  --prot: #4a7c62; --carb: #c9a84c; --gord: #c87d55; --agua: #4a74a8; --anel-fundo: #e2ebe0;
-  --agua-forte: color-mix(in srgb, var(--agua) 78%, #000);   /* fundo de texto claro (calendário) com contraste AA */
-  /* elevação: 1 = cartão, 2 = elemento flutuante (+, chips ativos), 3 = folha, aviso, diálogo */
-  --elev-1: 0 1px 2px rgb(17 40 26 / .05), 0 4px 14px rgb(17 40 26 / .05);
-  --elev-2: 0 2px 6px rgb(17 40 26 / .08), 0 8px 20px rgb(17 40 26 / .10);
-  --elev-3: 0 8px 28px rgb(17 40 26 / .18);
+  --bg: #f4f5f7; --sup: #ffffff; --sup2: #eef0f4; --sup3: #f8f9fb; --borda: #e2e8f0;
+  --txt: #0f172a; --txt2: #475569; --acento: #0066dc; --acento-forte: #0052b3; --acento-txt: #ffffff; --acento-suave: #e6f0ff;
+  --ok: #15803d; --ok-suave: #dcfce7;
+  --alerta: #a15203; --alerta-suave: #fef3c7;
+  --perigo: #b91c1c; --perigo-suave: #fee2e2;
+  --prot: #16a34a; --carb: #d97706; --gord: #ea580c; --agua: #0284c7; --anel-fundo: #e2e8f0;
+  --agua-forte: #0369a1;
+  /* elevação: 1 = cartão, 2 = elemento flutuante, 3 = folha, aviso, diálogo */
+  --elev-1: 0 1px 2px rgb(15 23 42 / .04), 0 2px 8px rgb(15 23 42 / .04);
+  --elev-2: 0 2px 8px rgb(15 23 42 / .07), 0 6px 18px rgb(15 23 42 / .08);
+  --elev-3: 0 10px 30px rgb(15 23 42 / .16);
   --sombra: var(--elev-1); --sombra-alta: var(--elev-3);
   /* aviso (toast): superfície invertida no claro */
-  --sup-alto: var(--sup);   /* diálogo: no escuro sobe um tom */
-  --aviso-bg: #1c2a22; --aviso-txt: #e8f1eb; --aviso-acao: #8fdcaa; --aviso-borda: transparent;
+  --sup-alto: #ffffff;
+  --aviso-bg: #0f172a; --aviso-txt: #ffffff; --aviso-acao: #60a5fa; --aviso-borda: transparent;
 
   /* tipografia: escala 12/14/16/20/28/40 em rem (acompanha o ajuste de tamanho de fonte) */
   --fs-12: .75rem; --fs-13: .8125rem; --fs-14: .875rem; --fs-16: 1rem; --fs-20: 1.25rem; --fs-28: 1.75rem; --fs-40: 2.5rem;
@@ -26,34 +27,38 @@
   /* espaço: grade de 4 px */
   --e1: 4px; --e2: 8px; --e3: 12px; --e4: 16px; --e5: 20px; --e6: 24px; --e8: 32px;
   /* raios */
-  --r-xs: 8px; --r-s: 12px; --r-m: 18px; --r-l: 28px; --r-pilula: 999px;
+  --r-xs: 8px; --r-s: 12px; --r-m: 16px; --r-l: 24px; --r-pilula: 999px;
   --raio: var(--r-m); --raio-p: var(--r-s);
   /* movimento: curta (estado), média (troca), longa (entrada de folha/página) */
-  --dur-c: 120ms; --dur-m: 200ms; --dur-l: 320ms;
+  --dur-c: 120ms; --dur-m: 200ms; --dur-l: 300ms;
   --curva: cubic-bezier(.2, 0, 0, 1); --curva-enfase: cubic-bezier(.05, .7, .1, 1); --curva-saida: cubic-bezier(.3, 0, .8, .15);
-  /* camada de estado (state layer): cor do conteúdo sobre o contêiner */
-  --camada-hover: 8%; --camada-press: 12%; --camada-foco: 12%;
-  --nav-h: 68px;
+  /* camada de estado */
+  --camada-hover: 7%; --camada-press: 12%; --camada-foco: 12%;
+  --nav-h: 64px;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-tema="claro"]) {
-    --bg: #0b0e0b; --sup: #151a16; --sup2: #1e251f; --sup3: #101411; --borda: #28322a;
-    --txt: #edf2ec; --txt2: #9ead9e; --acento: #a9c79f; --acento-forte: #8db381; --acento-txt: #121a12; --acento-suave: #253324;
-    --alerta: #e6cf7e; --perigo: #e59aa3;
-    --prot: #8fc0a4; --carb: #e6cf7e; --gord: #f0b48e; --agua: #9dbce8; --anel-fundo: #212c22; --agua-forte: var(--agua);
-    --elev-1: none; --elev-2: 0 4px 14px rgb(0 0 0 / .45); --elev-3: 0 10px 30px rgb(0 0 0 / .6);
-    --sup-alto: var(--sup2); --aviso-bg: color-mix(in srgb, var(--sup2) 88%, var(--txt)); --aviso-txt: var(--txt); --aviso-acao: var(--acento); --aviso-borda: var(--borda);
+    --bg: #000000; --sup: #121214; --sup2: #1c1c1f; --sup3: #0a0a0c; --borda: #26262a;
+    --txt: #ffffff; --txt2: #8e8e93; --acento: #1a8cff; --acento-forte: #006ee0; --acento-txt: #021226; --acento-suave: #0f2540;
+    --ok: #22c55e; --ok-suave: #0d2b18;
+    --alerta: #f59e0b; --alerta-suave: #2e2009;
+    --perigo: #ef4444; --perigo-suave: #2e1114;
+    --prot: #22c55e; --carb: #f59e0b; --gord: #f97316; --agua: #38bdf8; --anel-fundo: #1c1c1f; --agua-forte: var(--agua);
+    --elev-1: none; --elev-2: 0 4px 16px rgb(0 0 0 / .6); --elev-3: 0 12px 36px rgb(0 0 0 / .75);
+    --sup-alto: #1c1c1f; --aviso-bg: #1c1c1f; --aviso-txt: #ffffff; --aviso-acao: #1a8cff; --aviso-borda: #2e2e34;
     color-scheme: dark;
   }
 }
 :root[data-tema="escuro"] {
-  --bg: #0b0e0b; --sup: #151a16; --sup2: #1e251f; --sup3: #101411; --borda: #28322a;
-  --txt: #edf2ec; --txt2: #9ead9e; --acento: #a9c79f; --acento-forte: #8db381; --acento-txt: #121a12; --acento-suave: #253324;
-  --alerta: #e6cf7e; --perigo: #e59aa3;
-  --prot: #8fc0a4; --carb: #e6cf7e; --gord: #f0b48e; --agua: #9dbce8; --anel-fundo: #212c22; --agua-forte: var(--agua);
-  --elev-1: none; --elev-2: 0 4px 14px rgb(0 0 0 / .45); --elev-3: 0 10px 30px rgb(0 0 0 / .6);
-  --sup-alto: var(--sup2); --aviso-bg: color-mix(in srgb, var(--sup2) 88%, var(--txt)); --aviso-txt: var(--txt); --aviso-acao: var(--acento); --aviso-borda: var(--borda);
+  --bg: #000000; --sup: #121214; --sup2: #1c1c1f; --sup3: #0a0a0c; --borda: #26262a;
+  --txt: #ffffff; --txt2: #8e8e93; --acento: #1a8cff; --acento-forte: #006ee0; --acento-txt: #021226; --acento-suave: #0f2540;
+  --ok: #22c55e; --ok-suave: #0d2b18;
+  --alerta: #f59e0b; --alerta-suave: #2e2009;
+  --perigo: #ef4444; --perigo-suave: #2e1114;
+  --prot: #22c55e; --carb: #f59e0b; --gord: #f97316; --agua: #38bdf8; --anel-fundo: #1c1c1f; --agua-forte: var(--agua);
+  --elev-1: none; --elev-2: 0 4px 16px rgb(0 0 0 / .6); --elev-3: 0 12px 36px rgb(0 0 0 / .75);
+  --sup-alto: #1c1c1f; --aviso-bg: #1c1c1f; --aviso-txt: #ffffff; --aviso-acao: #1a8cff; --aviso-borda: #2e2e34;
   color-scheme: dark;
 }
 
@@ -116,7 +121,7 @@ code { font-size: .85em; background: var(--sup2); padding: 1px 4px; border-radiu
   transition: transform var(--dur-c) var(--curva), background-color var(--dur-m) var(--curva), box-shadow var(--dur-m) var(--curva);
 }
 .btn:active:not(:disabled) { transform: scale(.97); }
-.btn.prim { background-color: var(--acento); color: var(--acento-txt); border-color: transparent; font-weight: var(--fw-sb); box-shadow: 0 2px 8px color-mix(in srgb, var(--acento) 30%, transparent); }
+.btn.prim { background-color: var(--acento-forte); color: #ffffff; border-color: transparent; font-weight: var(--fw-sb); box-shadow: 0 2px 10px color-mix(in srgb, var(--acento-forte) 35%, transparent); }
 .btn.suave { background-color: var(--acento-suave); border-color: transparent; color: var(--txt); }
 .btn.texto { background-color: transparent; border-color: transparent; color: var(--acento); font-weight: var(--fw-sb); padding: 0 var(--e3); }
 .btn.perigo { color: var(--perigo); }
@@ -349,22 +354,38 @@ a.nota { display: block; text-decoration: none; }
 @keyframes aviso-in { from { opacity: 0; transform: translateY(16px); } }
 .aviso button { background: none; border: 0; color: var(--aviso-acao); font-weight: var(--fw-b); min-height: 44px; padding: 0 var(--e3); border-radius: var(--r-xs); cursor: pointer; white-space: nowrap; }
 
+/* ---------- Sub-abas com underline (padrão Hevy) ---------- */
+.subtabs {
+  display: flex; border-bottom: 1px solid var(--borda); margin: 0 0 var(--e3); gap: 0;
+  background: transparent;
+}
+.subtabs button {
+  flex: 1; min-height: 44px; border: 0; border-bottom: 2.5px solid transparent;
+  background: none; color: var(--txt2); font: inherit; font-size: var(--fs-14); font-weight: 600;
+  cursor: pointer; padding: 0 8px; margin-bottom: -1px; white-space: nowrap;
+  transition: color var(--dur-c) var(--curva), border-color var(--dur-c) var(--curva);
+}
+.subtabs button[aria-selected="true"], .subtabs button[aria-pressed="true"] {
+  color: var(--acento); border-bottom-color: var(--acento);
+}
+
 /* ---------- Navegação inferior ---------- */
 .nav {
   position: fixed; top: auto; left: 0; right: 0; bottom: 0; z-index: 10; height: calc(var(--nav-h) + env(safe-area-inset-bottom));
   min-height: 0; padding: 0 0 env(safe-area-inset-bottom); align-items: stretch; justify-content: stretch; gap: 0;
-  background: color-mix(in srgb, var(--sup) 94%, transparent);
-  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border-top: 1px solid var(--borda); box-shadow: none; display: flex;
+  background: var(--bg);
+  border-top: 1px solid var(--borda); box-shadow: none; display: flex;
 }
+:root:not([data-tema="escuro"]) .nav { background: var(--sup); }
+@media (prefers-color-scheme: dark) { :root:not([data-tema="claro"]) .nav { background: #000000; } }
+:root[data-tema="escuro"] .nav { background: #000000; }
 .diario-acoes { display: flex; flex-wrap: wrap; gap: var(--e2); margin: 0 0 var(--e3); }
 .diario-acoes .btn.prim { flex: 1 1 180px; }
-.diario-acoes .btn.suave { flex: 0 0 auto; }
-.nav a { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: var(--txt2); text-decoration: none; font-size: var(--fs-12); font-weight: var(--fw-m); }
-.nav a .pilula { width: 60px; height: 32px; border-radius: var(--r-pilula); display: grid; place-items: center; transition: background-color var(--dur-m) var(--curva), width var(--dur-m) var(--curva); }
-.nav a[aria-current=page] { color: var(--txt); font-weight: 600; }
-.nav a[aria-current=page] .pilula { background: var(--acento-suave); color: var(--acento-forte); }
-:root[data-tema="escuro"] .nav a[aria-current=page] .pilula { color: var(--acento); }
-@media (prefers-color-scheme: dark) { :root:not([data-tema="claro"]) .nav a[aria-current=page] .pilula { color: var(--acento); } }
+.diario-acoes .btn.suave { flex: 0 0 auto; background-color: var(--sup2); color: var(--txt); }
+.nav a { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: var(--txt2); text-decoration: none; font-size: 11px; font-weight: 500; transition: color var(--dur-c) var(--curva); }
+.nav a .pilula { width: 40px; height: 28px; border-radius: 10px; display: grid; place-items: center; transition: background-color var(--dur-m) var(--curva), color var(--dur-c) var(--curva); }
+.nav a[aria-current=page] { color: var(--acento); font-weight: 600; }
+.nav a[aria-current=page] .pilula { background: transparent; color: var(--acento); }
 .nav a.fab .pilula { width: 56px; height: 56px; border-radius: var(--r-m); background: var(--acento); color: var(--acento-txt); margin-top: -22px; box-shadow: 0 6px 16px color-mix(in srgb, var(--acento) 40%, transparent); }
 .nav a.fab[aria-current=page] .pilula { background: var(--acento); color: var(--acento-txt) !important; }
 .nav a.fab svg { width: 28px; height: 28px; stroke-width: 2.25; }

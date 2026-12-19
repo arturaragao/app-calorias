@@ -60,7 +60,7 @@ export async function render(el) {
       ${ult.simetria ? `<p class="mudo" style="margin:0 0 8px"><b>Simetria:</b> ${esc(ult.simetria)}</p>` : ''}
       ${ult.pontosFortes?.length ? `<p class="mudo" style="margin:0 0 8px"><b>Pontos fortes:</b> ${ult.pontosFortes.map(esc).join(' · ')}</p>` : ''}
       ${prios.length ? `<p class="mudo" style="margin:0 0 6px"><b>Prioridades sugeridas:</b></p>
-        <div class="tr-radar-lista" style="margin-bottom:10px">${prios.map((n) => `<span class="tr-pilula salvia">${esc(n)}</span>`).join('')}</div>` : ''}
+        <div class="tr-radar-lista" style="margin-bottom:10px">${prios.map((n) => `<span class="tr-pilula azul">${esc(n)}</span>`).join('')}</div>` : ''}
       ${ult.recomendacaoFase ? `<p class="mudo" style="margin:0 0 10px">${esc(ult.recomendacaoFase)}</p>` : ''}
       ${prios.length ? `<button type="button" class="btn suave bloco" data-aplicar-eval="${esc(ult.id)}">Aplicar prioridades ao Projeto & Treino</button>` : ''}
     </div>`;

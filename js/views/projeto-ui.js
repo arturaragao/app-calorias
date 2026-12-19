@@ -50,7 +50,7 @@ export async function folhaProjeto(aoSalvar) {
       </div>
     </div>
     <label style="display:flex;align-items:center;gap:8px;font-size:var(--fs-13);color:var(--txt2);margin:10px 0 12px">
-      <input type="checkbox" id="pj-aplicar-meta" style="width:18px;height:18px;accent-color:var(--salvia-ink)">
+      <input type="checkbox" id="pj-aplicar-meta" style="width:18px;height:18px;accent-color:var(--acento)">
       Ajustar minhas metas de calorias e proteína para esta fase
     </label>
     <button type="button" class="tr-btn-largo forte" data-salvar-pj>Salvar projeto</button>
