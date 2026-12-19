@@ -217,17 +217,18 @@ async function aoAtualizarRemoto() {
 }
 
 function aquecerAppEmOcioso() {
-  const ocioso = window.requestIdleCallback || ((f) => setTimeout(f, 1200));
+  const ocioso = window.requestIdleCallback || ((f) => setTimeout(f, 1500));
   ocioso(() => {
-    try { navigator.serviceWorker?.controller?.postMessage('aquecer-cache'); } catch {}
-    for (const r of ['diario', 'adicionar', 'nutri', 'treino', 'corpo', 'config']) {
+    for (const r of ['adicionar', 'treino']) {
       carregarModulo(r).catch(() => {});
     }
   });
-  // Base TACO (3 MB) só aquece mais tarde em segundo plano, sem pesar na abertura.
+  // Aquecimento de cache offline e base TACO só depois de a abertura estar livre (sem disputar CPU/rede).
   setTimeout(() => {
-    if (document.visibilityState === 'visible') carregarBase().catch(() => {});
-  }, 3200);
+    if (document.visibilityState !== 'visible') return;
+    try { navigator.serviceWorker?.controller?.postMessage('aquecer-cache'); } catch {}
+    carregarBase().catch(() => {});
+  }, 10000);
 }
 
 async function iniciarAppPosAuth() {
@@ -278,8 +279,8 @@ async function iniciarAppPosAuth() {
     }
   }
 
-  // Checa novidades do outro aparelho logo após abrir
-  setTimeout(() => puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto, forcar: true }).catch(() => {}), 800);
+  // Checa novidades do outro aparelho logo após abrir (sem disputar CPU com a primeira pintura)
+  setTimeout(() => puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto, forcar: true }).catch(() => {}), 1800);
   // Aquecimento em segundo plano (SW + módulos + base TACO) para deixar toda troca de aba instantânea
   aquecerAppEmOcioso();
   // cópia automática local do dia (Ajustes › Cópias automáticas), quando o celular estiver ocioso

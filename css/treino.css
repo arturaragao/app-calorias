@@ -390,14 +390,15 @@
 .hv-cab span:nth-child(2) { text-align: left; padding-left: 2px; }
 .hv-row-wrap { position: relative; overflow: hidden; border-radius: 8px; }
 .hv-del-bg {
-  position: absolute; top: 0; right: 0; bottom: 0; width: 130px; background: var(--perigo); color: #ffffff;
-  border-radius: 0 8px 8px 0;
-  display: flex; align-items: center; justify-content: flex-end; padding-right: 14px;
+  position: absolute; inset: 0; background: var(--perigo); color: #ffffff;
+  border-radius: 8px;
+  display: flex; align-items: center; justify-content: space-between; padding: 0 14px;
   font-size: 12px; font-weight: 700; gap: 4px;
 }
+.hv-del-bg::before { content: 'Excluir'; }
 .hv-row {
   position: relative; background: var(--bg); padding: 2px 4px; border-radius: 8px;
-  touch-action: pan-y; transition: background-color var(--dur-c) var(--curva), transform .16s ease;
+  touch-action: pan-y; user-select: none; transition: background-color var(--dur-c) var(--curva), transform .16s ease;
 }
 .hv-row.arrastando { transition: none; }
 .hv-row.feita { background: var(--ok-suave); }

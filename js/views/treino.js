@@ -52,7 +52,7 @@ function pararDemo() {
 
 function avatarExHtml(def, exId, nome, tamanho = 44) {
   const realDef = def || (exId ? buscarExercicio(exId, catalogoAtual()) : null);
-  const midia = exId ? imagensExercicio(exId) : null;
+  const midia = exId ? imagensExercicio(exId, def?.nome || nome) : null;
   if (midia?.repcountSlug && midia.thumb) {
     return `<span class="hv-ex-ava rc-ava" style="width:${tamanho}px;height:${tamanho}px" data-rc-id="${esc(exId)}" data-rc-sz="${tamanho}"><img src="${esc(midia.thumb)}" alt="" loading="lazy" decoding="async"></span>`;
   }
@@ -747,6 +747,8 @@ function atualizarTotaisTopo() {
   if (s) s.textContent = String(seriesEfetivas);
 }
 
+let ignorarCliqueRow = false;
+
 function ligarEventosSessao() {
   telaEl.onkeydown = null;
   telaEl.oninput = (e) => {
@@ -766,6 +768,7 @@ function ligarEventosSessao() {
   };
 
   telaEl.onclick = async (e) => {
+    if (ignorarCliqueRow) { ignorarCliqueRow = false; return; }
     if (e.target.closest('[data-dist-musc]')) return folhaDistribuicaoMuscular();
     const det = e.target.closest('[data-det-ex]');
     if (det) return folhaDetalheExercicio(det.dataset.detEx);
@@ -869,14 +872,19 @@ function ligarEventosSessao() {
     }
   };
 
-  // Arrastar série para a esquerda para excluir (com desfazer)
+  // Arrastar série para qualquer lado (esquerda ou direita) para excluir (com desfazer)
   let drag = null;
   const finalizarDrag = (cancelar = false) => {
     if (!drag) return;
-    const { row, ei, si, dx } = drag;
+    const { row, ei, si, dx, travado, pid } = drag;
     drag = null;
+    try { if (travado && pid != null) row.releasePointerCapture(pid); } catch {}
     row.classList.remove('arrastando');
-    if (!cancelar && dx <= -80) {
+    if (travado) {
+      ignorarCliqueRow = true;
+      setTimeout(() => { ignorarCliqueRow = false; }, 220);
+    }
+    if (!cancelar && travado && Math.abs(dx) >= 60) {
       const ex = sessaoAtiva.exercicios[ei];
       if (ex?.series[si]) {
         const [removida] = ex.series.splice(si, 1);
@@ -896,7 +904,6 @@ function ligarEventosSessao() {
     row.style.transform = '';
   };
   telaEl.onpointerdown = (e) => {
-    if (e.target.closest('button, input')) return;
     const row = e.target.closest('.hv-row[data-exi]');
     if (!row) return;
     drag = {
@@ -915,11 +922,15 @@ function ligarEventosSessao() {
     const dx = e.clientX - drag.x0;
     const dy = e.clientY - drag.y0;
     if (!drag.travado) {
-      if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { finalizarDrag(true); return; }
-      if (dx < -8) { drag.travado = true; drag.row.classList.add('arrastando'); }
-      else return;
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { finalizarDrag(true); return; }
+      if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+        drag.travado = true;
+        drag.row.classList.add('arrastando');
+        if (document.activeElement?.matches?.('input')) document.activeElement.blur();
+        try { drag.row.setPointerCapture(e.pointerId); } catch {}
+      } else return;
     }
-    drag.dx = Math.max(-130, Math.min(0, dx));
+    drag.dx = Math.max(-140, Math.min(140, dx));
     drag.row.style.transform = `translateX(${drag.dx}px)`;
   };
   telaEl.onpointerup = (e) => { if (drag && e.pointerId === drag.pid) finalizarDrag(false); };
@@ -1165,7 +1176,7 @@ function ligarGraficoExercicio(box) {
 function folhaDetalheExercicio(exId) {
   pararDemo();
   const def = buscarExercicio(exId, catalogoAtual());
-  const midia = imagensExercicio(exId);
+  const midia = imagensExercicio(exId, def?.nome || exId);
   const subsOrd = Object.entries(def?.submusculos || {}).sort((a, b) => b[1] - a[1]);
   const primariosIds = subsOrd.filter(([, w]) => w >= 0.75).map(([id]) => id);
   const secundariosIds = subsOrd.filter(([, w]) => w < 0.75).map(([id]) => id);

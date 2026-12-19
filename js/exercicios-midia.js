@@ -321,10 +321,31 @@ export const REPCOUNT_SLUGS = {
   'triceps-testa-barra': ['dumbbell-skull-crusher', 1],
 };
 
+const normSlugKey = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+function acharPorNome(nome) {
+  const k = normSlugKey(nome);
+  if (!k) return null;
+  if (REPCOUNT_SLUGS[k] || MIDIA_EXERCICIOS[k]) return k;
+  const tok = k.split('-').filter((w) => w.length >= 4 && !['com', 'para', 'sem', 'uma'].includes(w));
+  if (!tok.length) return null;
+  let melhor = null, melhorPts = 0;
+  for (const id of Object.keys(REPCOUNT_SLUGS)) {
+    const pts = tok.filter((w) => id.includes(w)).length;
+    if (pts > melhorPts && pts >= Math.min(2, tok.length)) { melhorPts = pts; melhor = id; }
+  }
+  return melhor;
+}
+
 /** Retorna URLs verificadas { thumb, video, frames, repcountSlug } para o exercício (prioriza RepCount 3D, fallback free-exercise-db). */
-export function imagensExercicio(exId) {
-  const rc = REPCOUNT_SLUGS[exId];
-  const pasta = MIDIA_EXERCICIOS[exId];
+export function imagensExercicio(exId, nomeFallback = '') {
+  let idRef = exId;
+  if (!REPCOUNT_SLUGS[idRef] && !MIDIA_EXERCICIOS[idRef] && !(typeof idRef === 'string' && idRef.startsWith('rc-'))) {
+    const achado = acharPorNome(nomeFallback || idRef);
+    if (achado) idRef = achado;
+  }
+  const rc = REPCOUNT_SLUGS[idRef];
+  const pasta = MIDIA_EXERCICIOS[idRef];
   const f0 = pasta ? `${BASE_CDN}/${pasta}/0.jpg` : null;
   const f1 = pasta ? `${BASE_CDN}/${pasta}/1.jpg` : null;
   const frames = f0 && f1 ? [f0, f1] : [];
@@ -337,8 +358,8 @@ export function imagensExercicio(exId) {
       repcountSlug: slug,
     };
   }
-  if (typeof exId === 'string' && exId.startsWith('rc-')) {
-    const slug = exId.slice(3);
+  if (typeof idRef === 'string' && idRef.startsWith('rc-')) {
+    const slug = idRef.slice(3);
     return {
       thumb: `${RC_BASE}/images/exercises/${slug}.jpg`,
       video: `${RC_BASE}/videos/exercises/${slug}.mp4`,

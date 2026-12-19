@@ -1697,7 +1697,7 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
       throw new Error('graficoExercicioSVG sem pontos/tooltip interativos');
     }
     const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-    if (!sw.includes("const VERSAO = 'v41'")) throw new Error('sw.js não está em v41');
+    if (!sw.includes("const VERSAO = 'v42'")) throw new Error('sw.js não está em v42');
     if (sw.includes("calorias-midia-v1") || sw.includes("resp.type === 'opaque'")) {
       throw new Error('sw.js ainda faz cache opaco pesado!');
     }
@@ -1705,6 +1705,26 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
     if (!appJs.includes('data-rota="adicionar"')) throw new Error('app.js não liga long-press no botão Adicionar');
     const diarioJs = readFileSync(new URL('../js/views/diario.js', import.meta.url), 'utf8');
     if (diarioJs.includes('data-treino')) throw new Error('diario.js ainda tem botão manual data-treino');
+
+    // v42: filtro rigoroso de equipamentos e auto-cura de exercícios customizados
+    const soHalteres = ['halteres', 'peso_corporal'];
+    eq(EX.compativelComEquipamentos({ id: 'x1', nome: 'Tríceps Polia Corda', equipamentos: [] }, soHalteres), false);
+    eq(EX.compativelComEquipamentos({ id: 'x2', nome: 'Elevação Lateral no Cabo', equipamentos: ['peso_corporal'] }, soHalteres), false);
+    eq(EX.compativelComEquipamentos({ id: 'x3', nome: 'Puxada Frontal Máquina', equipamentos: [] }, soHalteres), false);
+    eq(EX.compativelComEquipamentos({ id: 'x4', nome: 'Rosca Alternada com Halteres', equipamentos: [] }, soHalteres), true);
+
+    const catCurado = EX.montarCatalogo([
+      { id: 'c1', nome: 'Eleva铆ao Lateral', equipamentos: [], submusculos: {} },
+      { id: 'c2', nome: 'Tr铆ceps na Polia', equipamentos: [], submusculos: {} },
+    ]);
+    const c1 = catCurado.find((x) => x.id === 'c1');
+    const c2 = catCurado.find((x) => x.id === 'c2');
+    eq(c1.nome, 'Elevação Lateral');
+    eq(c1.categoria, 'Ombros');
+    if (!c1.submusculos?.delt_lat) throw new Error('c1 sem submusculo delt_lat');
+    eq(c2.nome, 'Tríceps na Polia');
+    eq(c2.categoria, 'Braços');
+    if (!c2.equipamentos.includes('polia_cabo')) throw new Error('c2 deveria exigir polia_cabo');
   });
 }
 

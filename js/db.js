@@ -78,6 +78,7 @@ function abrirIDB() {
 }
 
 function idbBackend(db) {
+  const allCache = new Map();
   const tx = (store, modo, fn) => new Promise((ok, erro) => {
     const t = db.transaction(store, modo);
     const r = fn(t.objectStore(store));
@@ -88,15 +89,18 @@ function idbBackend(db) {
   return {
     tipo: 'indexeddb',
     get: (s, k) => tx(s, 'readonly', (o) => o.get(k)),
-    put: (s, k, v) => tx(s, 'readwrite', (o) => o.put(v, k)).then(() => v),
-    del: (s, k) => tx(s, 'readwrite', (o) => o.delete(k)),
+    put: (s, k, v) => tx(s, 'readwrite', (o) => o.put(v, k)).then(() => { allCache.delete(s); return v; }),
+    del: (s, k) => tx(s, 'readwrite', (o) => o.delete(k)).then(() => { allCache.delete(s); }),
     replaceStore: (s, entries) => tx(s, 'readwrite', (o) => {
       o.clear();
       for (const [k, v] of entries) o.put(v, k);
-    }),
+    }).then(() => { allCache.delete(s); }),
     async getAll(s) {
+      if (s !== 'photos' && allCache.has(s)) return allCache.get(s);
       const [keys, vals] = await Promise.all([tx(s, 'readonly', (o) => o.getAllKeys()), tx(s, 'readonly', (o) => o.getAll())]);
-      return keys.map((k, i) => [k, vals[i]]);
+      const out = keys.map((k, i) => [k, vals[i]]);
+      if (s !== 'photos') allCache.set(s, out);
+      return out;
     },
   };
 }

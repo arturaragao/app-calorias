@@ -713,9 +713,112 @@ export const MODELOS_ROTINA_MODALIDADE = {
   ],
 };
 
-/** Junta catálogo base + exercícios personalizados criados pelo usuário. */
+/** Limpa acentos corrompidos/CJK/mojibake comuns em nomes importados do Hevy ou RepCount. */
+export function limparNomeExercicio(str) {
+  return String(str || '')
+    .replace(/\u00C3\u00A1/g, 'á').replace(/\u00C3\u00A0/g, 'à').replace(/\u00C3\u00A2/g, 'â').replace(/\u00C3\u00A3/g, 'ã')
+    .replace(/\u00C3\u00A9/g, 'é').replace(/\u00C3\u00AA/g, 'ê').replace(/\u00C3\u00AD/g, 'í').replace(/\u00C3\u00B3/g, 'ó')
+    .replace(/\u00C3\u00B4/g, 'ô').replace(/\u00C3\u00B5/g, 'õ').replace(/\u00C3\u00BA/g, 'ú').replace(/\u00C3\u00A7/g, 'ç')
+    .replace(/\u00C3\u0081/g, 'Á').replace(/\u00C3\u0089/g, 'É').replace(/\u00C3\u008D/g, 'Í').replace(/\u00C3\u0093/g, 'Ó')
+    .replace(/\u00C3\u009A/g, 'Ú').replace(/\u00C3\u0087/g, 'Ç')
+    .replace(/B[\uFFFD\u4E00-\u9FFF?]+ceps/gi, 'Bíceps')
+    .replace(/Tr[\uFFFD\u4E00-\u9FFF?]+ceps/gi, 'Tríceps')
+    .replace(/Gl[\uFFFD\u4E00-\u9FFF?]+teo/gi, 'Glúteo')
+    .replace(/M[\uFFFD\u4E00-\u9FFF?]+quina/gi, 'Máquina')
+    .replace(/M[\uFFFD\u4E00-\u9FFF?]+sculo/gi, 'Músculo')
+    .replace(/M[\uFFFD\u4E00-\u9FFF?]+dio/gi, 'Médio')
+    .replace(/S[\uFFFD\u4E00-\u9FFF?]+rie/gi, 'Série')
+    .replace(/Franc[\uFFFD\u4E00-\u9FFF?]+s/gi, 'Francês')
+    .replace(/P[\uFFFD\u4E00-\u9FFF?]+lvica/gi, 'Pélvica')
+    .replace(/Abd[\uFFFD\u4E00-\u9FFF?]+men/gi, 'Abdômen')
+    .replace(/Eleva[\uFFFD\u4E00-\u9FFF?]+o/gi, 'Elevação')
+    .replace(/Flex[\uFFFD\u4E00-\u9FFF?]+o/gi, 'Flexão')
+    .replace(/Extens[\uFFFD\u4E00-\u9FFF?]+o/gi, 'Extensão')
+    .replace(/Adu[\uFFFD\u4E00-\u9FFF?]+o/gi, 'Adução')
+    .replace(/Abdu[\uFFFD\u4E00-\u9FFF?]+o/gi, 'Abdução')
+    .replace(/Repeti[\uFFFD\u4E00-\u9FFF?]+(?:o|es)/gi, (m) => (m.endsWith('es') ? 'Repetições' : 'Repetição'))
+    .replace(/\uFFFD/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+const normBuscaEx = (s) => limparNomeExercicio(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+/** Infere equipamentos exigidos pelo nome do exercício (impede polia/máquina/barra vazarem no modo só halteres). */
+export function inferirEquipamentosDoNome(nome) {
+  const n = normBuscaEx(nome);
+  if (!n) return [];
+  const eq = new Set();
+  if (/\b(polia|cabo|cable|crossover|cross over|pulldown|puxada|face pull|triceps corda|corda na polia|corda)\b/.test(n) && !/\bpular corda\b/.test(n)) {
+    eq.add('polia_cabo');
+  }
+  if (/\bbarra fixa\b|\bpull ?up\b|\bchin ?up\b/.test(n)) eq.add('barra_fixa');
+  if (/\bparalela|mergulho em paralela|dips?\b/.test(n) && !/\bbanco\b/.test(n)) eq.add('paralelas');
+  if (/\b(extensora|flexora|cadeira extensora|cadeira flexora|mesa flexora)\b/.test(n)) eq.add('extensora_flexora');
+  if (/\bsmith\b/.test(n)) eq.add('smith');
+  if (/\b(maquina|machine|leg press|hack squat|hack|peck deck|voador|articulad|abdutora|adutora|graviton|chest press|seated row)\b/.test(n) && !/\bbanco\b|\bpeso corporal\b/.test(n)) {
+    eq.add('maquinas');
+  }
+  if (/\b(halter|halteres|dumbbell|db)\b/.test(n)) eq.add('halteres');
+  if (/\b(barra olimpica|barra|barbell|levantamento terra|stiff com barra|ohp|clean|snatch|jerk|pendlay|yates|bom dia|rack pull)\b/.test(n)
+    && !/\bbarra fixa\b|\bpolia\b|\bcabo\b|\bhalter\b|\bpeso corporal\b/.test(n)) {
+    eq.add('barra_olimpica');
+  }
+  if (/\bbanco\b/.test(n) && !/\bpeso corporal\b|\bflexao de braco\b/.test(n) && eq.size === 0) eq.add('banco');
+  return [...eq];
+}
+
+/** Infere categoria e sub-músculos válidos a partir do nome quando o exercício não tem mapa muscular completo. */
+export function inferirMusculosDoNome(nome) {
+  const n = normBuscaEx(nome);
+  if (/supino inclin/.test(n)) return { categoria: 'Peitoral', submusculos: { peito_sup: 1.0, delt_ant: 0.6, triceps_lat_med: 0.5 } };
+  if (/supino|crucifixo|peck deck|voador|crossover|flexao de braco|peito|chest/.test(n)) return { categoria: 'Peitoral', submusculos: { peito_med: 1.0, peito_sup: 0.5, triceps_lat_med: 0.4 } };
+  if (/elevacao lateral|lateral raise/.test(n)) return { categoria: 'Ombros', submusculos: { delt_lat: 1.0, trap_sup: 0.3 } };
+  if (/face pull|crucifixo inverso|posterior de ombro|rear delt|elevacao posterior/.test(n)) return { categoria: 'Ombros', submusculos: { delt_post: 1.0, romboides: 0.5, trap_med: 0.4 } };
+  if (/desenvolvimento|militar|arnold|ohp|elevacao frontal|ombro|shoulder/.test(n)) return { categoria: 'Ombros', submusculos: { delt_ant: 1.0, delt_lat: 0.6, triceps_lat_med: 0.4 } };
+  if (/barra fixa|puxada|pulldown|pullover/.test(n)) return { categoria: 'Costas', submusculos: { latissimo: 1.0, biceps_longa: 0.5, romboides: 0.4 } };
+  if (/remada|serrote|row/.test(n)) return { categoria: 'Costas', submusculos: { latissimo: 0.9, romboides: 0.8, trap_med: 0.7, biceps_longa: 0.4 } };
+  if (/encolhimento|shrug|trapezio/.test(n)) return { categoria: 'Costas', submusculos: { trap_sup: 1.0, trap_med: 0.4 } };
+  if (/hiperextensao|lombar|bom dia|good morning/.test(n)) return { categoria: 'Costas', submusculos: { eretores: 1.0, gluteo_max: 0.5 } };
+  if (/triceps|testa|frances|coice|mergulho|paralela|skull|pushdown|kickback/.test(n)) return { categoria: 'Braços', submusculos: { triceps_lat_med: 1.0, triceps_longa: 0.8 } };
+  if (/biceps|rosca|curl/.test(n)) return { categoria: 'Braços', submusculos: { biceps_longa: 0.9, biceps_curta: 0.8, braquial: 0.6 } };
+  if (/antebraco|punho|wrist|farmer/.test(n)) return { categoria: 'Braços', submusculos: { antebraco: 1.0 } };
+  if (/panturrilha|gemeos|soleo|calf/.test(n)) return { categoria: 'Pernas', submusculos: { pant_gastro: 1.0, pant_soleo: 0.6 } };
+  if (/stiff|rdl|mesa flexora|cadeira flexora|flexora|posterior|nordic|hamstring/.test(n)) return { categoria: 'Pernas', submusculos: { isquiotibiais: 1.0, gluteo_max: 0.7, eretores: 0.4 } };
+  if (/elevacao pelvica|hip thrust|gluteo|abdutora|abducao|coice no cabo/.test(n)) return { categoria: 'Pernas', submusculos: { gluteo_max: 1.0, gluteo_med: 0.7 } };
+  if (/adutora|aducao/.test(n)) return { categoria: 'Pernas', submusculos: { adutores: 1.0 } };
+  if (/agachamento|leg press|extensora|bulgaro|afundo|passada|avan|hack|squat|lunge/.test(n)) return { categoria: 'Pernas', submusculos: { quad_vastos: 1.0, quad_reto: 0.7, gluteo_max: 0.6 } };
+  if (/terra|deadlift|clean|snatch|jerk|arranco|arremesso|thruster/.test(n)) return { categoria: 'LPO', submusculos: { gluteo_max: 0.9, isquiotibiais: 0.8, eretores: 0.8, quad_vastos: 0.6 } };
+  if (/obliquo|russian twist|lenhador|woodchop|prancha lateral/.test(n)) return { categoria: 'Core', submusculos: { obliquos: 1.0, reto_abd: 0.6 } };
+  if (/abdominal|abdomen|prancha|crunch|infra|supra|roda/.test(n)) return { categoria: 'Core', submusculos: { reto_abd: 1.0, obliquos: 0.4 } };
+  return { categoria: 'Core', submusculos: { reto_abd: 0.8 } };
+}
+
+/** Auto-cura qualquer exercício (base, customizado ou RepCount): nome limpo, equipamentos e músculos válidos. */
+export function enriquecerExercicio(ex) {
+  if (!ex) return ex;
+  const nome = formatarNomeExercicio(limparNomeExercicio(ex.nome || ex.id || 'Exercício'));
+  const eqDecl = Array.isArray(ex.equipamentos) ? ex.equipamentos.filter(Boolean) : [];
+  const eqInf = inferirEquipamentosDoNome(nome);
+  const eqSet = new Set([...eqDecl, ...eqInf]);
+  // Se o nome indica polia/máquina/barra/halteres, remove o fallback genérico 'peso_corporal' quando ele era o único
+  if (eqInf.length && eqDecl.length === 1 && eqDecl[0] === 'peso_corporal') eqSet.delete('peso_corporal');
+  const equipamentos = eqSet.size ? [...eqSet] : ['peso_corporal'];
+  const temSub = ex.submusculos && Object.keys(ex.submusculos).some((k) => SUBMUSCULO_POR_ID[k]);
+  const inf = !temSub || !ex.categoria || ex.categoria === 'Geral' ? inferirMusculosDoNome(nome) : null;
+  return {
+    ...ex,
+    nome,
+    categoria: !ex.categoria || ex.categoria === 'Geral' ? (inf?.categoria || 'Core') : ex.categoria,
+    equipamentos,
+    submusculos: temSub ? ex.submusculos : (inf?.submusculos || { reto_abd: 0.8 }),
+  };
+}
+
+/** Junta catálogo base + exercícios personalizados criados pelo usuário (todos auto-curados). */
 export function montarCatalogo(custom = []) {
-  return [...EXERCICIOS, ...(Array.isArray(custom) ? custom : [])];
+  const customLimpos = (Array.isArray(custom) ? custom : []).map(enriquecerExercicio);
+  return [...EXERCICIOS, ...customLimpos];
 }
 
 let extrasCache = null;
@@ -728,19 +831,22 @@ export async function carregarExtrasRepcount() {
   promExtras = fetch('./exercicios-repcount.json')
     .then((r) => (r.ok ? r.json() : []))
     .then((lista) => {
-      extrasCache = (Array.isArray(lista) ? lista : []).map((x) => ({
-        id: x.id,
-        nome: formatarNomeExercicio(x.n),
-        categoria: x.c || 'Geral',
-        equipamentos: Array.isArray(x.e) && x.e.length ? x.e : ['peso_corporal'],
-        composto: /agachamento|supino|remada|terra|desenvolvimento|puxada|barra fixa/i.test(x.n || ''),
-        faixaReps: [8, 12],
-        descansoS: 120,
-        submusculos: { [x.m || 'reto_abd']: 1.0 },
-        repcountSlug: x.s,
-        temVideo: !!x.v,
-        extra: true,
-      }));
+      extrasCache = (Array.isArray(lista) ? lista : []).map((x) => {
+        const subRaw = x.m && SUBMUSCULO_POR_ID[x.m] ? { [x.m]: 1.0 } : {};
+        return enriquecerExercicio({
+          id: x.id,
+          nome: x.n,
+          categoria: x.c || 'Geral',
+          equipamentos: Array.isArray(x.e) && x.e.length ? x.e : ['peso_corporal'],
+          composto: /agachamento|supino|remada|terra|desenvolvimento|puxada|barra fixa/i.test(x.n || ''),
+          faixaReps: [8, 12],
+          descansoS: 120,
+          submusculos: subRaw,
+          repcountSlug: x.s,
+          temVideo: !!x.v,
+          extra: true,
+        });
+      });
       return extrasCache;
     })
     .catch(() => { extrasCache = []; return extrasCache; })
@@ -753,11 +859,17 @@ export function buscarExercicio(id, catalogo = EXERCICIOS) {
 }
 
 export function compativelComEquipamentos(exercicio, equipamentosUsuario, opts = {}) {
+  const eqInf = inferirEquipamentosDoNome(exercicio?.nome || '');
+  const eqDecl = Array.isArray(exercicio?.equipamentos) ? exercicio.equipamentos.filter(Boolean) : [];
+  const necessarios = new Set([...eqDecl, ...eqInf]);
+  if (eqInf.length && eqDecl.length === 1 && eqDecl[0] === 'peso_corporal') necessarios.delete('peso_corporal');
   if (equipamentosUsuario?.length) {
     const set = new Set(equipamentosUsuario);
-    if (!(exercicio.equipamentos || []).every((eq) => set.has(eq))) return false;
+    for (const eq of necessarios) {
+      if (!set.has(eq)) return false;
+    }
   }
-  if (opts?.qtdHalteres === 1 && (exercicio.equipamentos || []).includes('halteres') && EXIGEM_DOIS_HALTERES.has(exercicio.id)) {
+  if (opts?.qtdHalteres === 1 && necessarios.has('halteres') && EXIGEM_DOIS_HALTERES.has(exercicio?.id)) {
     return false;
   }
   return true;

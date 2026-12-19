@@ -54,9 +54,9 @@ export async function render(tela, opts = {}) {
   const rotTag = (t) => ETIQUETAS.find(([id]) => id === t)?.[1] || t;
   const tend = P.tendenciaPeso(pesos);
   const tendEm = new Map(tend.map((p) => [p.data, p.y]));
-  const dobras = await lerDobras();
-  const baseAlim = await carregarBase().catch(() => null);
-  const circ = (await db.getAll('circumferences')).map(([data, v]) => ({ data, valores: v.valores })).sort((a, b) => (a.data < b.data ? -1 : 1));
+  const [dobras, circRows] = await Promise.all([lerDobras(), db.getAll('circumferences')]);
+  let baseAlim = null;
+  const circ = circRows.map(([data, v]) => ({ data, valores: v.valores })).sort((a, b) => (a.data < b.data ? -1 : 1));
   const defsCirc = estado.config.circDef || CIRC_PADRAO;
   const seq = P.sequencia(new Set(dias.map((d) => d.data)), hoje);
   let protSel = estado.config.dobras?.protocolo || 'parrillo';
@@ -111,6 +111,15 @@ export async function render(tela, opts = {}) {
       ${botaoOrganizar('progresso')}`;
     aplicarLayout(tela, 'progresso');
     montarInteligencia(tela, { baseAlim }).catch((e) => console.warn(e));
+    if (!baseAlim) {
+      carregarBase().then((b) => {
+        if (!b || !document.body.contains(tela)) return;
+        baseAlim = b;
+        const boxM = $('#c-micros-prog', tela);
+        if (boxM) boxM.innerHTML = microsPeriodo();
+        montarInteligencia(tela, { baseAlim }).catch(() => {});
+      }).catch(() => {});
+    }
     // Resumo compacto de treino nos últimos 7 dias (link direto para #treino)
     db.getAll('workouts').then((ws) => {
       const box = $('#c-treino-sem', tela);
@@ -335,7 +344,7 @@ export async function render(tela, opts = {}) {
         <span>C <b>${fmtNum(Math.round(mm.pct.carb))}%</b></span><span>G <b>${fmtNum(Math.round(mm.pct.gord))}%</b></span>
         ${pesoRef ? `<span>Proteína <b>${f1(mm.consumo.prot / pesoRef)} g/kg</b></span>` : ''}</div>
       <p class="mudo" style="margin-bottom:0">Base: ${mm.n} dia(s) com registro.</p>
-      ${microsPeriodo()}</div>`;
+      <div id="c-micros-prog">${microsPeriodo()}</div></div>`;
   }
 
   function microsPeriodo() {
