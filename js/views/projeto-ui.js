@@ -6,7 +6,7 @@ import { esc, $, aviso, abrirFolha, fecharFolha } from '../ui.js';
 import { chaveData, fmtNum, lerNumero } from '../utils.js';
 import { SUBMUSCULOS, SUBMUSCULO_POR_ID } from '../exercicios.js';
 import { FASES_PROJETO, criarProjeto, progressoProjeto } from '../projetos.js';
-import { metasIniciais, registrarHistorico, estimarTDEE } from '../goals.js';
+import { metasIniciais, registrarHistorico, metaCalorica } from '../goals.js';
 import { idadeEm } from '../utils.js';
 
 /** HTML compacto da faixa clicável do Projeto Atual (usada no Diário e no Treino). */
@@ -83,7 +83,7 @@ export async function folhaProjeto(aoSalvar) {
     if ($('#pj-aplicar-meta', p).checked && estado.perfil && peso > 0) {
       const f = FASES_PROJETO[faseSel];
       const idade = estado.perfil.nascimento ? idadeEm(estado.perfil.nascimento) : estado.perfil.idade || 30;
-      const tdee = estimarTDEE({ ...estado.perfil, idade, peso }).tdee;
+      const tdee = metaCalorica({ ...estado.perfil, idade, peso }).tdee;
       const kcalAlvo = Math.max(1200, Math.round((tdee + f.kcalDelta) / 10) * 10);
       const protG = Math.round(peso * f.protPorKg);
       let m = estado.metas ? structuredClone(estado.metas) : metasIniciais({ ...estado.perfil, idade, peso, objetivo: f.objetivoMeta, ritmo: f.ritmoSemanal }, chaveData());

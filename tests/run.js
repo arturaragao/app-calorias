@@ -1381,6 +1381,46 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
     ], foods, { n: 5 });
     if (!orac.length || orac[0].qtdCobertos < 2) throw new Error('oráculo não encontrou alimentos multi-déficit');
   });
+
+  t('Integridade de módulos JS: todo import nomeado existe no arquivo exportador', () => {
+    const { readdirSync } = process.getBuiltinModule('node:fs');
+    const { join, dirname, resolve } = process.getBuiltinModule('node:path');
+    const { fileURLToPath } = process.getBuiltinModule('node:url');
+    const jsDir = fileURLToPath(new URL('../js', import.meta.url));
+    const walk = (d) => readdirSync(d, { withFileTypes: true }).flatMap((e) => {
+      const p = join(d, e.name);
+      return e.isDirectory() ? walk(p) : (e.name.endsWith('.js') ? [p] : []);
+    });
+    const files = walk(jsDir);
+    const expsMap = new Map();
+    for (const f of files) {
+      const txt = readFileSync(f, 'utf8');
+      const s = new Set();
+      for (const m of txt.matchAll(/export\s+(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z0-9_$]+)/g)) s.add(m[1]);
+      for (const m of txt.matchAll(/export\s*\{([^}]+)\}/g)) {
+        for (const part of m[1].split(',')) {
+          const tok = part.trim().split(/\s+as\s+/);
+          const nm = (tok[1] || tok[0]).trim();
+          if (nm) s.add(nm);
+        }
+      }
+      expsMap.set(resolve(f), s);
+    }
+    const erros = [];
+    for (const f of files) {
+      const txt = readFileSync(f, 'utf8');
+      for (const m of txt.matchAll(/import\s*\{([^}]+)\}\s*from\s*['"]([^'"]+)['"]/g)) {
+        const alvo = resolve(dirname(f), m[2]);
+        const s = expsMap.get(alvo);
+        if (!s) { erros.push(`${f} -> ${m[2]} (inexistente)`); continue; }
+        for (const part of m[1].split(',')) {
+          const nm = part.trim().split(/\s+as\s+/)[0].trim();
+          if (nm && !s.has(nm)) erros.push(`${f} importa '${nm}' ausente em ${m[2]}`);
+        }
+      }
+    }
+    if (erros.length) throw new Error(erros.join('\n'));
+  });
 }
 
 // ---------- Resultado ----------
