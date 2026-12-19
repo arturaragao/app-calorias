@@ -16,6 +16,7 @@ const PORTA = Number(process.env.PONTE_PORTA || 8787);
 const HOST = process.env.PONTE_HOST || '127.0.0.1';
 const TOKEN = String(process.env.PONTE_TOKEN || '').trim();
 const MOTOR = String(process.env.PONTE_MOTOR || 'auto').toLowerCase();
+const MODELO_AGY = String(process.env.PONTE_MODELO || 'helium').trim();
 const ORIGEM = String(process.env.PONTE_ORIGEM || 'https://seu-usuario.github.io').replace(/\/+$/, '');
 const MAX_BYTES = 12 * 1024 * 1024;
 const MAX_PARTES = 8;
@@ -114,7 +115,7 @@ const argsSeguros = (motor) => {
   if (motor === 'claude') {
     return ['-p', '--allowedTools', 'Read', '--disallowedTools', 'Bash,Write,Edit,MultiEdit,WebFetch,WebSearch'];
   }
-  return ['-p'];
+  return MODELO_AGY ? ['-p', '--model', MODELO_AGY] : ['-p'];
 };
 
 const servidor = createServer(async (req, res) => {
@@ -125,7 +126,7 @@ const servidor = createServer(async (req, res) => {
     const url = new URL(req.url || '/', `http://${HOST}:${PORTA}`);
     if (req.method === 'GET' && url.pathname === '/health') {
       const motores = await detectarMotores();
-      return responder(req, res, 200, { ok: true, motores, modo: MOTOR });
+      return responder(req, res, 200, { ok: true, motores, modo: MOTOR, modelo: MODELO_AGY });
     }
 
     if (req.method === 'POST' && url.pathname === '/ia') {

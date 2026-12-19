@@ -10,7 +10,10 @@ import { restantesHoje, registrarUso, limiteDiario } from './ia-cota.js';
 const CHAVE_LS = 'geminiChave', MODELO_LS = 'geminiModelo';
 const PONTE_URL_LS = 'ponteIaUrl', PONTE_TOKEN_LS = 'ponteIaToken', PONTE_MODO_LS = 'ponteIaModo';
 // Ordem de tentativa: o primeiro que existir para a chave é lembrado (modelos mudam de nome com o tempo).
-export const MODELOS = ['gemini-3.5-flash-lite', 'gemini-3-flash', 'gemini-3-flash-preview', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+export const MODELOS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-3-flash-preview'];
+const PERFIL_MODELO_LS = 'geminiPerfilModelo';
+export const lerPerfilModelo = () => (ls(PERFIL_MODELO_LS) === 'rapido' ? 'rapido' : 'equilibrado');
+export const salvarPerfilModelo = (m) => ls(PERFIL_MODELO_LS, m === 'rapido' ? 'rapido' : 'equilibrado');
 const URL_API = (m) => `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`;
 
 const ls = (k, v) => { try { if (v === undefined) return localStorage.getItem(k) || ''; if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch { return ''; } };
@@ -248,7 +251,12 @@ async function chamarGemini(partes, esquema) {
     generationConfig: { responseMimeType: 'application/json', responseSchema: esquema, temperature: 0.2 },
   });
   const lembrado = ls(MODELO_LS);
-  const ordem = lembrado ? [lembrado, ...MODELOS.filter((m) => m !== lembrado)] : MODELOS;
+  const baseOrdem = lerPerfilModelo() === 'rapido'
+    ? ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-3-flash-preview']
+    : MODELOS;
+  const ordem = lembrado && baseOrdem.includes(lembrado) && lerPerfilModelo() !== 'rapido'
+    ? [lembrado, ...baseOrdem.filter((m) => m !== lembrado)]
+    : baseOrdem;
   for (const modelo of ordem) {
     let r;
     try {
@@ -286,6 +294,88 @@ export async function estimarTexto(texto) {
 export async function lerRotulo(blob) {
   const o = await chamar([{ blob }, { text: PROMPT_ROTULO }], ESQUEMA_ROTULO);
   return { food: rotuloParaAlimento(o), obs: String(o?.observacao || '').trim() };
+}
+
+// ---------- Personal Trainer IA & Nutricionista IA com memória integrada ----------
+const ESQUEMA_ESPECIALISTA = {
+  type: 'OBJECT',
+  properties: {
+    resposta: S,
+    aprendizados: { type: 'ARRAY', items: S },
+    novos_fatos: { type: 'ARRAY', items: S },
+    treino_sugerido: {
+      type: 'OBJECT',
+      properties: {
+        nome: S,
+        exercicios: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: { id: S, series: N, reps_min: N, reps_max: N, descanso_s: N },
+            required: ['id', 'series'],
+          },
+        },
+      },
+    },
+  },
+  required: ['resposta'],
+};
+
+function promptEspecialista(papel) {
+  const base = papel === 'personal'
+    ? `Você é um Personal Trainer e fisiologista do exercício brasileiro de alto nível (referências: Brad Schoenfeld, Mike Israetel/RP, Eric Helms).
+Especialidade: hipertrofia sustentável, força, longevidade articular, saúde metabólica e ganho de massa com pouca gordura.`
+    : `Você é um Nutricionista esportivo e clínico brasileiro baseado em evidências (referências: Helms, Morton, OMS, TACO/TBCA).
+Especialidade: recomposição corporal, longevidade, micronutrientes, fibras, sódio/potássio, hidratação e construção de hábitos sustentáveis.`;
+  return `${base}
+Use os dados reais do dossiê integrado do usuário (treino + dieta + corpo + equipamentos + memória de longo prazo).
+Explique de forma clara, direta (colega) e científica o "porquê" fisiológico ou biomecânico (sem enrolação, sem elogios vazios, sem inventar dados).
+Se o usuário perguntar sobre "perda de gordura localizada", seja honesto com a ciência (déficit energético global reduz gordura sistêmica; não há queima localizada relevante).
+Devolva APENAS JSON válido no esquema pedido:
+- "resposta": resposta prática e personalizada em português do Brasil (pode usar **negrito** e linhas iniciando com "- ").
+- "aprendizados": 1 a 3 lições científicas curtas para o usuário aprender e fixar.
+- "novos_fatos": 0 a 2 fatos duráveis novos que valem lembrar nas próximas conversas (ex.: dor no ombro direito, preferência por treinar 4x/semana, intolerância à lactose). Deixe vazio se não houver fato novo durável.
+- "treino_sugerido": SOMENTE se o usuário pedir para montar/sugerir um treino concreto; use apenas IDs reais do catálogo fornecido no dossiê quando disponíveis.`;
+}
+
+/** Conversa com Personal IA ou Nutricionista IA usando o dossiê longitudinal e histórico recente. */
+export async function conversarEspecialista({ papel = 'personal', pergunta, dossie = {}, historico = [], idsCatalogo = [] } = {}) {
+  const histTxt = (historico || []).slice(-6).map((m) => `${m.papel === 'usuario' ? 'Usuário' : 'Especialista'}: ${m.texto}`).join('\n');
+  const catTxt = papel === 'personal' && idsCatalogo.length
+    ? `\nIDs de exercícios disponíveis (use somente estes ao preencher treino_sugerido): ${idsCatalogo.slice(0, 90).join(', ')}`
+    : '';
+  const txt = `${promptEspecialista(papel)}
+
+DOSSIÊ INTEGRADO DO USUÁRIO (JSON):
+${JSON.stringify(dossie)}${catTxt}
+
+HISTÓRICO RECENTE:
+${histTxt || '(primeira mensagem)'}
+
+PERGUNTA DO USUÁRIO:
+${String(pergunta || '').trim()}`;
+  const o = await chamar([{ text: txt }], ESQUEMA_ESPECIALISTA, { tarefa: `especialista-${papel}` });
+  const treinoBruto = o?.treino_sugerido;
+  const treinoSugerido = treinoBruto?.nome && Array.isArray(treinoBruto?.exercicios) && treinoBruto.exercicios.length
+    ? {
+        nome: String(treinoBruto.nome).trim().slice(0, 80),
+        exercicios: treinoBruto.exercicios
+          .map((e) => ({
+            id: String(e?.id || '').trim(),
+            series: Math.max(1, Math.min(8, Math.round(Number(e?.series) || 3))),
+            repsMin: Math.max(1, Math.min(30, Math.round(Number(e?.reps_min) || 8))),
+            repsMax: Math.max(1, Math.min(40, Math.round(Number(e?.reps_max) || 12))),
+            descansoS: Math.max(0, Math.min(300, Math.round(Number(e?.descanso_s) || 180))),
+          }))
+          .filter((e) => e.id),
+      }
+    : null;
+  return {
+    resposta: String(o?.resposta || 'Não consegui gerar uma resposta agora. Tente reformular sua pergunta.').trim(),
+    aprendizados: Array.isArray(o?.aprendizados) ? o.aprendizados.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 4) : [],
+    novosFatos: Array.isArray(o?.novos_fatos) ? o.novos_fatos.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 3) : [],
+    treinoSugerido: treinoSugerido && treinoSugerido.exercicios.length ? treinoSugerido : null,
+  };
 }
 
 /** Foto de cardápio (porção usual de cada prato) ou receita (quantidades da receita) → { itens, obs }. */

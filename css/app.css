@@ -1059,3 +1059,56 @@ label.linha:has(> input[type=checkbox]) { min-height: 48px; }
   #tela:has([data-bloco="refeicoes"]) > [data-bloco="refeicoes"] { grid-column: 2; grid-row: 1 / span 14; }
   #tela:has([data-bloco="refeicoes"]) > .organizar { grid-column: 1 / -1; max-width: 280px; justify-self: start; margin-top: 8px; }
 }
+
+/* ---------- Especialistas IA (Personal IA & Nutricionista IA com memória integrada) ---------- */
+.esp-wrap { display: flex; flex-direction: column; gap: 10px; }
+.esp-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  background: var(--sup); border: 1px solid var(--borda); border-radius: 14px; padding: 10px 12px;
+}
+.esp-bar-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.esp-bar-info b { font-size: 0.96rem; color: var(--txt); display: inline-flex; align-items: center; gap: 6px; }
+.esp-bar-info b svg { color: var(--acento); }
+.esp-bar-info small { font-size: 12px; color: var(--txt2); }
+.esp-bar-acoes { display: flex; gap: 6px; flex: none; }
+.esp-aviso {
+  background: var(--sup); border: 1px solid var(--borda); border-left: 3px solid var(--alerta);
+  border-radius: 12px; padding: 12px; font-size: 14px; color: var(--txt);
+}
+.esp-chat {
+  display: flex; flex-direction: column; gap: 10px;
+  min-height: 220px; max-height: 54vh; overflow-y: auto; padding: 2px;
+}
+.esp-vazio {
+  background: var(--sup); border: 1px solid var(--borda); border-radius: 14px; padding: 14px;
+}
+.esp-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.esp-chips.scroll { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+.esp-chips.scroll::-webkit-scrollbar { display: none; }
+.esp-chip {
+  flex: none; border: 1px solid var(--borda); background: var(--sup2); color: var(--txt);
+  border-radius: 999px; padding: 7px 12px; font-size: 13px; font-weight: 500; cursor: pointer;
+  text-align: left; white-space: nowrap;
+}
+.esp-vazio .esp-chip { white-space: normal; border-radius: 12px; }
+.esp-chip:active { background: var(--acento-suave); color: var(--acento); }
+.esp-msg {
+  max-width: 92%; border-radius: 14px; padding: 10px 13px; font-size: 14.5px; line-height: 1.48;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.esp-msg p { margin: 0; }
+.esp-msg ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.esp-msg.usr { align-self: flex-end; background: var(--acento-forte); color: #ffffff; border-bottom-right-radius: 4px; }
+.esp-msg.ia { align-self: flex-start; background: var(--sup); border: 1px solid var(--borda); color: var(--txt); border-bottom-left-radius: 4px; }
+.esp-learn {
+  margin-top: 4px; padding: 8px 10px; border-radius: 10px;
+  background: var(--sup2); border: 1px solid var(--borda); font-size: 13px;
+}
+.esp-learn summary { cursor: pointer; font-weight: 600; color: var(--acento); display: flex; align-items: center; gap: 6px; list-style: none; }
+.esp-learn ul { margin: 6px 0 0; padding-left: 18px; color: var(--txt2); }
+.esp-start-btn { margin-top: 6px; min-height: 40px; font-size: 14px; }
+.esp-form {
+  display: flex; gap: 8px; align-items: center; padding-top: 4px;
+}
+.esp-form input[type=text] { flex: 1; min-width: 0; min-height: 46px; height: 46px; border-radius: 12px; }
+.esp-form .btn { flex: none; min-height: 46px; padding: 0 18px; }

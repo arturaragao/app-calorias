@@ -12,6 +12,7 @@ import { metaDoDia } from '../goals.js';
 import { comprimir } from '../photos.js';
 import { motorIA, escanearDespensaFoto, sugerirChefIA, analiseNutricionistaIA } from '../ia.js';
 import { refeicaoPeloHorario } from './sugestao.js';
+import { renderEspecialista } from './especialista-ui.js';
 import {
   CATEGORIAS_DESPENSA, STATUS_DESPENSA, STATUS_ROTULO, proximoStatus, inferirCategoriaDespensa,
   analisarSaudePeriodo, sugerirComprasInteligentes, sugerirRefeicoesDespensa,
@@ -23,6 +24,7 @@ const ABAS = [
   ['chef', 'Chef'],
   ['nutri', 'Saúde'],
   ['compras', 'Compras'],
+  ['ia', 'Nutri IA'],
 ];
 
 let telaEl = null;
@@ -87,6 +89,20 @@ export async function render(tela) {
 
 async function desenhar() {
   topo('<h1 class="esq">Nutrição</h1>');
+
+  if (abaAtual === 'ia') {
+    telaEl.innerHTML = `<div class="nt-wrap">
+      <div class="subtabs" role="tablist" aria-label="Seções de Nutrição">
+        ${ABAS.map(([id, rot]) => `<button type="button" role="tab" data-aba="${id}" aria-selected="${abaAtual === id}">${rot}</button>`).join('')}
+      </div>
+      <div id="nt-ia-box"></div>
+    </div>`;
+    telaEl.querySelectorAll('[data-aba]').forEach((b) => {
+      b.onclick = () => { abaAtual = b.dataset.aba; desenhar(); };
+    });
+    await renderEspecialista(telaEl.querySelector('#nt-ia-box'), { papel: 'nutricionista' });
+    return;
+  }
 
   let corpo = '';
   if (abaAtual === 'despensa') corpo = renderDespensa();

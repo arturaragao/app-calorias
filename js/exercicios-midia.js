@@ -205,13 +205,140 @@ const INSTRUCOES_ESPECIFICAS = {
   ],
 };
 
-/** Retorna URLs verificadas { thumb, frames: [url0, url1] } para o exercício, ou null se customizado. */
+const RC_BASE = 'https://www.repcountapp.com';
+// [slug, temVideoMp4] verificados via scripts/baixar_repcount.py
+export const REPCOUNT_SLUGS = {
+  'abdominal-infra-invertido': ['reverse-crunch', 1],
+  'abdominal-polia-cabo': ['cable-crunch', 1],
+  'abdominal-remador': ['crunch', 1],
+  'abducao-quadril-lateral': ['side-lying-leg-raise', 0],
+  'afundo-barra': ['barbell-lunge', 1],
+  'afundo-halter': ['dumbbell-reverse-lunge', 1],
+  'agachamento-bulgaro-halter': ['bulgarian-split-squat', 0],
+  'agachamento-frontal': ['front-squat', 1],
+  'agachamento-goblet': ['goblet-squat', 1],
+  'agachamento-hack': ['hack-squat', 1],
+  'agachamento-livre': ['squat', 1],
+  'agachamento-smith': ['smith-machine-squat', 1],
+  'arranco-completo': ['snatch', 0],
+  'barra-fixa-neutra': ['neutral-grip-pull-up', 1],
+  'barra-fixa-peso': ['weighted-pull-up', 0],
+  'barra-fixa-pronada': ['pull-up', 1],
+  'barra-fixa-supinada': ['chin-up', 1],
+  'bom-dia-barra': ['good-mornings', 1],
+  'cadeira-abdutora': ['hip-abduction', 1],
+  'cadeira-adutora': ['hip-adduction', 1],
+  'cadeira-extensora': ['leg-extension', 1],
+  'cadeira-flexora': ['seated-leg-curl', 1],
+  'crossover-polia': ['cable-crossover', 1],
+  'crucifixo-inclinado-halter': ['incline-dumbbell-fly', 1],
+  'crucifixo-inverso-banco': ['cable-y-raise', 0],
+  'crucifixo-inverso-halter': ['rear-delt-fly', 1],
+  'crucifixo-inverso-polia': ['cable-rear-delt-fly', 1],
+  'crucifixo-reto-halter': ['dumbbell-fly', 1],
+  'desenvolvimento-arnold': ['arnold-press', 1],
+  'desenvolvimento-barra': ['overhead-press', 1],
+  'desenvolvimento-halter': ['dumbbell-shoulder-press', 1],
+  'elevacao-frontal-halter': ['front-raise', 1],
+  'elevacao-lateral-cabo': ['cable-lateral-raise', 1],
+  'elevacao-lateral-halter': ['dumbbell-lateral-raise', 1],
+  'elevacao-lateral-sentado': ['seated-dumbbell-lateral-raise', 1],
+  'elevacao-pelvica-barra': ['hip-thrust', 1],
+  'elevacao-pernas-barra': ['hanging-leg-raise', 1],
+  'encolhimento-cabo': ['cable-shrug', 1],
+  'encolhimento-halter': ['dumbbell-shrug', 1],
+  'face-pull-cabo': ['face-pulls', 0],
+  'farmers-walk': ['farmers-walk', 1],
+  'flexao-braco': ['push-up', 1],
+  'flexao-diamante': ['diamond-push-up', 1],
+  'flexao-inclinada-maos': ['incline-push-up', 1],
+  'flexao-inclinada-pes': ['decline-push-up', 1],
+  'hang-clean': ['hang-clean', 0],
+  'hang-power-snatch': ['hang-snatch', 0],
+  'leg-press-45': ['leg-press', 1],
+  'levantamento-terra': ['deadlift', 1],
+  'levantamento-terra-romeno': ['romanian-deadlift', 1],
+  'levantamento-terra-sumo': ['sumo-deadlift', 1],
+  'mergulho-banco': ['bench-dip', 1],
+  'mesa-flexora': ['lying-leg-curl', 1],
+  'overhead-squat': ['overhead-squat', 0],
+  'panturrilha-leg-press': ['calf-press', 1],
+  'panturrilha-pe-barra': ['standing-calf-raise', 1],
+  'panturrilha-pe-halter': ['single-leg-calf-raise', 0],
+  'panturrilha-sentado-halter': ['seated-calf-raise', 1],
+  'paralelas-peito': ['chest-dip', 1],
+  'paralelas-triceps': ['triceps-dip', 1],
+  'passada-caminhando-barra': ['walking-lunges', 1],
+  'peck-deck': ['machine-chest-fly', 1],
+  'ponte-gluteo-unilateral': ['single-leg-glute-bridge', 0],
+  'power-clean': ['power-clean', 1],
+  'power-snatch': ['power-snatch', 0],
+  'prancha-abdominal': ['bear-plank', 0],
+  'prancha-lateral': ['side-plank', 0],
+  'pullover-halter': ['dumbbell-pullover', 1],
+  'push-press': ['push-press', 1],
+  'puxada-frente-polia': ['lat-pulldown', 1],
+  'rack-pull': ['rack-pulls', 0],
+  'rdl-halter': ['dumbbell-romanian-deadlift', 1],
+  'remada-alta-halter': ['dumbbell-upright-row', 1],
+  'remada-apoiada-halter': ['chest-supported-row', 1],
+  'remada-baixa-cabo': ['seated-cable-row', 1],
+  'remada-cavalinho': ['t-bar-row', 1],
+  'remada-curvada-barra': ['barbell-row', 1],
+  'remada-pendlay': ['pendlay-row', 0],
+  'remada-unilateral-cabo': ['single-arm-cable-row', 1],
+  'remada-unilateral-halter': ['dumbbell-row', 1],
+  'remada-yates': ['underhand-barbell-row', 1],
+  'rosca-alternada-halter': ['dumbbell-biceps-curl', 1],
+  'rosca-concentrada': ['concentration-curl', 1],
+  'rosca-direta-barra': ['barbell-biceps-curl', 1],
+  'rosca-inclinada-halter': ['incline-dumbbell-curl', 1],
+  'rosca-inversa-barra': ['reverse-curl', 1],
+  'rosca-martelo': ['hammer-curl', 1],
+  'rosca-polia-baixa': ['cable-curl', 1],
+  'rosca-punho-halter': ['wrist-curl', 0],
+  'rosca-scott-barra': ['preacher-curl', 1],
+  'rosca-spider-halter': ['spider-curl', 1],
+  'russian-twist-halter': ['russian-twist', 0],
+  'sissy-squat-livre': ['sissy-squat', 0],
+  'split-jerk': ['split-jerk', 0],
+  'step-up-halter': ['step-ups', 0],
+  'stiff-unilateral-halter': ['single-leg-rdl', 1],
+  'supino-chao-halter': ['dumbbell-floor-press', 0],
+  'supino-declinado-barra': ['decline-bench-press', 1],
+  'supino-declinado-halter': ['decline-dumbbell-press', 1],
+  'supino-inclinado-barra': ['incline-bench-press', 1],
+  'supino-inclinado-halter': ['incline-dumbbell-press', 1],
+  'supino-maquina': ['smith-machine-bench-press', 1],
+  'supino-pegada-fechada': ['close-grip-bench-press', 1],
+  'supino-reto-barra': ['bench-press', 1],
+  'supino-reto-halter': ['dumbbell-bench-press', 1],
+  'thruster-barra': ['thruster', 0],
+  'triceps-coice-halter': ['tricep-kickback', 1],
+  'triceps-frances-halter': ['overhead-triceps-extension', 1],
+  'triceps-frances-polia-corda': ['overhead-cable-triceps-extension', 1],
+  'triceps-polia-barra': ['triceps-pushdown', 1],
+  'triceps-testa-barra': ['dumbbell-skull-crusher', 1],
+};
+
+/** Retorna URLs verificadas { thumb, video, frames, repcountSlug } para o exercício (prioriza RepCount 3D, fallback free-exercise-db). */
 export function imagensExercicio(exId) {
+  const rc = REPCOUNT_SLUGS[exId];
   const pasta = MIDIA_EXERCICIOS[exId];
-  if (!pasta) return null;
-  const f0 = `${BASE_CDN}/${pasta}/0.jpg`;
-  const f1 = `${BASE_CDN}/${pasta}/1.jpg`;
-  return { thumb: f0, frames: [f0, f1] };
+  const f0 = pasta ? `${BASE_CDN}/${pasta}/0.jpg` : null;
+  const f1 = pasta ? `${BASE_CDN}/${pasta}/1.jpg` : null;
+  const frames = f0 && f1 ? [f0, f1] : [];
+  if (rc) {
+    const [slug, temVid] = rc;
+    return {
+      thumb: `${RC_BASE}/images/exercises/${slug}.jpg`,
+      video: temVid ? `${RC_BASE}/videos/exercises/${slug}.mp4` : null,
+      frames,
+      repcountSlug: slug,
+    };
+  }
+  if (!frames.length) return null;
+  return { thumb: f0, video: null, frames, repcountSlug: null };
 }
 
 /** Gera lista numerada de instruções claras em português para qualquer exercício. */

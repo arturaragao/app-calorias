@@ -12,7 +12,7 @@ import { aplicarTema } from '../app.js';
 import { uid, chaveData, fmtNum, fmtKcal, lerNumero, fmtData } from '../utils.js';
 import { exportar, apagarTudo } from '../backup.js';
 import { cartaoDrive, ligarCartaoDrive, confirmarEImportar } from './drive-ui.js';
-import { lerChave, salvarChave, chaveValida, rotuloCota, lerPonte, salvarPonte, testarPonte } from '../ia.js';
+import { lerChave, salvarChave, chaveValida, rotuloCota, lerPonte, salvarPonte, testarPonte, lerPerfilModelo, salvarPerfilModelo } from '../ia.js';
 import { limiteDiario, definirLimite, LIMITE_PADRAO } from '../ia-cota.js';
 import { localDisponivel } from '../ia-local.js';
 import { abrirTour } from './tour.js';
@@ -97,12 +97,17 @@ export async function render(tela) {
         <button class="btn prim">Salvar</button></form>
       ${lerChave() ? '<button class="btn peq suave" data-ia-remover style="margin-top:8px">Remover chave</button>' : ''}
       <p class="mudo" id="ia-status" style="margin:10px 0 6px"></p>
+      <label class="campo" style="margin-top:8px"><span>Perfil do modelo Gemini</span>
+        <select name="ia-perfil-modelo">
+          <option value="equilibrado" ${lerPerfilModelo() === 'equilibrado' ? 'selected' : ''}>Equilibrado (Gemini 2.5 Flash — melhor raciocínio)</option>
+          <option value="rapido" ${lerPerfilModelo() === 'rapido' ? 'selected' : ''}>Rápido e econômico (Gemini 2.5 Flash-Lite — mais cota diária)</option>
+        </select></label>
       <label class="campo"><span>Limite diário de chamadas ao Gemini (do app; padrão ${LIMITE_PADRAO})</span>
         <input type="text" inputmode="numeric" name="ia-limite" value="${limiteDiario()}" style="max-width:120px"></label>
       <p class="mudo" style="margin:0;font-size:.76rem">O Google não informa a cota restante; este limite do app evita esbarrar nela. Se o Chrome tiver a IA embutida (Gemini Nano) pronta, ela é usada primeiro: offline e sem contar no limite.</p>
       <hr style="border:0;border-top:1px solid var(--borda);margin:14px 0">
       <h3 style="margin:0 0 4px;font-size:1rem">Ponte Privada (PC via Tailscale)</h3>
-      <p class="mudo" style="margin:0 0 8px">Opcional: usa suas cotas locais do Antigravity ou Claude Code pelo seu computador (ideal para fotos corporais privadas e revisões semanais completas). Rode <code>scripts/ponte-ia.mjs</code> no PC.</p>
+      <p class="mudo" style="margin:0 0 8px">Opcional: usa suas cotas locais do Antigravity (padrão <b>Helium</b>, rápido e barato) ou Claude Code pelo seu computador — ideal para fotos privadas e revisões completas. Rode <code>scripts/ponte-ia.mjs</code> no PC.</p>
       <form id="f-ponte" novalidate>
         <label class="campo"><span>Endereço da ponte (use HTTPS via <code>tailscale serve</code>)</span><input type="url" name="ponteUrl" value="${esc(lerPonte().url)}" placeholder="https://sua-maquina.sua-tailnet.ts.net" autocomplete="off"></label>
         <label class="campo"><span>Token</span><input type="password" name="ponteToken" value="${esc(lerPonte().token)}" placeholder="Token definido em PONTE_TOKEN" autocomplete="off"></label>
@@ -169,7 +174,7 @@ export async function render(tela) {
     st.textContent = 'Testando conexão…';
     try {
       const r = await testarPonte();
-      st.textContent = `Conectado! Motores disponíveis: ${(r.motores || []).join(', ') || 'nenhum detectado'}.`;
+      st.textContent = `Conectado! Motores: ${(r.motores || []).join(', ') || 'nenhum'}${r.modelo ? ` · modelo padrão: ${r.modelo}` : ''}.`;
     } catch (err) {
       st.textContent = err.message || 'Falha ao conectar à ponte.';
     }
@@ -187,6 +192,11 @@ export async function render(tela) {
 
   tela.onchange = (e) => {
     if (e.target.id === 'vibrar') { try { localStorage.setItem('vibrar', e.target.checked ? 'sim' : 'nao'); } catch {} if (e.target.checked) navigator.vibrate?.(15); return; }
+    if (e.target.name === 'ia-perfil-modelo') {
+      salvarPerfilModelo(e.target.value);
+      aviso(e.target.value === 'rapido' ? 'Perfil rápido ativado (Flash-Lite).' : 'Perfil equilibrado ativado (Flash).');
+      return;
+    }
     if (e.target.name === 'ia-limite') {
       const n = lerNumero(e.target.value);
       if (!(n >= 1 && n <= 500)) { e.target.value = limiteDiario(); return aviso('Use um número de 1 a 500.'); }

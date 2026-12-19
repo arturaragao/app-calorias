@@ -1,5 +1,5 @@
 // sw.js — cache versionado leve (offline). Ao mudar arquivos, incremente VERSAO.
-const VERSAO = 'v37';   // manter igual a js/versao.js
+const VERSAO = 'v38';   // manter igual a js/versao.js
 const CACHE = `calorias-${VERSAO}`;
 const ARQUIVOS = [
   './', 'index.html', 'css/app.css', 'css/treino.css', 'css/nutri.css', 'manifest.webmanifest', 'foods.json', 'porcoes.json',
@@ -14,7 +14,7 @@ const ARQUIVOS = [
   'js/views/onboarding.js', 'js/views/config.js', 'js/views/progresso.js',
   'js/progress.js', 'js/backup.js', 'js/versao.js',
   'js/views/alimento-form.js', 'js/views/receita.js', 'js/views/fotos.js', 'js/views/importar.js',
-  'js/ia.js', 'js/drive.js', 'js/views/foto-ia.js', 'js/views/drive-ui.js',
+  'js/ia.js', 'js/coach-memoria.js', 'js/views/especialista-ui.js', 'js/drive.js', 'js/views/foto-ia.js', 'js/views/drive-ui.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
   'icons/atalho-adicionar.png', 'icons/atalho-codigo.png', 'icons/atalho-peso.png', 'icons/atalho-foto.png', 'icons/atalho-falar.png', 'icons/atalho-agua.png',
   'js/views/relatorio-img.js', 'js/views/salvas.js',
@@ -88,6 +88,23 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method === 'POST' && url.origin === location.origin && url.pathname.endsWith('/compartilhar')) {
     e.respondWith(receberCompartilhado(e.request));
+    return;
+  }
+  if (e.request.method === 'GET' && url.origin === 'https://www.repcountapp.com'
+    && /^\/(images|videos)\/exercises\//.test(url.pathname)) {
+    e.respondWith(
+      caches.open('calorias-midia-v1').then(async (c) => {
+        const hit = await c.match(e.request);
+        if (hit) return hit;
+        try {
+          const resp = await fetch(e.request);
+          if (resp && (resp.ok || resp.type === 'opaque')) c.put(e.request, resp.clone()).catch(() => {});
+          return resp;
+        } catch {
+          return Response.error();
+        }
+      })
+    );
     return;
   }
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;

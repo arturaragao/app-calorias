@@ -26,6 +26,7 @@ import {
   graficoExercicioSVG, avaliarForcaRelativa, gradeConsistenciaTreino,
 } from '../treino-pro.js';
 import { imagensExercicio, instrucoesExercicio } from '../exercicios-midia.js';
+import { renderEspecialista } from './especialista-ui.js';
 
 const CHAVE_ATIVO = 'treinoAtivo';
 const TIPOS_SERIE = ['trabalho', 'aquec', 'falha', 'drop'];
@@ -51,11 +52,26 @@ function pararDemo() {
 
 function avatarExHtml(def, exId, nome, tamanho = 44) {
   const realDef = def || (exId ? buscarExercicio(exId, catalogoAtual()) : null);
+  const midia = exId ? imagensExercicio(exId) : null;
+  if (midia?.repcountSlug && midia.thumb) {
+    return `<span class="hv-ex-ava rc-ava" style="width:${tamanho}px;height:${tamanho}px" data-rc-id="${esc(exId)}" data-rc-sz="${tamanho}"><img src="${esc(midia.thumb)}" alt="" loading="lazy" decoding="async"></span>`;
+  }
   return renderAvatarMuscular(realDef, tamanho);
 }
 
-function ligarFallbackAvatares() {
-  // Avatares anatômicos 3D são renderizados offline via SVG + imagem local.
+function ligarFallbackAvatares(raiz) {
+  if (!raiz?.querySelectorAll) return;
+  const cat = catalogoAtual();
+  raiz.querySelectorAll('.hv-ex-ava.rc-ava img').forEach((img) => {
+    img.onerror = () => {
+      const wrap = img.closest('.hv-ex-ava.rc-ava');
+      if (!wrap) return;
+      const exId = wrap.dataset.rcId;
+      const sz = Number(wrap.dataset.rcSz) || 44;
+      const def = exId ? buscarExercicio(exId, cat) : null;
+      wrap.outerHTML = renderAvatarMuscular(def, sz);
+    };
+  });
 }
 
 // ---------- Helpers de persistência ----------
@@ -178,16 +194,40 @@ function desenharHome() {
   const tabsHtml = `<div class="subtabs" role="tablist" aria-label="Seções de Treino">
     <button type="button" role="tab" data-tr-aba="rotinas" aria-selected="${subAbaHome === 'rotinas'}">Treinos</button>
     <button type="button" role="tab" data-tr-aba="corpo" aria-selected="${subAbaHome === 'corpo'}">Corpo</button>
+    <button type="button" role="tab" data-tr-aba="personal" aria-selected="${subAbaHome === 'personal'}">Personal</button>
     <button type="button" role="tab" data-tr-aba="historico" aria-selected="${subAbaHome === 'historico'}">Histórico</button>
   </div>`;
 
   let corpoHtml = '';
   if (subAbaHome === 'rotinas') corpoHtml = htmlAbaRotinas();
   else if (subAbaHome === 'corpo') corpoHtml = htmlAbaCorpo();
+  else if (subAbaHome === 'personal') corpoHtml = '<div id="tr-personal-box"></div>';
   else corpoHtml = htmlAbaHistorico();
 
   telaEl.innerHTML = `<div class="tr-wrap">${tabsHtml}${corpoHtml}</div>`;
   ligarEventosHome();
+  if (subAbaHome === 'personal') {
+    const cat = catalogoAtual();
+    renderEspecialista($('#tr-personal-box', telaEl), {
+      papel: 'personal',
+      catalogo: cat,
+      aoIniciarTreino: async (ts) => {
+        const exs = (ts.exercicios || []).map((it) => {
+          const def = buscarExercicio(it.id, cat);
+          if (!def) return null;
+          return {
+            id: def.id,
+            nome: def.nome,
+            faixaReps: [it.repsMin || def.faixaReps?.[0] || 8, it.repsMax || def.faixaReps?.[1] || 12],
+            descansoS: it.descansoS ?? cfgTreino().cicloPadraoS ?? 180,
+            series: Array.from({ length: it.series || 3 }, () => ({ tipo: 'trabalho', kg: 0, reps: it.repsMin || 8, rir: '', feita: false })),
+          };
+        }).filter(Boolean);
+        if (!exs.length) return aviso('Nenhum exercício válido encontrado na sugestão.');
+        await iniciarSessao({ nome: ts.nome || 'Treino Personal IA', exercicios: exs });
+      },
+    });
+  }
 }
 
 function htmlAbaRotinas() {
@@ -1092,9 +1132,20 @@ function folhaDetalheExercicio(exId) {
         </div>` : ''}
       </div>`;
     }
-    return `<div class="hv-media-stage">
-      <img class="hv-demo-img" id="hv-demo-img" src="${esc(midia.frames[quadro])}" alt="Demonstração de ${esc(def?.nome || 'exercício')}" decoding="async">
-      <button type="button" class="hv-media-toggle" data-toggle-anim aria-label="${animando ? 'Pausar demonstração' : 'Retomar demonstração'}">${ic(animando ? 'pause' : 'play', 'p')}</button>
+    if (midia.video) {
+      return `<div class="hv-media-stage rc-stage">
+        <video class="hv-demo-vid" id="hv-demo-vid" src="${esc(midia.video)}" poster="${esc(midia.thumb)}" ${animando ? 'autoplay' : ''} loop muted playsinline preload="metadata"></video>
+        <button type="button" class="hv-media-toggle" data-toggle-anim aria-label="${animando ? 'Pausar demonstração' : 'Retomar demonstração'}">${ic(animando ? 'pause' : 'play', 'p')}</button>
+        <div class="hv-media-mode">
+          <button type="button" data-mv="demo" aria-pressed="true">Demonstração</button>
+          <button type="button" data-mv="musculos" aria-pressed="false">Músculos</button>
+        </div>
+      </div>`;
+    }
+    const imgSrc = midia.frames?.length ? midia.frames[quadro] : midia.thumb;
+    return `<div class="hv-media-stage${midia.repcountSlug ? ' rc-stage' : ''}">
+      <img class="hv-demo-img" id="hv-demo-img" src="${esc(imgSrc)}" alt="Demonstração de ${esc(def?.nome || 'exercício')}" decoding="async"${midia.repcountSlug ? ' style="object-fit:contain;background:#fff"' : ''}>
+      ${midia.frames?.length > 1 ? `<button type="button" class="hv-media-toggle" data-toggle-anim aria-label="${animando ? 'Pausar demonstração' : 'Retomar demonstração'}">${ic(animando ? 'pause' : 'play', 'p')}</button>` : ''}
       <div class="hv-media-mode">
         <button type="button" data-mv="demo" aria-pressed="true">Demonstração</button>
         <button type="button" data-mv="musculos" aria-pressed="false">Músculos</button>
@@ -1104,7 +1155,7 @@ function folhaDetalheExercicio(exId) {
 
   const iniciarAnim = () => {
     pararDemo();
-    if (!midia || modoVisual !== 'demo' || !animando) return;
+    if (!midia || midia.video || modoVisual !== 'demo' || !animando || !midia.frames || midia.frames.length < 2) return;
     intervaloDemo = setInterval(() => {
       const img = $('#hv-demo-img', p);
       if (!img || !document.body.contains(p)) { pararDemo(); return; }
@@ -1126,7 +1177,18 @@ function folhaDetalheExercicio(exId) {
       b.onclick = () => { modoVisual = b.dataset.mv; pintar(); };
     });
     const tog = $('[data-toggle-anim]', box);
-    if (tog) tog.onclick = () => { animando = !animando; pintar(); };
+    const vid = $('#hv-demo-vid', box);
+    if (tog) tog.onclick = () => {
+      animando = !animando;
+      if (vid) {
+        if (animando) vid.play().catch(() => {}); else vid.pause();
+        tog.innerHTML = ic(animando ? 'pause' : 'play', 'p');
+        tog.setAttribute('aria-label', animando ? 'Pausar demonstração' : 'Retomar demonstração');
+      } else {
+        pintar();
+      }
+    };
+    if (vid) vid.onerror = () => { modoVisual = 'musculos'; pintar(); };
     const img = $('#hv-demo-img', box);
     if (img) img.onerror = () => { modoVisual = 'musculos'; pintar(); };
     iniciarAnim();
@@ -1560,6 +1622,7 @@ function folhaEditarRotina(rotinaId) {
       <button type="button" class="tr-btn-largo" style="margin-bottom:8px" data-add>${ic('plus', 'p')} Adicionar exercício</button>
       <button type="button" class="tr-btn-largo forte" data-salvar>Salvar treino</button>
       ${existente ? '<button type="button" class="tr-btn-largo perigo" style="margin-top:8px" data-apagar>Excluir treino</button>' : ''}`);
+    ligarFallbackAvatares(p);
     p.querySelectorAll('[data-rem]').forEach((b) => { b.onclick = () => { r.nome = $('#rt-nome', p).value; r.exercicios.splice(Number(b.dataset.rem), 1); abrir(); }; });
     $('[data-add]', p).onclick = () => {
       r.nome = $('#rt-nome', p).value;

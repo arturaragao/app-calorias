@@ -1,0 +1,564 @@
+{
+  "base": "https://www.repcountapp.com",
+  "total_catalogo": 130,
+  "total_mapeados": 111,
+  "slugs_verificados": {
+    "arnold-press": {
+      "img": true,
+      "vid": true
+    },
+    "barbell-biceps-curl": {
+      "img": true,
+      "vid": true
+    },
+    "barbell-lunge": {
+      "img": true,
+      "vid": true
+    },
+    "barbell-row": {
+      "img": true,
+      "vid": true
+    },
+    "bear-plank": {
+      "img": true,
+      "vid": false
+    },
+    "bench-dip": {
+      "img": true,
+      "vid": true
+    },
+    "bench-press": {
+      "img": true,
+      "vid": true
+    },
+    "bulgarian-split-squat": {
+      "img": true,
+      "vid": false
+    },
+    "cable-crossover": {
+      "img": true,
+      "vid": true
+    },
+    "cable-crunch": {
+      "img": true,
+      "vid": true
+    },
+    "cable-curl": {
+      "img": true,
+      "vid": true
+    },
+    "cable-lateral-raise": {
+      "img": true,
+      "vid": true
+    },
+    "cable-rear-delt-fly": {
+      "img": true,
+      "vid": true
+    },
+    "cable-shrug": {
+      "img": true,
+      "vid": true
+    },
+    "cable-y-raise": {
+      "img": true,
+      "vid": false
+    },
+    "calf-press": {
+      "img": true,
+      "vid": true
+    },
+    "chest-dip": {
+      "img": true,
+      "vid": true
+    },
+    "chest-supported-row": {
+      "img": true,
+      "vid": true
+    },
+    "chin-up": {
+      "img": true,
+      "vid": true
+    },
+    "close-grip-bench-press": {
+      "img": true,
+      "vid": true
+    },
+    "concentration-curl": {
+      "img": true,
+      "vid": true
+    },
+    "crunch": {
+      "img": true,
+      "vid": true
+    },
+    "deadlift": {
+      "img": true,
+      "vid": true
+    },
+    "decline-bench-press": {
+      "img": true,
+      "vid": true
+    },
+    "decline-dumbbell-press": {
+      "img": true,
+      "vid": true
+    },
+    "decline-push-up": {
+      "img": true,
+      "vid": true
+    },
+    "diamond-push-up": {
+      "img": true,
+      "vid": true
+    },
+    "dumbbell-bench-press": {
+      "img": true,
+      "vid": true
+    },
+    "dumbbell-biceps-curl": {
+      "img": true,
+      "vid": true
+    },
+    "dumbbell-floor-press": {
+      "img": true,
+      "vid": false
+    },
+    "dumbbell-fly": {
+      "img": true,
+      "vid": true
+    },
+    "dumbbell-lateral-raise": {
+      "img": true,
+      "vid": true
+    },
+    "dumbbell-pullover": {
+      "img": true,
+      "vid": true
+    },
+    "dumbbell-reverse-lunge": {
+      "img": true,
+      "vid": true
+    },
+    "dumbbell-romanian-deadlift": {
+      "img": true,
+      "vid": true
+    },
+    "dumbbell-row": {
+      "img": true,
+      "vid": true
+    },
+    "dumbbell-shoulder-press": {
+      "img": true,
+      "vid": true
+    },
+    "dumbbell-shrug": {
+      "img": true,
+      "vid": true
+    },
+    "dumbbell-skull-crusher": {
+      "img": true,
+      "vid": true
+    },
+    "dumbbell-upright-row": {
+      "img": true,
+      "vid": true
+    },
+    "face-pulls": {
+      "img": true,
+      "vid": false
+    },
+    "farmers-walk": {
+      "img": true,
+      "vid": true
+    },
+    "front-raise": {
+      "img": true,
+      "vid": true
+    },
+    "front-squat": {
+      "img": true,
+      "vid": true
+    },
+    "goblet-squat": {
+      "img": true,
+      "vid": true
+    },
+    "good-mornings": {
+      "img": true,
+      "vid": true
+    },
+    "hack-squat": {
+      "img": true,
+      "vid": true
+    },
+    "hammer-curl": {
+      "img": true,
+      "vid": true
+    },
+    "hang-clean": {
+      "img": true,
+      "vid": false
+    },
+    "hang-snatch": {
+      "img": true,
+      "vid": false
+    },
+    "hanging-leg-raise": {
+      "img": true,
+      "vid": true
+    },
+    "hip-abduction": {
+      "img": true,
+      "vid": true
+    },
+    "hip-adduction": {
+      "img": true,
+      "vid": true
+    },
+    "hip-thrust": {
+      "img": true,
+      "vid": true
+    },
+    "incline-bench-press": {
+      "img": true,
+      "vid": true
+    },
+    "incline-dumbbell-curl": {
+      "img": true,
+      "vid": true
+    },
+    "incline-dumbbell-fly": {
+      "img": true,
+      "vid": true
+    },
+    "incline-dumbbell-press": {
+      "img": true,
+      "vid": true
+    },
+    "incline-push-up": {
+      "img": true,
+      "vid": true
+    },
+    "lat-pulldown": {
+      "img": true,
+      "vid": true
+    },
+    "leg-extension": {
+      "img": true,
+      "vid": true
+    },
+    "leg-press": {
+      "img": true,
+      "vid": true
+    },
+    "lying-leg-curl": {
+      "img": true,
+      "vid": true
+    },
+    "machine-chest-fly": {
+      "img": true,
+      "vid": true
+    },
+    "neutral-grip-pull-up": {
+      "img": true,
+      "vid": true
+    },
+    "overhead-cable-triceps-extension": {
+      "img": true,
+      "vid": true
+    },
+    "overhead-press": {
+      "img": true,
+      "vid": true
+    },
+    "overhead-squat": {
+      "img": true,
+      "vid": false
+    },
+    "overhead-triceps-extension": {
+      "img": true,
+      "vid": true
+    },
+    "pendlay-row": {
+      "img": true,
+      "vid": false
+    },
+    "power-clean": {
+      "img": true,
+      "vid": true
+    },
+    "power-snatch": {
+      "img": true,
+      "vid": false
+    },
+    "preacher-curl": {
+      "img": true,
+      "vid": true
+    },
+    "pull-up": {
+      "img": true,
+      "vid": true
+    },
+    "push-press": {
+      "img": true,
+      "vid": true
+    },
+    "push-up": {
+      "img": true,
+      "vid": true
+    },
+    "rack-pulls": {
+      "img": true,
+      "vid": false
+    },
+    "rear-delt-fly": {
+      "img": true,
+      "vid": true
+    },
+    "reverse-crunch": {
+      "img": true,
+      "vid": true
+    },
+    "reverse-curl": {
+      "img": true,
+      "vid": true
+    },
+    "romanian-deadlift": {
+      "img": true,
+      "vid": true
+    },
+    "russian-twist": {
+      "img": true,
+      "vid": false
+    },
+    "seated-cable-row": {
+      "img": true,
+      "vid": true
+    },
+    "seated-calf-raise": {
+      "img": true,
+      "vid": true
+    },
+    "seated-dumbbell-lateral-raise": {
+      "img": true,
+      "vid": true
+    },
+    "seated-leg-curl": {
+      "img": true,
+      "vid": true
+    },
+    "side-lying-leg-raise": {
+      "img": true,
+      "vid": false
+    },
+    "side-plank": {
+      "img": true,
+      "vid": false
+    },
+    "single-arm-cable-row": {
+      "img": true,
+      "vid": true
+    },
+    "single-leg-calf-raise": {
+      "img": true,
+      "vid": false
+    },
+    "single-leg-glute-bridge": {
+      "img": true,
+      "vid": false
+    },
+    "single-leg-rdl": {
+      "img": true,
+      "vid": true
+    },
+    "sissy-squat": {
+      "img": true,
+      "vid": false
+    },
+    "smith-machine-bench-press": {
+      "img": true,
+      "vid": true
+    },
+    "smith-machine-squat": {
+      "img": true,
+      "vid": true
+    },
+    "snatch": {
+      "img": true,
+      "vid": false
+    },
+    "spider-curl": {
+      "img": true,
+      "vid": true
+    },
+    "split-jerk": {
+      "img": true,
+      "vid": false
+    },
+    "squat": {
+      "img": true,
+      "vid": true
+    },
+    "standing-calf-raise": {
+      "img": true,
+      "vid": true
+    },
+    "step-ups": {
+      "img": true,
+      "vid": false
+    },
+    "sumo-deadlift": {
+      "img": true,
+      "vid": true
+    },
+    "t-bar-row": {
+      "img": true,
+      "vid": true
+    },
+    "thruster": {
+      "img": true,
+      "vid": false
+    },
+    "tricep-kickback": {
+      "img": true,
+      "vid": true
+    },
+    "triceps-dip": {
+      "img": true,
+      "vid": true
+    },
+    "triceps-pushdown": {
+      "img": true,
+      "vid": true
+    },
+    "underhand-barbell-row": {
+      "img": true,
+      "vid": true
+    },
+    "walking-lunges": {
+      "img": true,
+      "vid": true
+    },
+    "weighted-pull-up": {
+      "img": true,
+      "vid": false
+    },
+    "wrist-curl": {
+      "img": true,
+      "vid": false
+    }
+  },
+  "mapa": {
+    "abdominal-infra-invertido": "reverse-crunch",
+    "abdominal-polia-cabo": "cable-crunch",
+    "abdominal-remador": "crunch",
+    "abducao-quadril-lateral": "side-lying-leg-raise",
+    "afundo-barra": "barbell-lunge",
+    "afundo-halter": "dumbbell-reverse-lunge",
+    "agachamento-bulgaro-halter": "bulgarian-split-squat",
+    "agachamento-frontal": "front-squat",
+    "agachamento-goblet": "goblet-squat",
+    "agachamento-hack": "hack-squat",
+    "agachamento-livre": "squat",
+    "agachamento-smith": "smith-machine-squat",
+    "arranco-completo": "snatch",
+    "barra-fixa-neutra": "neutral-grip-pull-up",
+    "barra-fixa-peso": "weighted-pull-up",
+    "barra-fixa-pronada": "pull-up",
+    "barra-fixa-supinada": "chin-up",
+    "bom-dia-barra": "good-mornings",
+    "cadeira-abdutora": "hip-abduction",
+    "cadeira-adutora": "hip-adduction",
+    "cadeira-extensora": "leg-extension",
+    "cadeira-flexora": "seated-leg-curl",
+    "crossover-polia": "cable-crossover",
+    "crucifixo-inclinado-halter": "incline-dumbbell-fly",
+    "crucifixo-inverso-banco": "cable-y-raise",
+    "crucifixo-inverso-halter": "rear-delt-fly",
+    "crucifixo-inverso-polia": "cable-rear-delt-fly",
+    "crucifixo-reto-halter": "dumbbell-fly",
+    "desenvolvimento-arnold": "arnold-press",
+    "desenvolvimento-barra": "overhead-press",
+    "desenvolvimento-halter": "dumbbell-shoulder-press",
+    "elevacao-frontal-halter": "front-raise",
+    "elevacao-lateral-cabo": "cable-lateral-raise",
+    "elevacao-lateral-halter": "dumbbell-lateral-raise",
+    "elevacao-lateral-sentado": "seated-dumbbell-lateral-raise",
+    "elevacao-pelvica-barra": "hip-thrust",
+    "elevacao-pernas-barra": "hanging-leg-raise",
+    "encolhimento-cabo": "cable-shrug",
+    "encolhimento-halter": "dumbbell-shrug",
+    "face-pull-cabo": "face-pulls",
+    "farmers-walk": "farmers-walk",
+    "flexao-braco": "push-up",
+    "flexao-diamante": "diamond-push-up",
+    "flexao-inclinada-maos": "incline-push-up",
+    "flexao-inclinada-pes": "decline-push-up",
+    "hang-clean": "hang-clean",
+    "hang-power-snatch": "hang-snatch",
+    "leg-press-45": "leg-press",
+    "levantamento-terra": "deadlift",
+    "levantamento-terra-romeno": "romanian-deadlift",
+    "levantamento-terra-sumo": "sumo-deadlift",
+    "mergulho-banco": "bench-dip",
+    "mesa-flexora": "lying-leg-curl",
+    "overhead-squat": "overhead-squat",
+    "panturrilha-leg-press": "calf-press",
+    "panturrilha-pe-barra": "standing-calf-raise",
+    "panturrilha-pe-halter": "single-leg-calf-raise",
+    "panturrilha-sentado-halter": "seated-calf-raise",
+    "paralelas-peito": "chest-dip",
+    "paralelas-triceps": "triceps-dip",
+    "passada-caminhando-barra": "walking-lunges",
+    "peck-deck": "machine-chest-fly",
+    "ponte-gluteo-unilateral": "single-leg-glute-bridge",
+    "power-clean": "power-clean",
+    "power-snatch": "power-snatch",
+    "prancha-abdominal": "bear-plank",
+    "prancha-lateral": "side-plank",
+    "pullover-halter": "dumbbell-pullover",
+    "push-press": "push-press",
+    "puxada-frente-polia": "lat-pulldown",
+    "rack-pull": "rack-pulls",
+    "rdl-halter": "dumbbell-romanian-deadlift",
+    "remada-alta-halter": "dumbbell-upright-row",
+    "remada-apoiada-halter": "chest-supported-row",
+    "remada-baixa-cabo": "seated-cable-row",
+    "remada-cavalinho": "t-bar-row",
+    "remada-curvada-barra": "barbell-row",
+    "remada-pendlay": "pendlay-row",
+    "remada-unilateral-cabo": "single-arm-cable-row",
+    "remada-unilateral-halter": "dumbbell-row",
+    "remada-yates": "underhand-barbell-row",
+    "rosca-alternada-halter": "dumbbell-biceps-curl",
+    "rosca-concentrada": "concentration-curl",
+    "rosca-direta-barra": "barbell-biceps-curl",
+    "rosca-inclinada-halter": "incline-dumbbell-curl",
+    "rosca-inversa-barra": "reverse-curl",
+    "rosca-martelo": "hammer-curl",
+    "rosca-polia-baixa": "cable-curl",
+    "rosca-punho-halter": "wrist-curl",
+    "rosca-scott-barra": "preacher-curl",
+    "rosca-spider-halter": "spider-curl",
+    "russian-twist-halter": "russian-twist",
+    "sissy-squat-livre": "sissy-squat",
+    "split-jerk": "split-jerk",
+    "step-up-halter": "step-ups",
+    "stiff-unilateral-halter": "single-leg-rdl",
+    "supino-chao-halter": "dumbbell-floor-press",
+    "supino-declinado-barra": "decline-bench-press",
+    "supino-declinado-halter": "decline-dumbbell-press",
+    "supino-inclinado-barra": "incline-bench-press",
+    "supino-inclinado-halter": "incline-dumbbell-press",
+    "supino-maquina": "smith-machine-bench-press",
+    "supino-pegada-fechada": "close-grip-bench-press",
+    "supino-reto-barra": "bench-press",
+    "supino-reto-halter": "dumbbell-bench-press",
+    "thruster-barra": "thruster",
+    "triceps-coice-halter": "tricep-kickback",
+    "triceps-frances-halter": "overhead-triceps-extension",
+    "triceps-frances-polia-corda": "overhead-cable-triceps-extension",
+    "triceps-polia-barra": "triceps-pushdown",
+    "triceps-testa-barra": "dumbbell-skull-crusher"
+  }
+}

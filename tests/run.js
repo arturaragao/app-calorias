@@ -1619,6 +1619,45 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
     eq(cfg.treino.notasExercicios['supino-reto-barra'], 'banco 0');
     eq(cfg.treino.notasExercicios['barra-fixa-peso'], 'cinto 10kg');
   });
+
+  t('v38: RepCount 3D slugs verificados e vídeos MP4 em imagensExercicio', async () => {
+    const slugs = Object.keys(EM.REPCOUNT_SLUGS || {});
+    if (slugs.length < 70) throw new Error('poucos slugs RepCount: ' + slugs.length);
+    const ag = EM.imagensExercicio('agachamento-livre');
+    if (!ag || !ag.thumb.startsWith('https://www.repcountapp.com/images/exercises/')) throw new Error('agachamento sem thumb RepCount');
+    if (!ag.video || !ag.video.endsWith('.mp4')) throw new Error('agachamento sem video MP4 RepCount');
+    if (!ag.frames.length) throw new Error('agachamento perdeu fallback free-exercise-db');
+  });
+
+  t('v38: memória integrada (dossiê longitudinal, deduplicação e histórico)', async () => {
+    const CM = await import('../js/coach-memoria.js');
+    const fatos = CM.mesclarFatosMemoria(['Dor no ombro direito', 'Treino 4x/semana'], ['dor no ombro direito', 'Lactose leve']);
+    eq(fatos.length, 3);
+    let hist = [];
+    for (let i = 0; i < 25; i++) hist = CM.adicionarMensagemHistorico(hist, { papel: 'usuario', texto: 'msg ' + i }, 20);
+    eq(hist.length, 20);
+    eq(hist[0].texto, 'msg 5');
+    const d = CM.montarDossieIntegrado({
+      perfil: { sexo: 'M', altura: 178, peso: 80, objetivo: 'ganhar' },
+      metas: { base: { kcal: 2700 } },
+      config: { equipamentosCasa: ['barra_olimpica', 'halteres'], projeto: { fase: 'bulking', prioridades: ['delt_lat'] } },
+      dias: [['2026-12-19', { data: '2026-12-19', refeicoes: { almoco: [{ n: { kcal: 800, prot: 60, carb: 90, gord: 20, fibra: 8, sodio_mg: 700, potassio_mg: 900 } }] } }]],
+      aguas: [['2026-12-19', { itens: [{ ml: 500 }, { ml: 500 }] }]],
+      pesos: [['2026-12-10', { kg: 79.2 }], ['2026-12-19', { kg: 80.0 }]],
+      despensa: [['p1', { nome: 'Ovo', status: 'tem' }]],
+      sessoes: [{ id: 'w1', fimMs: Date.now() - 3600000, exercicios: [{ id: 'supino-reto-barra', nome: 'Supino Reto com Barra', series: [{ tipo: 'trabalho', kg: 80, reps: 8, feita: true }] }] }],
+      rotinas: [{ nome: 'Peito e Tríceps' }],
+      fadiga: { peito_med: { series7d: 6, mev: 6, status: 'recuperando', recuperacao: 60, negligenciado: false } },
+      catalogo: EX.EXERCICIOS,
+      memoriaLonga: fatos,
+    });
+    eq(d.perfil.pesoKg, 80);
+    eq(d.perfil.variacao14dKg, 0.8);
+    eq(d.dieta14d.mediaAguaMl, 1000);
+    eq(d.dieta14d.despensaEmCasa[0], 'Ovo');
+    eq(d.treino28d.topPRs.length, 1);
+    eq(d.memoriaLonga.length, 3);
+  });
 }
 
 // ---------- Resultado ----------

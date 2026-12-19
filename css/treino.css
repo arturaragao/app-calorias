@@ -210,6 +210,14 @@
   display: grid; place-items: center; font-weight: 700; font-size: 13px;
 }
 .hv-ex-ava.mm-ava svg { display: block; width: 100%; height: 100%; }
+.hv-ex-ava.rc-ava { background: #ffffff; border-color: var(--borda); }
+.hv-ex-ava.rc-ava img {
+  width: 100%; height: 100%; object-fit: cover; object-position: 22% 50%; display: block;
+}
+.hv-media-stage.rc-stage { background: #ffffff; }
+.hv-media-stage video.hv-demo-vid {
+  width: 100%; height: 100%; object-fit: contain; display: block; background: #ffffff;
+}
 .hv-ex-ava img {
   width: 100%; height: 100%; object-fit: cover; display: block;
 }
