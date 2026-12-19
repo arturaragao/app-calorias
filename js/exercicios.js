@@ -491,9 +491,113 @@ export const EXERCICIOS = [
   ex('barra-fixa-peso', 'Barra Fixa com Peso', 'Costas', ['barra_fixa'], true, [6, 10], 120,
     { latissimo: 1.0, romboides: 0.6, trap_inf: 0.45, biceps_longa: 0.5, biceps_curta: 0.45, antebraco: 0.4 },
     'Use cinto de carga; puxe o peito em direção à barra sem balançar o corpo.', ['weighted pull up', 'pull up (weighted)']),
+  // ---------- Expansão de Catálogo v36 ----------
+  ex('puxada-triangulo-polia', 'Puxada Triângulo na Polia', 'Costas', ['polia_cabo'], true, [8, 12], 90,
+    { latissimo: 1.0, romboides: 0.55, braquial: 0.5, biceps_longa: 0.4 },
+    'Incline levemente o tronco e puxe o triângulo até o centro do peito.', ['close grip lat pulldown']),
+  ex('remada-cavalinho', 'Remada Cavalinho (T-Bar)', 'Costas', ['barra_olimpica'], true, [6, 10], 120,
+    { trap_med: 0.9, romboides: 0.9, latissimo: 0.85, eretores: 0.55, delt_post: 0.45 },
+    'Mantenha o peito erguido e puxe próximo ao baixo abdômen.', ['t-bar row', 't bar row']),
+  ex('panturrilha-leg-press', 'Panturrilha no Leg Press', 'Pernas', ['maquinas'], false, [12, 20], 60,
+    { pant_gastro: 1.0, pant_soleo: 0.6 },
+    'Amplitude máxima no alongamento e pausa de 1 segundo em cima.', ['calf press']),
+  ex('rosca-scott-barra', 'Rosca Scott com Barra', 'Braços', ['barra_olimpica', 'banco'], false, [8, 12], 75,
+    { biceps_curta: 1.0, braquial: 0.7, biceps_longa: 0.45 },
+    'Evite hiperestender os cotovelos na descida; controle a excêntrica.', ['preacher curl']),
+  ex('triceps-frances-polia-corda', 'Tríceps Francês na Polia (Corda)', 'Braços', ['polia_cabo'], false, [10, 14], 75,
+    { triceps_longa: 1.0, triceps_lat_med: 0.65 },
+    'Máximo alongamento da cabeça longa do tríceps acima da cabeça.', ['overhead cable tricep extension']),
+  ex('abdominal-polia-cabo', 'Abdominal na Polia (Cabo)', 'Core', ['polia_cabo'], false, [12, 20], 60,
+    { reto_abd: 1.0, obliquos: 0.4 },
+    'Ajoelhado, flexione a coluna trazendo as costelas ao quadril sem puxar com os braços.', ['cable crunch']),
+  ex('abdominal-infra-invertido', 'Abdominal Infra (Invertido)', 'Core', ['peso_corporal'], false, [12, 20], 45,
+    { reto_abd: 1.0, obliquos: 0.35 },
+    'Retire o quadril levemente do chão controlando a volta.', ['reverse crunch']),
+  ex('elevacao-lateral-sentado', 'Elevação Lateral Sentado com Halteres', 'Ombros', ['halteres', 'banco'], false, [12, 18], 60,
+    { delt_lat: 1.0, trap_sup: 0.25 },
+    'Sentado reduz o impulso do tronco e isola mais o deltoide lateral.', ['seated lateral raise']),
+  ex('passada-caminhando-barra', 'Passada Caminhando com Barra', 'Pernas', ['barra_olimpica'], true, [8, 12], 120,
+    { quad_vastos: 0.9, gluteo_max: 0.85, quad_reto: 0.7, adutores: 0.5, gluteo_med: 0.5 },
+    'Passos firmes mantendo tronco ereto e joelho alinhado.', ['walking lunge', 'barbell walking lunge']),
+  ex('encolhimento-cabo', 'Encolhimento no Cabo', 'Costas', ['polia_cabo'], false, [12, 18], 60,
+    { trap_sup: 1.0, antebraco: 0.35 },
+    'Eleve os ombros em direção às orelhas com pausa no topo.', ['cable shrug']),
+  ex('stiff-halteres', 'Stiff com Halteres', 'Pernas', ['halteres'], true, [8, 12], 90,
+    { isquiotibiais: 1.0, gluteo_max: 0.75, eretores: 0.6 },
+    'Halteres colados às coxas e joelhos levemente destravados.', ['dumbbell stiff leg deadlift']),
+  ex('crucifixo-inverso-polia', 'Crucifixo Inverso na Polia', 'Ombros', ['polia_cabo'], false, [12, 18], 60,
+    { delt_post: 1.0, romboides: 0.6, trap_med: 0.5 },
+    'Tensão constante no deltoide posterior em toda a abertura.', ['cable rear delt fly']),
 ];
 
 export const EXERCICIO_POR_ID = Object.fromEntries(EXERCICIOS.map((e) => [e.id, e]));
+
+export const METAS_VOLUME_PRESETS = {
+  superior: {
+    id: 'superior',
+    nome: 'Foco Superior (Braços, Ombros, Peito, Costas)',
+    metas: { Peitoral: 14, Costas: 16, Ombros: 16, Braços: 14, Pernas: 10, Core: 8 },
+  },
+  inferior: {
+    id: 'inferior',
+    nome: 'Foco Inferiores (Pernas e Glúteos)',
+    metas: { Peitoral: 8, Costas: 10, Ombros: 10, Braços: 8, Pernas: 18, Core: 8 },
+  },
+  equilibrado: {
+    id: 'equilibrado',
+    nome: 'Equilibrado (Corpo Todo)',
+    metas: { Peitoral: 12, Costas: 14, Ombros: 12, Braços: 10, Pernas: 14, Core: 8 },
+  },
+};
+
+export const ROTINAS_PADRAO_INFERIOR = [
+  {
+    id: 'inf-perna-anterior',
+    nome: 'Perna Anterior (Quadríceps)',
+    descricao: 'Foco em quadríceps, adutores e panturrilha.',
+    exercicios: [
+      { id: 'agachamento-livre', series: 4, faixaReps: [6, 10] },
+      { id: 'leg-press-45', series: 3, faixaReps: [10, 12] },
+      { id: 'cadeira-extensora', series: 3, faixaReps: [12, 15] },
+      { id: 'afundo-halter', series: 3, faixaReps: [10, 12] },
+      { id: 'panturrilha-pe-halter', series: 4, faixaReps: [12, 20] },
+    ],
+  },
+  {
+    id: 'inf-perna-posterior',
+    nome: 'Perna Posterior e Glúteos',
+    descricao: 'Foco em posteriores, glúteo máximo/médio e core.',
+    exercicios: [
+      { id: 'elevacao-pelvica-barra', series: 4, faixaReps: [8, 12] },
+      { id: 'levantamento-terra-romeno', series: 4, faixaReps: [8, 10] },
+      { id: 'mesa-flexora', series: 3, faixaReps: [10, 14] },
+      { id: 'cadeira-abdutora', series: 3, faixaReps: [15, 20] },
+      { id: 'gluteo-polia-coice', series: 3, faixaReps: [12, 16] },
+    ],
+  },
+  {
+    id: 'inf-costas-biceps',
+    nome: 'Costas e Bíceps',
+    descricao: 'Puxadas, remadas e bíceps.',
+    exercicios: [
+      { id: 'puxada-frente-polia', series: 3, faixaReps: [8, 12] },
+      { id: 'remada-baixa-cabo', series: 3, faixaReps: [10, 12] },
+      { id: 'face-pull-cabo', series: 3, faixaReps: [12, 18] },
+      { id: 'rosca-alternada-halter', series: 3, faixaReps: [10, 14] },
+    ],
+  },
+  {
+    id: 'inf-peito-ombro-triceps',
+    nome: 'Peito, Ombro e Tríceps',
+    descricao: 'Empurrar equilibrado para superiores.',
+    exercicios: [
+      { id: 'supino-inclinado-halter', series: 3, faixaReps: [8, 12] },
+      { id: 'desenvolvimento-halter', series: 3, faixaReps: [8, 12] },
+      { id: 'elevacao-lateral-halter', series: 3, faixaReps: [12, 18] },
+      { id: 'triceps-polia-corda', series: 3, faixaReps: [12, 15] },
+    ],
+  },
+];
 
 export const ROTINAS_PADRAO = [
   {
@@ -501,25 +605,25 @@ export const ROTINAS_PADRAO = [
     nome: 'Costas e Bíceps',
     descricao: 'Barra fixa com peso, remada curvada, polia e bíceps.',
     exercicios: [
-      { id: 'barra-fixa-peso', series: 4, faixaReps: [6, 10] },
-      { id: 'remada-curvada-barra', series: 4, faixaReps: [6, 10] },
-      { id: 'remada-unilateral-cabo', series: 3, faixaReps: [10, 14] },
+      { id: 'barra-fixa-peso', series: 3, faixaReps: [6, 10] },
+      { id: 'remada-curvada-barra', series: 3, faixaReps: [6, 10] },
+      { id: 'remada-unilateral-cabo', series: 3, faixaReps: [8, 12] },
       { id: 'puxada-frente-polia', series: 3, faixaReps: [8, 12] },
-      { id: 'rosca-direta-barra', series: 3, faixaReps: [8, 12] },
-      { id: 'rosca-martelo', series: 3, faixaReps: [10, 14] },
+      { id: 'rosca-direta-barra', series: 3, faixaReps: [6, 10] },
+      { id: 'rosca-martelo', series: 3, faixaReps: [8, 12] },
     ],
   },
   {
     id: 'casa-peito-triceps',
     nome: 'Peito e Tríceps',
-    descricao: 'Supino reto/inclinado, paralelas com peso e tríceps na polia.',
+    descricao: 'Supino reto/inclinado, paralelas com peso e tríceps.',
     exercicios: [
-      { id: 'supino-reto-barra', series: 4, faixaReps: [6, 10] },
-      { id: 'supino-inclinado-halter', series: 3, faixaReps: [8, 12] },
-      { id: 'paralelas-peito', series: 3, faixaReps: [6, 12] },
-      { id: 'crossover-polia', series: 3, faixaReps: [12, 16] },
-      { id: 'triceps-polia-corda', series: 3, faixaReps: [10, 15] },
-      { id: 'triceps-frances-halter', series: 3, faixaReps: [10, 14] },
+      { id: 'supino-reto-barra', series: 3, faixaReps: [6, 10] },
+      { id: 'supino-inclinado-halter', series: 3, faixaReps: [6, 10] },
+      { id: 'paralelas-peito', series: 3, faixaReps: [6, 10] },
+      { id: 'crossover-polia', series: 3, faixaReps: [10, 15] },
+      { id: 'triceps-polia-corda', series: 3, faixaReps: [10, 14] },
+      { id: 'triceps-frances-polia-corda', series: 3, faixaReps: [10, 14] },
     ],
   },
   {
@@ -527,8 +631,8 @@ export const ROTINAS_PADRAO = [
     nome: 'Perna',
     descricao: 'Agachamento livre, terra romeno, extensora, flexora e panturrilha.',
     exercicios: [
-      { id: 'agachamento-livre', series: 4, faixaReps: [6, 10] },
-      { id: 'levantamento-terra-romeno', series: 4, faixaReps: [8, 10] },
+      { id: 'agachamento-livre', series: 3, faixaReps: [6, 10] },
+      { id: 'levantamento-terra-romeno', series: 3, faixaReps: [6, 10] },
       { id: 'cadeira-extensora', series: 3, faixaReps: [10, 15] },
       { id: 'mesa-flexora', series: 3, faixaReps: [10, 14] },
       { id: 'panturrilha-pe-barra', series: 4, faixaReps: [12, 20] },
@@ -537,14 +641,15 @@ export const ROTINAS_PADRAO = [
   {
     id: 'casa-ombro-bracos',
     nome: 'Ombro, Bíceps e Tríceps',
-    descricao: 'Desenvolvimento, lateral/posterior no cabo e braços completos.',
+    descricao: 'Foco em deltoides, braços completos e abdômen.',
     exercicios: [
-      { id: 'desenvolvimento-halter', series: 4, faixaReps: [8, 12] },
+      { id: 'desenvolvimento-halter', series: 3, faixaReps: [6, 10] },
       { id: 'elevacao-lateral-cabo', series: 4, faixaReps: [12, 18] },
-      { id: 'face-pull-cabo', series: 3, faixaReps: [12, 20] },
-      { id: 'rosca-inclinada-halter', series: 3, faixaReps: [10, 14] },
+      { id: 'face-pull-cabo', series: 3, faixaReps: [12, 18] },
+      { id: 'rosca-inclinada-halter', series: 3, faixaReps: [8, 12] },
       { id: 'rosca-polia-baixa', series: 3, faixaReps: [10, 14] },
-      { id: 'paralelas-triceps', series: 3, faixaReps: [8, 12] },
+      { id: 'paralelas-triceps', series: 3, faixaReps: [6, 10] },
+      { id: 'elevacao-pernas-barra', series: 3, faixaReps: [10, 15] },
     ],
   },
 ];

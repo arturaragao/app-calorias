@@ -4,7 +4,8 @@ import { iniciarDB } from './db.js';
 import { estado, carregarEstado } from './state.js';
 import { $, $$, aviso, fecharFolha, esqueleto } from './ui.js';
 import { chaveData } from './utils.js';
-import { tentarAuto, clientId } from './drive.js';
+import { tentarAuto, clientId, baixarBackup } from './drive.js';
+import { importar } from './backup.js';
 import { exigeLogin, lerSessaoAuth, renderTelaLogin } from './auth.js';
 import { aplicarCores } from './cores.js';
 import { folhaOrganizar } from './layout.js';
@@ -161,7 +162,22 @@ async function iniciar() {
     if ((location.hash.slice(1) || 'diario').startsWith('diario')) navegar();
   });
   if (exigeLogin(clientId(), lerSessaoAuth())) {
-    renderTelaLogin($('#tela'), clientId(), () => iniciarAppPosAuth());
+    renderTelaLogin($('#tela'), clientId(), async ({ accessToken } = {}) => {
+      if (!estado.perfil && accessToken) {
+        try {
+          const b = await baixarBackup(accessToken);
+          if (b?.obj) {
+            await importar(b.obj);
+            await carregarEstado();
+            aviso('Dados sincronizados do seu Google Drive.');
+          }
+        } catch (err) {
+          // Sem backup prévio no Drive: segue normalmente para o onboarding inicial
+          if (err?.message && !/nenhum backup/i.test(err.message)) console.warn('Sync Drive inicial:', err.message);
+        }
+      }
+      await iniciarAppPosAuth();
+    });
     registrarSW();
     return;
   }

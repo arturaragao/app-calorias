@@ -6,7 +6,7 @@
 
 import { exportar } from './backup.js';
 
-export const CLIENT_ID_PADRAO = '';   // ID do cliente OAuth (público, não é segredo); também pode ser colado em Ajustes
+export const CLIENT_ID_PADRAO = '52135680165-osm3mvv6adf2id28e67u5s67rs1kf6js.apps.googleusercontent.com';   // mesmo ID OAuth público do Rádio/Pato (origem https://arturaragao.github.io)
 export const NOME_ARQUIVO = 'app-calorias-backup.json';
 const ESCOPO = 'https://www.googleapis.com/auth/drive.file';
 const API = 'https://www.googleapis.com/drive/v3/files', UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';

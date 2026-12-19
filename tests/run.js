@@ -1523,6 +1523,60 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
     const pts90 = TP.historicoExercicio('barra-fixa-pronada', ses, { diasPeriodo: 90, agoraMs: Date.parse('2026-12-19T12:00:00Z') });
     eq(pts90.length, 2);
   });
+
+  t('v36: decodificação CSV (UTF-8, UTF-16LE BOM, Windows-1252) e limpeza de acentos', async () => {
+    const TR = await import('../js/treino.js');
+    // UTF-8 com acentos
+    const u8 = new TextEncoder().encode('Costas e Bíceps,Peito e Tríceps').buffer;
+    eq(TR.decodificarCsvBytes(u8), 'Costas e Bíceps,Peito e Tríceps');
+    // UTF-16LE com BOM
+    const s16 = 'Peito e Tríceps';
+    const b16 = new Uint8Array(2 + s16.length * 2);
+    b16[0] = 0xFF; b16[1] = 0xFE;
+    for (let i = 0; i < s16.length; i++) { b16[2 + i * 2] = s16.charCodeAt(i); b16[3 + i * 2] = 0; }
+    eq(TR.decodificarCsvBytes(b16.buffer), s16);
+    // Windows-1252 ('Bíceps' = 42 ED 63 65 70 73)
+    const w1252 = new Uint8Array([0x42, 0xED, 0x63, 0x65, 0x70, 0x73]).buffer;
+    eq(TR.decodificarCsvBytes(w1252), 'Bíceps');
+    eq(TR.limparTextoCorrompido('Costas e B\uFFFDceps'), 'Costas e Bíceps');
+    eq(TR.limparTextoCorrompido('Peito e Tr\uFFFDceps'), 'Peito e Tríceps');
+  });
+
+  t('v36: extrairRotinasDoHistorico ignora títulos genéricos e sessões com <2 exercícios', async () => {
+    const TR = await import('../js/treino.js');
+    const ses = [
+      { id: 'g1', nome: 'Treinamento de tarde', data: '2026-12-10', inicioMs: 5000, fimMs: 6000, exercicios: [
+        { id: 'supino-reto-barra', series: [{ tipo: 'trabalho', kg: 60, reps: 8 }] },
+        { id: 'remada-curvada-barra', series: [{ tipo: 'trabalho', kg: 60, reps: 8 }] },
+      ] },
+      { id: 'g2', nome: 'Treinamento noturno', data: '2026-12-11', inicioMs: 6000, fimMs: 7000, exercicios: [
+        { id: 'supino-reto-barra', series: [{ tipo: 'trabalho', kg: 60, reps: 8 }] },
+        { id: 'remada-curvada-barra', series: [{ tipo: 'trabalho', kg: 60, reps: 8 }] },
+      ] },
+      { id: 's1', nome: 'Só Bíceps', data: '2026-12-12', inicioMs: 7000, fimMs: 8000, exercicios: [
+        { id: 'rosca-direta-barra', series: [{ tipo: 'trabalho', kg: 30, reps: 10 }] },
+      ] },
+      { id: 'ok1', nome: 'Peito e Tríceps', data: '2026-12-13', inicioMs: 8000, fimMs: 9000, exercicios: [
+        { id: 'supino-reto-barra', series: [{ tipo: 'trabalho', kg: 70, reps: 8 }] },
+        { id: 'paralelas-triceps', series: [{ tipo: 'trabalho', kg: 10, reps: 8 }] },
+      ] },
+    ];
+    const rots = TR.extrairRotinasDoHistorico(ses, EX.EXERCICIOS);
+    eq(rots.length, 1);
+    eq(rots[0].nome, 'Peito e Tríceps');
+  });
+
+  t('v36: metas de volume, 4 treinos padrão inferior, Client ID e catálogo >=130', async () => {
+    const DR = await import('../js/drive.js');
+    if (!DR.CLIENT_ID_PADRAO.endsWith('.apps.googleusercontent.com')) throw new Error('CLIENT_ID_PADRAO inválido');
+    eq(Object.keys(EX.METAS_VOLUME_PRESETS).length, 3);
+    eq(EX.ROTINAS_PADRAO.length, 4);
+    eq(EX.ROTINAS_PADRAO_INFERIOR.length, 4);
+    for (const r of EX.ROTINAS_PADRAO_INFERIOR) {
+      for (const it of r.exercicios) if (!EX.EXERCICIO_POR_ID[it.id]) throw new Error('id inválido em ROTINAS_PADRAO_INFERIOR: ' + it.id);
+    }
+    if (EX.EXERCICIOS.length < 130) throw new Error('esperado >=130 exercícios, veio ' + EX.EXERCICIOS.length);
+  });
 }
 
 // ---------- Resultado ----------

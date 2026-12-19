@@ -306,7 +306,7 @@
   text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--borda);
 }
 .hv-zebra th:last-child, .hv-zebra td:last-child { text-align: right; }
-.hv-zebra td { padding: 11px 12px; color: var(--txt); }
+.hv-zebra td { padding: 7px 10px; color: var(--txt); }
 .hv-zebra tbody tr:nth-child(even) { background: var(--sup2); }
 .hv-zebra.esq th:last-child, .hv-zebra.esq td:last-child { text-align: left; }
 .hv-zebra.centro th, .hv-zebra.centro td { text-align: center; }
@@ -368,40 +368,63 @@
   padding: 2px 0;
 }
 
-/* Tabela SÉRIE | ANTERIOR | KG | REPS | ✓ (Hevy Print 1) */
-.hv-table { display: flex; flex-direction: column; gap: 6px; }
+/* Tabela SÉRIE | ANTERIOR | KG | REPS | ✓ (fileiras finas e botões −/+ práticos) */
+.hv-table { display: flex; flex-direction: column; gap: 4px; }
 .hv-cab, .hv-row {
-  display: grid; grid-template-columns: 38px 1fr 68px 64px 40px; gap: 6px; align-items: center;
+  display: grid; grid-template-columns: 28px minmax(64px, 1fr) 98px 88px 32px; gap: 4px; align-items: center;
 }
 .hv-cab {
-  font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
-  color: var(--txt2); text-align: center; padding: 2px 6px;
+  font-size: 10px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--txt2); text-align: center; padding: 1px 4px;
 }
-.hv-cab span:nth-child(2) { text-align: left; padding-left: 4px; }
+.hv-cab span:nth-child(2) { text-align: left; padding-left: 2px; }
+.hv-row-wrap { position: relative; overflow: hidden; border-radius: 8px; }
+.hv-del-bg {
+  position: absolute; top: 0; right: 0; bottom: 0; width: 130px; background: var(--perigo); color: #ffffff;
+  border-radius: 0 8px 8px 0;
+  display: flex; align-items: center; justify-content: flex-end; padding-right: 14px;
+  font-size: 12px; font-weight: 700; gap: 4px;
+}
 .hv-row {
-  padding: 4px 6px; border-radius: 10px;
-  transition: background-color var(--dur-c) var(--curva);
+  position: relative; background: var(--bg); padding: 2px 4px; border-radius: 8px;
+  touch-action: pan-y; transition: background-color var(--dur-c) var(--curva), transform .16s ease;
 }
+.hv-row.arrastando { transition: none; }
 .hv-row.feita { background: var(--ok-suave); }
 .hv-set-btn {
-  width: 34px; height: 34px; margin: 0 auto; border-radius: 8px; border: 0;
-  background: var(--sup2); color: var(--txt); font-weight: 700; font-size: 14px; cursor: pointer;
+  width: 28px; height: 28px; margin: 0 auto; border-radius: 7px; border: 0;
+  background: var(--sup2); color: var(--txt); font-weight: 700; font-size: 12px; cursor: pointer;
 }
 .hv-set-btn.aquec { color: var(--alerta); }
-.hv-set-btn.falha { color: var(--perigo); }
+.hv-set-btn.falha { background: var(--perigo-suave); color: var(--perigo); }
 .hv-set-btn.drop { color: var(--acento); }
 .hv-prev {
-  font-size: 13px; color: var(--txt2); font-variant-numeric: tabular-nums;
-  padding-left: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: 12px; color: var(--txt2); font-variant-numeric: tabular-nums;
+  padding-left: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  display: inline-flex; align-items: center; gap: 3px;
 }
-.hv-inp {
-  width: 100%; min-height: 38px; border: 1px solid var(--borda); border-radius: 8px;
+.hv-pr-ico { color: #f59e0b; display: inline-flex; flex: none; }
+.hv-pr-ico svg { width: 13px; height: 13px; }
+.hv-num-wrap {
+  display: grid; grid-template-columns: 22px 1fr 22px; align-items: center;
+  border: 1px solid var(--borda); border-radius: 7px; background: var(--sup); overflow: hidden;
+  min-height: 32px; min-width: 0;
+}
+.hv-step-btn {
+  height: 30px; border: 0; background: var(--sup2); color: var(--txt);
+  font-size: 14px; font-weight: 700; line-height: 1; padding: 0; cursor: pointer;
+  display: grid; place-items: center;
+}
+.hv-step-btn:active { background: var(--acento-suave); color: var(--acento); }
+.hv-num-wrap .hv-inp {
+  width: 100%; min-width: 0; min-height: 30px; height: 30px; border: 0; border-radius: 0;
   background: transparent; color: var(--txt); text-align: center;
-  font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; padding: 0 2px;
+  font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; padding: 0;
+  box-shadow: none;
 }
-.hv-inp:focus { outline: none; border-color: var(--acento); background: var(--sup); }
+.hv-num-wrap .hv-inp:focus { outline: none; background: var(--acento-suave); box-shadow: none; }
 .hv-chk {
-  width: 36px; height: 36px; margin: 0 auto; border-radius: 8px; border: 0;
+  width: 30px; height: 30px; margin: 0 auto; border-radius: 7px; border: 0;
   background: var(--sup2); color: var(--txt2); display: grid; place-items: center; cursor: pointer;
   transition: background-color var(--dur-c) var(--curva), color var(--dur-c) var(--curva), transform var(--dur-c) var(--curva);
 }
@@ -557,6 +580,7 @@
 .tp-chart-pills button[aria-selected="true"] { background: var(--acento-forte); color: #ffffff; }
 
 @media (max-width: 390px) {
-  .hv-cab, .hv-row { grid-template-columns: 32px 1fr 58px 54px 36px; gap: 4px; }
-  .hv-prev { font-size: 12px; }
+  .hv-cab, .hv-row { grid-template-columns: 26px minmax(52px, 1fr) 88px 80px 30px; gap: 3px; }
+  .hv-num-wrap { grid-template-columns: 20px 1fr 20px; }
+  .hv-prev { font-size: 11px; }
 }

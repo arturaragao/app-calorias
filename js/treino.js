@@ -528,18 +528,55 @@ export function importarHevyCSV(textoCsv, catalogo = EXERCICIOS) {
   return { sessoes, customizados: [...customMap.values()], totalLinhas: linhas.length - 1, ignoradasData };
 }
 
+/** Decodifica bytes de CSV detectando UTF-16LE/BE (BOM), UTF-8 estrito e fallback Windows-1252 (evita acentos corrompidos). */
+export function decodificarCsvBytes(buffer) {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  if (bytes.length >= 2 && bytes[0] === 0xFF && bytes[1] === 0xFE) {
+    return new TextDecoder('utf-16le').decode(bytes.subarray(2));
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xFE && bytes[1] === 0xFF) {
+    return new TextDecoder('utf-16be').decode(bytes.subarray(2));
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder('windows-1252').decode(bytes);
+  }
+}
+
+/** Corrige caracteres corrompidos/substituição comuns em nomes importados do Hevy (ex.: Bceps/Trceps). */
+export function limparTextoCorrompido(str) {
+  return String(str || '')
+    .replace(/B[\uFFFD\u4E00-\u9FFF?]+ceps/gi, 'Bíceps')
+    .replace(/Tr[\uFFFD\u4E00-\u9FFF?]+ceps/gi, 'Tríceps')
+    .replace(/Gl[\uFFFD\u4E00-\u9FFF?]+teo/gi, 'Glúteo')
+    .replace(/M[\uFFFD\u4E00-\u9FFF?]+sculo/gi, 'Músculo')
+    .replace(/S[\uFFFD\u4E00-\u9FFF?]+rie/gi, 'Série')
+    .replace(/Repeti[\uFFFD\u4E00-\u9FFF?]+(?:o|es)/gi, (m) => (m.endsWith('es') ? 'Repetições' : 'Repetição'))
+    .replace(/\uFFFD/g, '')
+    .trim();
+}
+
+const NOMES_GENERICOS_HEVY = [
+  'treinamento de tarde', 'treinamento da tarde', 'treinamento noturno', 'treinamento de noite',
+  'treinamento da noite', 'treinamento de madrugada', 'treinamento da madrugada', 'treinamento matinal',
+  'treinamento da manha', 'treinamento de manha', 'treino livre', 'morning workout', 'afternoon workout',
+  'evening workout', 'night workout', 'midday workout', 'lunch workout', 'workout',
+];
+
 /**
- * Agrupa sessões pelo nome normalizado e devolve as rotinas mais recentes de cada treino
- * (ex.: Costas e Bíceps, Ombro, Bíceps e Tríceps, Perna, Peito e Tríceps).
+ * Agrupa sessões pelo nome limpo, ignora sessões genéricas/incompletas (< 2 exercícios)
+ * e devolve até `limite` treinos principais mais recentes.
  */
-export function extrairRotinasDoHistorico(sessoes = [], catalogo = EXERCICIOS) {
+export function extrairRotinasDoHistorico(sessoes = [], catalogo = EXERCICIOS, { limite = 6 } = {}) {
   const ord = ordenarSessoes(sessoes);
   const vistas = new Map();
   for (const s of ord) {
-    const nome = String(s.nome || '').trim();
-    if (!nome || !(s.exercicios || []).length) continue;
+    const nome = limparTextoCorrompido(s.nome || '');
+    if (!nome || (s.exercicios || []).length < 2) continue;
     const chave = normTxt(nome);
     if (!chave || vistas.has(chave)) continue;
+    if (NOMES_GENERICOS_HEVY.some((g) => chave === g || chave.startsWith(g + ' '))) continue;
     const exercicios = s.exercicios
       .filter((e) => (e.series || []).some((x) => x.tipo !== 'aquec'))
       .map((e) => {
@@ -550,20 +587,21 @@ export function extrairRotinasDoHistorico(sessoes = [], catalogo = EXERCICIOS) {
         const maxR = repsVals.length ? Math.max(minR, Math.max(...repsVals)) : (def?.faixaReps?.[1] || 12);
         return {
           id: e.id,
-          nome: def?.nome || e.nome,
+          nome: def?.nome || limparTextoCorrompido(e.nome),
           series: Math.max(1, trab.length),
           faixaReps: [minR, maxR],
         };
       });
-    if (!exercicios.length) continue;
+    if (exercicios.length < 2) continue;
     vistas.set(chave, {
       id: `hist-${chave.replace(/[^a-z0-9]+/g, '-').slice(0, 36)}`,
       nome,
-      descricao: `Sincronizada do último treino (${s.data || ''})`,
+      descricao: `Sincronizado do último treino (${s.data || ''})`,
       origem: 'historico',
       dataBase: s.data || '',
       exercicios,
     });
+    if (vistas.size >= limite) break;
   }
   return [...vistas.values()];
 }

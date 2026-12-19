@@ -130,6 +130,18 @@ export const MIDIA_EXERCICIOS = {
   'paralelas-peito': 'Dips_-_Chest_Version',
   'paralelas-triceps': 'Dips_-_Triceps_Version',
   'barra-fixa-peso': 'Pullups',
+  'puxada-triangulo-polia': 'Close-Grip_Front_Lat_Pulldown',
+  'remada-cavalinho': 'T-Bar_Row_with_Handle',
+  'panturrilha-leg-press': 'Calf_Press_On_The_Leg_Press_Machine',
+  'rosca-scott-barra': 'Preacher_Curl',
+  'triceps-frances-polia-corda': 'Triceps_Overhead_Extension_with_Rope',
+  'abdominal-polia-cabo': 'Cable_Crunch',
+  'abdominal-infra-invertido': 'Reverse_Crunch',
+  'elevacao-lateral-sentado': 'Seated_Side_Lateral_Raise',
+  'passada-caminhando-barra': 'Barbell_Walking_Lunge',
+  'encolhimento-cabo': 'Cable_Shrugs',
+  'stiff-halteres': 'Stiff-Legged_Dumbbell_Deadlift',
+  'crucifixo-inverso-polia': 'Cable_Rear_Delt_Fly',
 };
 
 const INSTRUCOES_ESPECIFICAS = {

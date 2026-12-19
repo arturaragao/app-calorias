@@ -142,16 +142,17 @@ export function renderMiniMapa(destaques = {}) {
 
 /**
  * Ícone circular 3D anatômico do exercício (100% offline e uniforme).
- * Foca automaticamente na vista Frente ou Costas conforme o músculo primário,
- * acendendo o primário em vermelho vivo (#ff3b30) e os secundários em azul claro (#38bdf8).
+ * Enquadra inteligentemente pernas/corpo inteiro para exercícios de inferiores (sem cortar panturrilha/coxa)
+ * e tronco superior para superiores, destacando o músculo primário em vermelho vivo (#ff3b30) e secundários em azul (#7dd3fc).
  */
 export function renderAvatarMuscular(def, tamanho = 44) {
   const subs = Object.entries(def?.submusculos || {}).sort((a, b) => b[1] - a[1]);
   const topId = subs[0]?.[0];
   const topDef = topId ? SUBMUSCULO_POR_ID[topId] : null;
   const ehCostas = topDef?.lado === 'costas';
+  const ehInferior = topDef?.grupo === 'Pernas';
+  const ehCore = topDef?.grupo === 'Core';
   const mapaFormas = ehCostas ? FORMAS_COSTAS : FORMAS_FRENTE;
-  const vbox = ehCostas ? '535 110 326 600' : '36 110 326 600';
   const prims = subs.filter(([, w]) => w >= 0.75).map(([id]) => id);
   const secs = subs.filter(([, w]) => w < 0.75 && w >= 0.35).map(([id]) => id);
 
@@ -162,22 +163,33 @@ export function renderAvatarMuscular(def, tamanho = 44) {
   for (const id of prims) {
     if (mapaFormas[id]) camadas.push(`<g style="fill:#ff3b30">${mapaFormas[id]}</g>`);
   }
-  // Se o músculo primário não apareceu nesta vista (ex.: lado === 'ambos'), tenta pintar na vista escolhida
   if (!camadas.length && topId && FORMAS_FRENTE[topId]) {
     camadas.push(`<g style="fill:#ff3b30">${FORMAS_FRENTE[topId]}</g>`);
   }
-  // Posicionamento da imagem 900x783 dentro do quadrado focado em frente ou costas
-  const imgX = ehCostas ? -535 : -36;
-  const imgY = -110;
-  const size = Number(tamanho) || 44;
 
+  // Janela do crop dentro de corpo-anatomia.png (900x783):
+  // - Inferiores: mostra quadril, coxas e panturrilhas inteiras (y 340..765)
+  // - Core: tronco médio inteiro (y 170..470)
+  // - Superiores: ombros, peito/costas e braços (y 120..420)
+  const figX = ehCostas ? 515 : 16;
+  const cropW = 365;
+  let cropY = 125;
+  let cropH = 365;
+  if (ehInferior) {
+    // Corpo inteiro inferior — inclui glúteos/quadríceps até o tornozelo/panturrilha
+    cropY = 345;
+    cropH = 420;
+  } else if (ehCore) {
+    cropY = 180;
+    cropH = 340;
+  }
+
+  const size = Number(tamanho) || 44;
   return `<div class="hv-ex-ava mm-ava" style="width:${size}px;height:${size}px" aria-hidden="true">
-    <svg viewBox="0 0 326 326" width="${size}" height="${size}" preserveAspectRatio="xMidYMin slice">
-      <rect width="326" height="326" fill="#000"/>
-      <g transform="translate(${ehCostas ? -535 : -36}, -115)">
-        <image href="icons/corpo-anatomia.png" x="0" y="0" width="${IMG_W}" height="${IMG_H}"/>
-        <g style="mix-blend-mode:multiply">${camadas.join('')}</g>
-      </g>
+    <svg viewBox="${figX} ${cropY} ${cropW} ${cropH}" width="${size}" height="${size}" preserveAspectRatio="xMidYMid meet">
+      <rect x="${figX}" y="${cropY}" width="${cropW}" height="${cropH}" fill="#000"/>
+      <image href="icons/corpo-anatomia.png" x="0" y="0" width="${IMG_W}" height="${IMG_H}"/>
+      <g style="mix-blend-mode:multiply">${camadas.join('')}</g>
     </svg>
   </div>`;
 }

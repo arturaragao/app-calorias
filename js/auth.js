@@ -1,16 +1,15 @@
-// auth.js — controle de acesso opcional via Google Identity Services com allowlist por hash SHA-256.
+// auth.js — login Google obrigatório com allowlist por hash SHA-256 e conexão automática ao Google Drive individual.
 // Nenhum e-mail é armazenado em texto puro no repositório público.
-// Ativa automaticamente assim que um Client ID OAuth for salvo em Ajustes › Backup no Google Drive.
 
 export const SALT_AUTH = 'dieta-auth-v1:';
 export const HASHES_AUTORIZADOS = [
-  '8da5de73979aaf963331499e86f5f2d6bac40cd119791c38e0a59302a42ad676',
-  'e64048639582296b4ea15c0523a99389dab03e54b317d066a561728dc45a9e9c',
+  '8da5de73979aaf963331499e86f5f2d6bac40cd119791c38e0a59302a42ad676', // perfil superior
+  'e64048639582296b4ea15c0523a99389dab03e54b317d066a561728dc45a9e9c', // perfil inferior
 ];
 const CHAVE_SESSAO = 'dietaAuth';
-const ESCOPO_LOGIN = 'openid email profile';
+const ESCOPO_LOGIN = 'openid email profile https://www.googleapis.com/auth/drive.file';
 
-/** Calcula SHA-256 hexadecimal de (sal + email normalizado). Pura e compatível com browser e Node. */
+/** Calcula SHA-256 hexadecimal de (sal + email normalizado). */
 export async function hashEmail(email) {
   const norm = String(email || '').trim().toLowerCase();
   if (!norm) return '';
@@ -25,10 +24,16 @@ export async function emailAutorizado(email) {
   return !!h && HASHES_AUTORIZADOS.includes(h);
 }
 
+/** Retorna preset padrão de foco de treino ('superior' ou 'inferior') sem expor e-mail/nome no código. */
+export function perfilPadraoPorHash(hash) {
+  if (hash === HASHES_AUTORIZADOS[1]) return 'inferior';
+  return 'superior';
+}
+
 /** Determina se o app deve exibir a tela de login na abertura. */
 export function exigeLogin(clientId, sessao) {
   const cid = String(clientId || '').trim();
-  if (!cid) return false; // sem Client ID configurado, não tranca o app antes do setup
+  if (!cid) return false;
   return !(sessao && sessao.autorizado === true && HASHES_AUTORIZADOS.includes(sessao.hash));
 }
 
@@ -49,6 +54,11 @@ export function salvarSessaoAuth(sessao) {
 
 export function sairConta() {
   salvarSessaoAuth(null);
+  try {
+    localStorage.removeItem('driveToken');
+    const drv = JSON.parse(localStorage.getItem('drive') || '{}');
+    localStorage.setItem('drive', JSON.stringify({ ...drv, fileId: '', conectado: false }));
+  } catch {}
 }
 
 let gisPromise = null;
@@ -67,7 +77,7 @@ function carregarGIS() {
   }));
 }
 
-/** Executa fluxo OAuth2 do Google e valida o e-mail pela allowlist SHA-256. */
+/** Executa fluxo OAuth2 do Google (login + escopo drive.file) e valida a allowlist SHA-256. */
 export async function entrarComGoogle(clientId) {
   if (!clientId) throw new Error('Client ID OAuth não configurado.');
   await carregarGIS();
@@ -101,43 +111,55 @@ export async function entrarComGoogle(clientId) {
   const sessao = {
     autorizado: true,
     hash: h,
+    perfilPadrao: perfilPadraoPorHash(h),
     nome: String(info.given_name || info.name || 'Conta autorizada').slice(0, 60),
     foto: typeof info.picture === 'string' && info.picture.startsWith('https://') ? info.picture : '',
     em: Date.now(),
   };
   salvarSessaoAuth(sessao);
-  return sessao;
+  // Conecta automaticamente o Google Drive individual com o mesmo token (1 login só!)
+  try {
+    localStorage.setItem('driveToken', JSON.stringify({ t: accessToken, exp: Date.now() + 3300000 }));
+    const drv = JSON.parse(localStorage.getItem('drive') || '{}');
+    localStorage.setItem('drive', JSON.stringify({ ...drv, conectado: true, auto: true }));
+  } catch {}
+  return { sessao, accessToken };
 }
 
-/** Tela de bloqueio limpa estilo Hevy OLED. */
+/** Tela de bloqueio obrigatória estilo Hevy OLED. */
 export function renderTelaLogin(el, clientId, aoEntrar) {
   const topo = document.getElementById('topo');
   if (topo) topo.innerHTML = '';
   const nav = document.querySelector('.nav');
   if (nav) nav.hidden = true;
 
-  el.innerHTML = `<div style="min-height:82vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:18px;padding:24px 16px">
+  el.innerHTML = `<div style="min-height:84vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:18px;padding:24px 16px">
     <img src="icons/icon-192.png" width="84" height="84" alt="Dieta" style="border-radius:20px;box-shadow:0 8px 28px rgb(0 0 0 / .45)">
     <div>
       <h1 style="font-size:2rem;margin:0 0 6px;letter-spacing:-.02em">Dieta</h1>
-      <p class="mudo" style="margin:0;max-width:290px">Acesso pessoal restrito às contas Google autorizadas.</p>
+      <p class="mudo" style="margin:0;max-width:300px">Acesso exclusivo. Entre com uma das contas Google autorizadas para sincronizar seus dados no Drive.</p>
     </div>
-    <button type="button" class="btn prim" id="btn-google-login" style="min-width:240px;min-height:50px">
+    <button type="button" class="btn prim" id="btn-google-login" style="min-width:250px;min-height:50px">
       Entrar com Google
     </button>
+    <p id="login-msg" class="mudo" style="margin:0;font-size:13px;max-width:300px"></p>
     <p id="login-erro" class="erro" style="margin:0;max-width:300px"></p>
-    <p class="mudo" style="font-size:12px;margin:8px 0 0;max-width:290px">Após o primeiro login, seus dados ficam liberados offline neste aparelho.</p>
+    <p class="mudo" style="font-size:12px;margin:6px 0 0;max-width:290px">Cada conta tem seu próprio histórico salvo e sincronizado individualmente no Google Drive.</p>
   </div>`;
 
   const btn = el.querySelector('#btn-google-login');
+  const msgEl = el.querySelector('#login-msg');
   const errEl = el.querySelector('#login-erro');
   btn.onclick = async () => {
     btn.disabled = true;
     errEl.textContent = '';
+    msgEl.textContent = 'Conectando com Google…';
     try {
-      await entrarComGoogle(clientId);
-      aoEntrar?.();
+      const res = await entrarComGoogle(clientId);
+      msgEl.textContent = 'Sincronizando dados…';
+      await aoEntrar?.(res);
     } catch (e) {
+      msgEl.textContent = '';
       errEl.textContent = e?.message || 'Não foi possível entrar.';
       btn.disabled = false;
     }

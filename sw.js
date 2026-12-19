@@ -1,5 +1,5 @@
 // sw.js — cache versionado leve (offline). Ao mudar arquivos, incremente VERSAO.
-const VERSAO = 'v35';   // manter igual a js/versao.js
+const VERSAO = 'v36';   // manter igual a js/versao.js
 const CACHE = `calorias-${VERSAO}`;
 const ARQUIVOS = [
   './', 'index.html', 'css/app.css', 'css/treino.css', 'css/nutri.css', 'manifest.webmanifest', 'foods.json', 'porcoes.json',
@@ -29,7 +29,7 @@ const ARQUIVOS = [
 // Apenas o núcleo mínimo no install: evita 107 requisições simultâneas e deixa PC/celular instantâneos.
 const CORE_SHELL = [
   './', 'index.html', 'css/app.css', 'css/treino.css', 'css/nutri.css',
-  'manifest.webmanifest', 'icons/sprite.svg', 'icons/icon-192.png',
+  'manifest.webmanifest', 'icons/sprite.svg', 'icons/icon-192.png', 'icons/corpo-anatomia.png',
   'js/app.js', 'js/auth.js', 'js/db.js', 'js/state.js', 'js/ui.js',
   'js/utils.js', 'js/versao.js', 'js/cores.js', 'js/icones.js',
 ];
