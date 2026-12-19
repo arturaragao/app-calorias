@@ -81,27 +81,35 @@ export function avaliarFeedbackRP({ pump = 2, dorMuscular = 2, dorArticular = 1,
 
 // ---------- 3. Evolução por exercício & Gráfico SVG (Hevy Pro) ----------
 
-export function historicoExercicio(exercicioId, sessoes = []) {
+export function historicoExercicio(exercicioId, sessoes = [], { diasPeriodo = 0, agoraMs = Date.now() } = {}) {
+  const corte = diasPeriodo > 0 ? agoraMs - diasPeriodo * 86400000 : 0;
   const ord = [...ordenarSessoes(sessoes)].reverse();
   const pontos = [];
   for (const ses of ord) {
+    const ts = ses.fimMs || ses.inicioMs || (ses.data ? Date.parse(`${ses.data}T12:00:00Z`) : 0);
+    if (corte > 0 && ts && ts < corte) continue;
     const item = (ses.exercicios || []).find((e) => e.id === exercicioId);
     if (!item) continue;
-    let melhor1RM = 0, maiorCarga = 0, volume = 0, melhorSerie = '';
+    let melhor1RM = 0, maiorCarga = 0, volume = 0, melhorVolumeSerie = 0, repsTotais = 0, melhorSerie = '';
     for (const s of item.series || []) {
       if (s.tipo === 'aquec' || s.feita === false || !(Number(s.reps) > 0)) continue;
       const kg = Number(s.kg) || 0, reps = Number(s.reps) || 0;
       const rm = calcular1RM(kg, reps);
       if (rm > melhor1RM) { melhor1RM = rm; melhorSerie = `${kg}×${reps}`; }
       if (kg > maiorCarga) maiorCarga = kg;
-      if (kg > 0) volume += kg * reps;
+      const volSer = kg * reps;
+      if (volSer > melhorVolumeSerie) melhorVolumeSerie = volSer;
+      if (kg > 0) volume += volSer;
+      repsTotais += reps;
     }
-    if (melhor1RM > 0 || volume > 0) {
+    if (melhor1RM > 0 || volume > 0 || repsTotais > 0) {
       pontos.push({
         data: ses.data || chaveData(new Date(ses.inicioMs || Date.now())),
         melhor1RM: Math.round(melhor1RM * 10) / 10,
         maiorCarga: Math.round(maiorCarga * 10) / 10,
+        melhorVolumeSerie: Math.round(melhorVolumeSerie * 10) / 10,
         volume: Math.round(volume),
+        repsTotais,
         melhorSerie,
       });
     }
@@ -109,8 +117,73 @@ export function historicoExercicio(exercicioId, sessoes = []) {
   return pontos;
 }
 
+/** Calcula recordes gerais (maior peso, melhor volume de série, melhor 1RM) e tabela por número de repetições (Hevy). */
+export function recordesPorRepeticao(exercicioId, sessoes = []) {
+  const mapaReps = new Map();
+  let maiorPeso = { kg: 0, reps: 0, data: '' };
+  let melhorVolumeSerie = { kg: 0, reps: 0, vol: 0, data: '' };
+  let melhor1RM = { rm: 0, kg: 0, reps: 0, data: '' };
+  for (const ses of ordenarSessoes(sessoes)) {
+    const dt = ses.data || '';
+    const item = (ses.exercicios || []).find((e) => e.id === exercicioId);
+    if (!item) continue;
+    for (const s of item.series || []) {
+      if (s.tipo === 'aquec' || s.feita === false) continue;
+      const kg = Number(s.kg) || 0;
+      const reps = Math.round(Number(s.reps) || 0);
+      if (reps <= 0) continue;
+      if (kg > maiorPeso.kg || (kg === maiorPeso.kg && kg > 0 && reps > maiorPeso.reps)) {
+        maiorPeso = { kg, reps, data: dt };
+      }
+      const vol = kg * reps;
+      if (vol > melhorVolumeSerie.vol) {
+        melhorVolumeSerie = { kg, reps, vol: Math.round(vol * 10) / 10, data: dt };
+      }
+      const rm = calcular1RM(kg, reps);
+      if (rm > melhor1RM.rm) {
+        melhor1RM = { rm: Math.round(rm * 10) / 10, kg, reps, data: dt };
+      }
+      const atual = mapaReps.get(reps);
+      if (!atual || kg > atual.kg) {
+        mapaReps.set(reps, { reps, kg, data: dt });
+      }
+    }
+  }
+  const porReps = [...mapaReps.values()].sort((a, b) => a.reps - b.reps);
+  return { maiorPeso, melhorVolumeSerie, melhor1RM, porReps };
+}
+
+/** Histórico detalhado por sessão (estilo Hevy Print 5: nome do treino, data, séries individuais). */
+export function historicoDetalhadoExercicio(exercicioId, sessoes = []) {
+  const saida = [];
+  for (const ses of ordenarSessoes(sessoes)) {
+    const item = (ses.exercicios || []).find((e) => e.id === exercicioId);
+    if (!item) continue;
+    const series = (item.series || []).filter((s) => s.feita !== false).map((s, i) => ({
+      num: i + 1,
+      tipo: s.tipo || 'trabalho',
+      kg: Number(s.kg) || 0,
+      reps: Number(s.reps) || 0,
+    }));
+    if (!series.length) continue;
+    saida.push({
+      id: ses.id,
+      nome: ses.nome || 'Treino',
+      data: ses.data || chaveData(new Date(ses.inicioMs || Date.now())),
+      inicioMs: ses.inicioMs || 0,
+      series,
+    });
+  }
+  return saida;
+}
+
 export function graficoExercicioSVG(pontos = [], campo = 'melhor1RM', unidade = 'kg') {
-  if (!pontos.length) return '<p class="mudo" style="text-align:center;margin:16px 0">Sem histórico suficiente para gerar o gráfico.</p>';
+  if (!pontos.length) {
+    return `<div class="hv-empty-chart" role="img" aria-label="Sem dados nesse período">
+      <svg class="i g" aria-hidden="true" style="width:36px;height:36px;opacity:.65"><use href="icons/sprite.svg#chart-line"/></svg>
+      <span>Sem dados nesse período</span>
+    </div>`;
+  }
   const vals = pontos.map((p) => Number(p[campo]) || 0);
   const minV = Math.min(...vals), maxV = Math.max(...vals);
   const span = Math.max(1, maxV - minV);

@@ -2,7 +2,8 @@
 
 import { validarBackup, importar } from '../backup.js';
 import { estadoDrive, salvarEstadoDrive, clientId, obterToken, enviarBackup, baixarBackup, desconectar } from '../drive.js';
-import { $, aviso, confirmar } from '../ui.js';
+import { lerSessaoAuth, sairConta } from '../auth.js';
+import { $, esc, aviso, confirmar } from '../ui.js';
 
 const kb = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 const quando = (ts) => new Date(ts).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -47,22 +48,27 @@ export async function enviarAgora({ consentir = false } = {}) {
 // ---------- Cartão em Ajustes ----------
 
 export function cartaoDrive() {
-  return `<div class="card" id="drive"><h2 style="margin-bottom:6px">Backup no Google Drive</h2><div id="drive-corpo"></div></div>`;
+  return `<div class="card" id="drive"><h2 style="margin-bottom:6px">Conta Google e Backup</h2><div id="drive-corpo"></div></div>`;
 }
 
 export function ligarCartaoDrive(tela, aoMudar) {
   const raiz = $('#drive', tela);
   const desenhar = () => {
-    const st = estadoDrive(), id = clientId();
+    const st = estadoDrive(), id = clientId(), sess = lerSessaoAuth();
+    const blocoConta = !id ? '' : sess
+      ? `<p class="mudo" style="margin:0 0 8px">Acesso autorizado: <b>${esc(sess.nome)}</b> <button type="button" class="btn peq suave" data-dr="sair" style="margin-left:6px">Sair da conta</button></p>`
+      : `<p class="mudo" style="margin:0 0 8px">Login obrigatório ativado para as contas autorizadas ao reabrir o app.</p>`;
     $('#drive-corpo', raiz).innerHTML = !id ? `
-      <p class="mudo" style="margin-top:0">Para ligar, cole o <b>ID do cliente OAuth</b> do Google (termina em <i>.apps.googleusercontent.com</i>; passo a passo no README).</p>
+      <p class="mudo" style="margin-top:0">Para ativar o login restrito às 2 contas autorizadas e o backup no Drive, cole o <b>ID do cliente OAuth</b> do Google (termina em <i>.apps.googleusercontent.com</i>; passo a passo no README).</p>
       <form id="f-cid" class="linha"><input type="text" name="cid" placeholder="123…apps.googleusercontent.com" autocomplete="off" style="flex:1">
         <button class="btn prim">Salvar</button></form>` : !st.conectado ? `
+      ${blocoConta}
       <p class="mudo" style="margin-top:0">Guarda uma cópia de tudo no seu Drive, uma vez por dia, para trocar de celular sem perder nada.
         O app só vê o próprio arquivo de backup.</p>
       <div class="grade2"><button class="btn prim" data-dr="conectar">Conectar ao Drive</button>
         <button class="btn" data-dr="restaurar">Restaurar do Drive</button></div>
       <button class="btn peq suave" data-dr="trocar-id" style="margin-top:8px">Trocar ID do cliente</button>` : `
+      ${blocoConta}
       <p class="mudo" style="margin-top:0">${st.ultimo ? `Último envio: ${quando(st.ultimo)}.` : 'Conectado. Nenhum envio ainda.'}</p>
       <label class="linha" style="margin-bottom:6px"><input type="checkbox" data-dr-op="auto" ${st.auto ? 'checked' : ''} style="flex:0;width:22px;height:22px"><span>Backup automático diário</span></label>
       <label class="linha" style="margin-bottom:8px"><input type="checkbox" data-dr-op="fotos" ${st.fotos ? 'checked' : ''} style="flex:0;width:22px;height:22px"><span>Incluir fotos (arquivo maior)</span></label>
@@ -88,6 +94,10 @@ export function ligarCartaoDrive(tela, aoMudar) {
     if (!b) return;
     const op = b.dataset.dr;
     if (op === 'restaurar') return restaurarDoDrive();
+    if (op === 'sair') {
+      if (!(await confirmar('Sair da conta Google neste aparelho? Será preciso entrar novamente com uma conta autorizada.', { titulo: 'Sair da conta', ok: 'Sair' }))) return;
+      sairConta(); location.reload(); return;
+    }
     if (op === 'trocar-id') { salvarEstadoDrive({ clientId: '' }); return desenhar(); }
     if (op === 'desconectar') {
       if (!(await confirmar('Desconectar do Drive? O backup que já está lá não é apagado.', { titulo: 'Google Drive', ok: 'Desconectar' }))) return;

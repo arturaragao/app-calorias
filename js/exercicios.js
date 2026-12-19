@@ -9,9 +9,51 @@ export const EQUIPAMENTOS = [
   { id: 'halteres', nome: 'Halteres', curto: 'Halteres' },
   { id: 'barra_fixa', nome: 'Barra fixa', curto: 'Barra fixa' },
   { id: 'peso_corporal', nome: 'Peso corporal', curto: 'Corpo' },
+  { id: 'polia_cabo', nome: 'Polias e cabos', curto: 'Polia/Cabo' },
+  { id: 'maquinas', nome: 'Máquinas guiadas (Leg press, extensora, peck deck…)', curto: 'Máquinas' },
+  { id: 'smith', nome: 'Máquina Smith', curto: 'Smith' },
 ];
 
-export const EQUIPAMENTOS_PADRAO = EQUIPAMENTOS.map((e) => e.id);
+export const EQUIPAMENTOS_PADRAO = ['barra_olimpica', 'rack_agachamento', 'banco', 'halteres', 'barra_fixa', 'peso_corporal'];
+
+export const MODALIDADES_TREINO = {
+  academia_casa: {
+    id: 'academia_casa',
+    nome: 'Academia de casa',
+    curto: 'Casa',
+    resumo: 'Barra olímpica, rack, banco, halteres, barra fixa e peso corporal (editável)',
+    equipamentos: [...EQUIPAMENTOS_PADRAO],
+    qtdHalteres: 2,
+    maxHalterKg: null,
+  },
+  academia_completa: {
+    id: 'academia_completa',
+    nome: 'Academia completa',
+    curto: 'Academia',
+    resumo: 'Todos os equipamentos de academia de rede: máquinas, polias, Smith, barras e halteres',
+    equipamentos: EQUIPAMENTOS.map((e) => e.id),
+    qtdHalteres: 2,
+    maxHalterKg: null,
+  },
+  halteres_corpo: {
+    id: 'halteres_corpo',
+    nome: 'Halteres + peso corporal',
+    curto: 'Halteres',
+    resumo: 'Treino enxuto só com 1 ou 2 halteres (até 24 kg) e peso corporal',
+    equipamentos: ['halteres', 'peso_corporal'],
+    qtdHalteres: 2,
+    maxHalterKg: 24,
+  },
+};
+
+export const EXIGEM_DOIS_HALTERES = new Set([
+  'supino-reto-halter', 'supino-inclinado-halter', 'supino-declinado-halter',
+  'crucifixo-reto-halter', 'crucifixo-inclinado-halter', 'supino-chao-halter',
+  'remada-apoiada-halter', 'remada-curvada-halter', 'encolhimento-halter',
+  'rdl-halter', 'desenvolvimento-arnold', 'crucifixo-inverso-halter',
+  'crucifixo-inverso-peito-apoiado', 'remada-alta-halter',
+  'rosca-inclinada-halter', 'rosca-spider-halter', 'farmers-walk',
+]);
 
 export const SUBMUSCULOS = [
   // Peitoral
@@ -356,6 +398,67 @@ export const EXERCICIOS = [
   ex('farmers-walk', 'Caminhada do fazendeiro (passos/m)', 'Core', ['halteres'], true, [30, 60], 75,
     { antebraco: 1.0, trap_sup: 0.85, obliquos: 0.75, eretores: 0.6, gluteo_med: 0.5 },
     'Postura alta, ombros firmes; ótimo para pegada e core.', ['farmers walk', 'farmer carry']),
+  // ---------- Academia completa (Máquinas, Polias/Cabos e Smith) ----------
+  ex('puxada-frente-polia', 'Puxada frontal na polia', 'Costas', ['polia_cabo'], true, [8, 12], 90,
+    { latissimo: 1.0, romboides: 0.5, trap_inf: 0.4, biceps_longa: 0.45, biceps_curta: 0.45, antebraco: 0.35 },
+    'Puxe a barra até a parte superior do peito abrindo os cotovelos.', ['lat pulldown', 'wide grip lat pulldown']),
+  ex('remada-baixa-cabo', 'Remada baixa no cabo', 'Costas', ['polia_cabo'], true, [8, 12], 90,
+    { latissimo: 0.85, romboides: 0.8, trap_med: 0.7, biceps_longa: 0.4, braquial: 0.35 },
+    'Coluna neutra; puxe o triângulo em direção ao umbigo fechando as escápulas.', ['seated cable row', 'cable row']),
+  ex('remada-unilateral-cabo', 'Remada unilateral no cabo', 'Costas', ['polia_cabo'], true, [10, 14], 75,
+    { latissimo: 0.95, romboides: 0.65, trap_med: 0.5, obliquos: 0.35, biceps_curta: 0.4 },
+    'Permite grande amplitude e corrige assimetrias entre os lados.', ['one arm cable row', 'seated one arm cable row']),
+  ex('crossover-polia', 'Crossover na polia', 'Peitoral', ['polia_cabo'], false, [12, 16], 60,
+    { peito_med: 0.95, peito_inf: 0.7, delt_ant: 0.35 },
+    'Mantenha tensão constante do início ao fim do arco.', ['cable crossover', 'cable fly']),
+  ex('peck-deck', 'Peck deck (Voador)', 'Peitoral', ['maquinas'], false, [10, 15], 60,
+    { peito_med: 1.0, peito_sup: 0.4, delt_ant: 0.3 },
+    'Escápulas apoiadas no encosto; controle bem a abertura.', ['pec deck', 'butterfly', 'chest fly machine']),
+  ex('supino-maquina', 'Supino na máquina', 'Peitoral', ['maquinas'], true, [8, 12], 90,
+    { peito_med: 1.0, peito_inf: 0.5, peito_sup: 0.35, delt_ant: 0.55, triceps_lat_med: 0.5 },
+    'Ajuste o banco para a pegada ficar na linha média do peitoral.', ['machine bench press', 'chest press machine']),
+  ex('leg-press-45', 'Leg press 45°', 'Pernas', ['maquinas'], true, [8, 12], 120,
+    { quad_vastos: 1.0, quad_reto: 0.7, gluteo_max: 0.65, adutores: 0.5 },
+    'Não trave totalmente os joelhos nem tire o quadril do banco.', ['leg press']),
+  ex('cadeira-extensora', 'Cadeira extensora', 'Pernas', ['maquinas'], false, [10, 15], 60,
+    { quad_reto: 1.0, quad_vastos: 0.85 },
+    'Segure 1 segundo no topo com os quadríceps bem contraídos.', ['leg extension', 'leg extensions']),
+  ex('mesa-flexora', 'Mesa flexora', 'Pernas', ['maquinas'], false, [10, 14], 60,
+    { isquiotibiais: 1.0, pant_gastro: 0.3 },
+    'Mantenha o quadril pressionado contra o banco durante a flexão.', ['lying leg curl', 'lying leg curls']),
+  ex('cadeira-flexora', 'Cadeira flexora', 'Pernas', ['maquinas'], false, [10, 14], 60,
+    { isquiotibiais: 1.0 },
+    'Excelente alongamento dos posteriores em posição sentada.', ['seated leg curl']),
+  ex('cadeira-abdutora', 'Cadeira abdutora', 'Pernas', ['maquinas'], false, [12, 20], 60,
+    { gluteo_med: 1.0, gluteo_max: 0.45 },
+    'Abra com controle e pause um instante no ponto máximo.', ['hip abduction', 'thigh abductor']),
+  ex('cadeira-adutora', 'Cadeira adutora', 'Pernas', ['maquinas'], false, [12, 18], 60,
+    { adutores: 1.0 },
+    'Controle a abertura sem deixar os pesos baterem.', ['hip adduction', 'thigh adductor']),
+  ex('agachamento-hack', 'Agachamento hack', 'Pernas', ['maquinas'], true, [8, 12], 120,
+    { quad_vastos: 1.0, quad_reto: 0.75, gluteo_max: 0.6 },
+    'Lombar sempre colada no encosto; descida funda e controlada.', ['hack squat']),
+  ex('agachamento-smith', 'Agachamento na máquina Smith', 'Pernas', ['smith'], true, [8, 12], 105,
+    { quad_vastos: 0.95, quad_reto: 0.7, gluteo_max: 0.75, adutores: 0.45 },
+    'Pés levemente à frente permitem ótima ênfase em quadríceps ou glúteos.', ['smith machine squat']),
+  ex('triceps-polia-corda', 'Tríceps polia com corda', 'Braços', ['polia_cabo'], false, [10, 15], 60,
+    { triceps_lat_med: 1.0, triceps_longa: 0.55 },
+    'Afaste as pontas da corda no final da extensão.', ['triceps pushdown rope', 'rope pushdown']),
+  ex('triceps-polia-barra', 'Tríceps polia com barra', 'Braços', ['polia_cabo'], false, [10, 14], 60,
+    { triceps_lat_med: 1.0, triceps_longa: 0.4 },
+    'Cotovelos colados ao tronco durante toda a execução.', ['triceps pushdown']),
+  ex('rosca-polia-baixa', 'Rosca direta na polia baixa', 'Braços', ['polia_cabo'], false, [10, 15], 60,
+    { biceps_curta: 0.95, biceps_longa: 0.85, braquial: 0.45, antebraco: 0.35 },
+    'Tensão contínua em toda a amplitude do movimento.', ['cable curl', 'standing biceps cable curl']),
+  ex('face-pull-cabo', 'Face pull no cabo', 'Ombros', ['polia_cabo'], false, [12, 20], 60,
+    { delt_post: 1.0, trap_med: 0.7, romboides: 0.65, trap_inf: 0.5 },
+    'Puxe em direção à testa abrindo os punhos (rotação externa).', ['face pull']),
+  ex('elevacao-lateral-cabo', 'Elevação lateral no cabo', 'Ombros', ['polia_cabo'], false, [12, 18], 60,
+    { delt_lat: 1.0, trap_sup: 0.3 },
+    'Tensão máxima já no início do movimento.', ['cable lateral raise']),
+  ex('gluteo-polia-coice', 'Coice de glúteo na polia', 'Pernas', ['polia_cabo'], false, [12, 16], 60,
+    { gluteo_max: 1.0, gluteo_med: 0.45, isquiotibiais: 0.35 },
+    'Evite arquear a lombar; foque na extensão do quadril.', ['cable glute kickback', 'one legged cable kickback']),
 ];
 
 export const EXERCICIO_POR_ID = Object.fromEntries(EXERCICIOS.map((e) => [e.id, e]));
@@ -402,6 +505,65 @@ export const ROTINAS_PADRAO = [
   },
 ];
 
+export const MODELOS_ROTINA_MODALIDADE = {
+  academia_completa: [
+    {
+      id: 'academia-inferiores',
+      nome: 'Inferiores & Glúteo (Academia)',
+      descricao: 'Ênfase em quadríceps, posteriores e glúteos com máquinas e polias.',
+      exercicios: [
+        { id: 'leg-press-45', series: 4, faixaReps: [8, 12] },
+        { id: 'cadeira-extensora', series: 3, faixaReps: [12, 15] },
+        { id: 'mesa-flexora', series: 3, faixaReps: [10, 14] },
+        { id: 'elevacao-pelvica-barra', series: 4, faixaReps: [8, 12] },
+        { id: 'cadeira-abdutora', series: 3, faixaReps: [15, 20] },
+        { id: 'gluteo-polia-coice', series: 3, faixaReps: [12, 16] },
+      ],
+    },
+    {
+      id: 'academia-superiores',
+      nome: 'Superiores (Academia)',
+      descricao: 'Costas, peitoral, ombros e braços com polias e máquinas.',
+      exercicios: [
+        { id: 'puxada-frente-polia', series: 4, faixaReps: [8, 12] },
+        { id: 'remada-baixa-cabo', series: 3, faixaReps: [10, 12] },
+        { id: 'supino-maquina', series: 3, faixaReps: [8, 12] },
+        { id: 'peck-deck', series: 3, faixaReps: [12, 15] },
+        { id: 'elevacao-lateral-cabo', series: 3, faixaReps: [12, 18] },
+        { id: 'triceps-polia-corda', series: 3, faixaReps: [12, 15] },
+      ],
+    },
+  ],
+  halteres_corpo: [
+    {
+      id: 'halteres-full-a',
+      nome: 'Full Body A (Halteres + Corpo)',
+      descricao: 'Treino completo com 1 ou 2 halteres e peso corporal.',
+      exercicios: [
+        { id: 'agachamento-goblet', series: 4, faixaReps: [10, 15] },
+        { id: 'flexao-braco', series: 3, faixaReps: [10, 18] },
+        { id: 'remada-unilateral-halter', series: 3, faixaReps: [10, 14] },
+        { id: 'desenvolvimento-halter', series: 3, faixaReps: [10, 14] },
+        { id: 'rosca-alternada-halter', series: 3, faixaReps: [10, 14] },
+        { id: 'prancha-abdominal', series: 3, faixaReps: [40, 60] },
+      ],
+    },
+    {
+      id: 'halteres-full-b',
+      nome: 'Full Body B (Halteres + Corpo)',
+      descricao: 'Ênfase em cadeia posterior, ombros e core.',
+      exercicios: [
+        { id: 'stiff-unilateral-halter', series: 4, faixaReps: [10, 12] },
+        { id: 'afundo-halter', series: 3, faixaReps: [10, 12] },
+        { id: 'elevacao-lateral-halter', series: 3, faixaReps: [12, 18] },
+        { id: 'triceps-frances-halter', series: 3, faixaReps: [10, 14] },
+        { id: 'panturrilha-pe-halter', series: 4, faixaReps: [15, 22] },
+        { id: 'russian-twist-halter', series: 3, faixaReps: [16, 24] },
+      ],
+    },
+  ],
+};
+
 /** Junta catálogo base + exercícios personalizados criados pelo usuário. */
 export function montarCatalogo(custom = []) {
   return [...EXERCICIOS, ...(Array.isArray(custom) ? custom : [])];
@@ -411,8 +573,13 @@ export function buscarExercicio(id, catalogo = EXERCICIOS) {
   return catalogo.find((e) => e.id === id) || null;
 }
 
-export function compativelComEquipamentos(exercicio, equipamentosUsuario) {
-  if (!equipamentosUsuario?.length) return true;
-  const set = new Set(equipamentosUsuario);
-  return (exercicio.equipamentos || []).every((eq) => set.has(eq));
+export function compativelComEquipamentos(exercicio, equipamentosUsuario, opts = {}) {
+  if (equipamentosUsuario?.length) {
+    const set = new Set(equipamentosUsuario);
+    if (!(exercicio.equipamentos || []).every((eq) => set.has(eq))) return false;
+  }
+  if (opts?.qtdHalteres === 1 && (exercicio.equipamentos || []).includes('halteres') && EXIGEM_DOIS_HALTERES.has(exercicio.id)) {
+    return false;
+  }
+  return true;
 }

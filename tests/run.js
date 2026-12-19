@@ -1423,6 +1423,76 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
   });
 }
 
+// ---------- v34: Auth allowlist por hash + mídia dos 95 exercícios + recordes por repetição ----------
+{
+  const AU = await import('../js/auth.js');
+  const EM = await import('../js/exercicios-midia.js');
+  const EX = await import('../js/exercicios.js');
+  const TP = await import('../js/treino-pro.js');
+
+  t('Auth: hashes configurados e exigeLogin respeita Client ID', async () => {
+    eq(AU.HASHES_AUTORIZADOS.length, 2);
+    if (AU.HASHES_AUTORIZADOS.some((h) => !/^[0-9a-f]{64}$/.test(h))) throw new Error('hash inválido');
+    eq(await AU.emailAutorizado('intruso@exemplo.com'), false);
+    eq(AU.exigeLogin('', null), false);
+    eq(AU.exigeLogin('abc.apps.googleusercontent.com', null), true);
+    eq(AU.exigeLogin('abc.apps.googleusercontent.com', { autorizado: true, hash: AU.HASHES_AUTORIZADOS[0] }), false);
+    eq(AU.exigeLogin('abc.apps.googleusercontent.com', { autorizado: true, hash: '0'.repeat(64) }), true);
+  });
+
+  t('Mídia: todos os exercícios têm fotos 0.jpg/1.jpg e instruções em português', () => {
+    const semFoto = EX.EXERCICIOS.filter((e) => {
+      const m = EM.imagensExercicio(e.id);
+      return !m || m.frames.length !== 2 || !m.thumb.startsWith('https://');
+    });
+    if (semFoto.length) throw new Error('sem mídia: ' + semFoto.map((e) => e.id).join(', '));
+    const passos = EM.instrucoesExercicio(EX.EXERCICIOS[0]);
+    if (passos.length < 3) throw new Error('poucos passos');
+  });
+
+  t('Modalidades de treino e limite de 1 vs 2 halteres', () => {
+    eq(Object.keys(EX.MODALIDADES_TREINO).length, 3);
+    const supH = EX.buscarExercicio('supino-reto-halter');
+    const gob = EX.buscarExercicio('agachamento-goblet');
+    const leg = EX.buscarExercicio('leg-press-45');
+    eq(EX.compativelComEquipamentos(leg, EX.MODALIDADES_TREINO.academia_casa.equipamentos), false);
+    eq(EX.compativelComEquipamentos(leg, EX.MODALIDADES_TREINO.academia_completa.equipamentos), true);
+    eq(EX.compativelComEquipamentos(supH, EX.MODALIDADES_TREINO.halteres_corpo.equipamentos, { qtdHalteres: 1 }), false);
+    eq(EX.compativelComEquipamentos(gob, EX.MODALIDADES_TREINO.halteres_corpo.equipamentos, { qtdHalteres: 1 }), true);
+    eq(EX.compativelComEquipamentos(supH, ['halteres', 'banco'], { qtdHalteres: 2 }), true);
+  });
+
+  t('Recordes por repetição e histórico detalhado (Hevy)', () => {
+    const ses = [
+      { id: 'w1', nome: 'Costas', data: '2026-12-01', inicioMs: Date.parse('2026-12-01T18:00:00Z'), exercicios: [
+        { id: 'barra-fixa-pronada', series: [
+          { tipo: 'trabalho', kg: 10, reps: 8, feita: true },
+          { tipo: 'trabalho', kg: 12, reps: 6, feita: true },
+        ] },
+      ] },
+      { id: 'w2', nome: 'Costas B', data: '2026-12-10', inicioMs: Date.parse('2026-12-10T18:00:00Z'), exercicios: [
+        { id: 'barra-fixa-pronada', series: [
+          { tipo: 'trabalho', kg: 12, reps: 8, feita: true },
+          { tipo: 'trabalho', kg: 10, reps: 10, feita: true },
+        ] },
+      ] },
+    ];
+    const r = TP.recordesPorRepeticao('barra-fixa-pronada', ses);
+    eq(r.maiorPeso.kg, 12);
+    eq(r.melhorVolumeSerie.kg, 10);
+    eq(r.melhorVolumeSerie.reps, 10);
+    eq(r.porReps.find((x) => x.reps === 8).kg, 12);
+    eq(r.porReps.find((x) => x.reps === 6).kg, 12);
+    eq(r.porReps.find((x) => x.reps === 10).kg, 10);
+    const h = TP.historicoDetalhadoExercicio('barra-fixa-pronada', ses);
+    eq(h.length, 2);
+    eq(h[0].nome, 'Costas B');
+    eq(h[0].series.length, 2);
+    const pts90 = TP.historicoExercicio('barra-fixa-pronada', ses, { diasPeriodo: 90, agoraMs: Date.parse('2026-12-19T12:00:00Z') });
+    eq(pts90.length, 2);
+  });
+}
+
 // ---------- Resultado ----------
 console.log(`\n${ok} aprovados, ${falhas.length} reprovados`);
 falhas.forEach((f) => console.log('  ✗ ' + f));

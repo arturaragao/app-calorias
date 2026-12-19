@@ -228,7 +228,7 @@ export function calcularFadigaSubmusculos(sessoes = [], agoraMs = Date.now(), ca
  * Identifica até `limite` sub-regiões com volume semanal abaixo do MEV, ordenadas pelo maior déficit relativo,
  * e sugere exercícios compatíveis com os equipamentos disponíveis na casa do usuário.
  */
-export function detectarNegligenciados(estadoFadiga, equipamentosUsuario, catalogo = EXERCICIOS, limite = 5, prioridades = []) {
+export function detectarNegligenciados(estadoFadiga, equipamentosUsuario, catalogo = EXERCICIOS, limite = 5, prioridades = [], equipOpts = {}) {
   const prioSet = new Set(prioridades || []);
   const candidatos = Object.values(estadoFadiga || {})
     .filter((s) => s.series7d < s.mev || prioSet.has(s.id))
@@ -242,7 +242,7 @@ export function detectarNegligenciados(estadoFadiga, equipamentosUsuario, catalo
 
   return candidatos.slice(0, limite).map((sub) => {
     const sugeridos = catalogo
-      .filter((ex) => compativelComEquipamentos(ex, equipamentosUsuario) && (ex.submusculos?.[sub.id] || 0) >= 0.5)
+      .filter((ex) => compativelComEquipamentos(ex, equipamentosUsuario, equipOpts) && (ex.submusculos?.[sub.id] || 0) >= 0.5)
       .sort((a, b) => (b.submusculos[sub.id] || 0) - (a.submusculos[sub.id] || 0))
       .slice(0, 3)
       .map((ex) => ({ id: ex.id, nome: ex.nome, peso: ex.submusculos[sub.id] }));
@@ -252,14 +252,15 @@ export function detectarNegligenciados(estadoFadiga, equipamentosUsuario, catalo
 
 /**
  * Monta uma sessão inteligente priorizando sub-regiões frescas e negligenciadas,
- * compatível com os equipamentos da casa.
+ * compatível com os equipamentos e limites da modalidade atual.
  */
 export function gerarSugestaoTreino(sessoes = [], equipamentosUsuario, catalogo = EXERCICIOS, opcoes = {}) {
   const foco = opcoes.foco || 'auto';
   const prioSet = new Set(opcoes.prioridades || []);
+  const equipOpts = { qtdHalteres: opcoes.qtdHalteres, maxHalterKg: opcoes.maxHalterKg };
   const qtd = Math.max(3, Math.min(8, Number(opcoes.qtdExercicios) || 5));
   const fadiga = calcularFadigaSubmusculos(sessoes, opcoes.agoraMs || Date.now(), catalogo);
-  const compativeis = catalogo.filter((e) => compativelComEquipamentos(e, equipamentosUsuario));
+  const compativeis = catalogo.filter((e) => compativelComEquipamentos(e, equipamentosUsuario, equipOpts));
 
   // pontua cada exercício: + recuperação média ponderada, + bônus se ataca sub-região negligenciada, - se ataca algo muito fadigado
   const pontuados = compativeis
@@ -306,6 +307,8 @@ export function gerarSugestaoTreino(sessoes = [], equipamentosUsuario, catalogo 
   return escolhidos.map((ex) => {
     const sug = sugerirProximaCarga(ex.id, sessoes, ex.faixaReps);
     const numSeries = ex.composto ? 4 : 3;
+    const limKg = Number(opcoes.maxHalterKg) > 0 && (ex.equipamentos || []).includes('halteres') ? Number(opcoes.maxHalterKg) : null;
+    const kgIni = limKg ? Math.min(sug?.kg ?? 0, limKg) : (sug?.kg ?? 0);
     return {
       id: ex.id,
       nome: ex.nome,
@@ -313,7 +316,7 @@ export function gerarSugestaoTreino(sessoes = [], equipamentosUsuario, catalogo 
       descansoS: ex.descansoS || (ex.composto ? 90 : 60),
       series: Array.from({ length: numSeries }, (_, idx) => ({
         tipo: 'trabalho',
-        kg: sug?.kg ?? 0,
+        kg: kgIni,
         reps: sug?.reps ?? ex.faixaReps[0],
         rir: idx === numSeries - 1 ? 1 : 2,
         feita: false,

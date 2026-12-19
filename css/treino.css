@@ -205,10 +205,94 @@
 
 .hv-ex-h { display: flex; align-items: center; gap: 12px; }
 .hv-ex-ava {
-  width: 42px; height: 42px; border-radius: 50%; flex: none;
-  background: var(--sup2); color: var(--txt); border: 1px solid var(--borda);
-  display: grid; place-items: center; font-weight: 700; font-size: 14px;
+  position: relative; width: 44px; height: 44px; border-radius: 50%; flex: none; overflow: hidden;
+  background: #121214; color: #ffffff; border: 1px solid var(--borda);
+  display: grid; place-items: center; font-weight: 700; font-size: 13px;
 }
+.hv-ex-ava img {
+  width: 100%; height: 100%; object-fit: cover; display: block;
+}
+.hv-ex-ava.sem-img {
+  background: var(--sup2); color: var(--txt);
+}
+
+/* Palco visual animado do exercício (Hevy Prints 1 e 3) */
+.hv-media-stage {
+  position: relative; width: 100%; border-radius: 14px; overflow: hidden;
+  background: #0d0d10; aspect-ratio: 4 / 3; max-height: 250px;
+  display: flex; align-items: center; justify-content: center; margin-bottom: 12px;
+  border: 1px solid var(--borda);
+}
+.hv-media-stage.escuro { background: #000000; padding: 8px; }
+.hv-media-stage img.hv-demo-img {
+  width: 100%; height: 100%; object-fit: cover; display: block;
+}
+.hv-media-toggle {
+  position: absolute; top: 10px; right: 10px; width: 34px; height: 34px;
+  border-radius: 50%; border: 0; background: rgb(15 23 42 / .55); color: #ffffff;
+  display: grid; place-items: center; cursor: pointer;
+}
+.hv-media-mode {
+  position: absolute; left: 10px; bottom: 10px; display: flex; gap: 4px;
+  background: rgb(15 23 42 / .72); padding: 3px; border-radius: 999px;
+}
+.hv-media-mode button {
+  border: 0; background: none; color: #e2e8f0; font-size: 12px; font-weight: 600;
+  padding: 5px 11px; border-radius: 999px; cursor: pointer;
+}
+.hv-media-mode button[aria-pressed="true"] { background: #1a8cff; color: #ffffff; }
+
+/* Pílulas horizontais roláveis do gráfico (Hevy Print 1) */
+.tp-chart-pills.scroll {
+  flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px;
+}
+.tp-chart-pills.scroll::-webkit-scrollbar { display: none; }
+.tp-chart-pills.scroll button { flex: none; white-space: nowrap; }
+
+.hv-empty-chart {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 8px; min-height: 140px; color: var(--txt2); font-size: 14px;
+}
+
+/* Recordes de série / Histórico zebrado (Hevy Prints 2, 4 e 5) */
+.hv-zebra { width: 100%; border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; }
+.hv-zebra th {
+  font-size: 12px; font-weight: 600; letter-spacing: .03em; color: var(--txt2);
+  text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--borda);
+}
+.hv-zebra th:last-child, .hv-zebra td:last-child { text-align: right; }
+.hv-zebra td { padding: 11px 12px; color: var(--txt); }
+.hv-zebra tbody tr:nth-child(even) { background: var(--sup2); }
+.hv-zebra.esq th:last-child, .hv-zebra.esq td:last-child { text-align: left; }
+.hv-zebra.centro th, .hv-zebra.centro td { text-align: center; }
+
+.hv-pr-card {
+  background: var(--sup); border: 1px solid var(--borda); border-radius: 14px; overflow: hidden; margin-top: 10px;
+}
+.hv-pr-head {
+  display: flex; align-items: center; gap: 8px; padding: 11px 14px;
+  font-size: 14px; font-weight: 600; color: var(--txt2); border-bottom: 1px solid var(--borda);
+}
+.hv-pr-head svg { color: #f59e0b; }
+
+.hv-hist-bloco {
+  background: var(--sup); border: 1px solid var(--borda); border-radius: 14px;
+  padding: 14px; margin-bottom: 12px;
+}
+.hv-hist-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.hv-hist-top b { display: block; font-size: 1rem; color: var(--txt); }
+.hv-hist-top small { display: block; font-size: 12px; color: var(--txt2); }
+.hv-hist-ex { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.hv-hist-ex b { font-size: 0.96rem; color: var(--txt); }
+
+.hv-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; font-size: 15px; line-height: 1.48; color: var(--txt); }
+.hv-steps li::marker { font-weight: 700; color: var(--txt); }
+
+.hv-per-sel {
+  background: none; border: 0; color: var(--acento); font: inherit; font-size: 14px; font-weight: 600;
+  cursor: pointer; padding: 4px 0;
+}
+.hv-per-sel option { background: var(--sup); color: var(--txt); }
 .hv-ex-tit {
   flex: 1; min-width: 0; background: none; border: 0; padding: 0; text-align: left;
   color: var(--acento); font-size: 1.06rem; font-weight: 600; cursor: pointer;

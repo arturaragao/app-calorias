@@ -52,6 +52,9 @@ const FORMAS_COSTAS = {
 function estiloSub(estado, subId, destaques) {
   if (destaques && destaques[subId]) {
     const d = destaques[subId];
+    if (d === 'primario_vermelho') {
+      return { fill: 'rgba(239, 68, 68, 0.85)', op: '1', cls: 'fadigado', txt: 'músculo primário' };
+    }
     if (d === 'primario' || d === 'ativo') {
       return { fill: 'rgba(26, 140, 255, 0.78)', op: '1', cls: 'ativo', txt: 'ativo nesta sessão' };
     }

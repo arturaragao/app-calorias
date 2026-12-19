@@ -1,10 +1,10 @@
 // sw.js — cache versionado do app (offline). Ao mudar arquivos, incremente VERSAO.
-const VERSAO = 'v33';   // manter igual a js/versao.js
+const VERSAO = 'v34';   // manter igual a js/versao.js
 const CACHE = `calorias-${VERSAO}`;
 const ARQUIVOS = [
   './', 'index.html', 'css/app.css', 'css/treino.css', 'css/nutri.css', 'manifest.webmanifest', 'foods.json', 'porcoes.json',
-  'js/app.js', 'js/db.js', 'js/diary.js', 'js/foods.js', 'js/goals.js', 'js/state.js', 'js/ui.js', 'js/utils.js',
-  'js/exercicios.js', 'js/treino.js', 'js/treino-pro.js', 'js/mapa-muscular.js', 'js/views/treino.js', 'js/views/corpo.js',
+  'js/app.js', 'js/auth.js', 'js/db.js', 'js/diary.js', 'js/foods.js', 'js/goals.js', 'js/state.js', 'js/ui.js', 'js/utils.js',
+  'js/exercicios.js', 'js/exercicios-midia.js', 'js/treino.js', 'js/treino-pro.js', 'js/mapa-muscular.js', 'js/views/treino.js', 'js/views/corpo.js',
   'icons/corpo-anatomia.png',
   'js/nutri-plus.js', 'js/projetos.js', 'js/views/nutri.js', 'js/views/projeto-ui.js',
   'js/custom.js', 'js/csv.js', 'js/photos.js', 'js/off.js', 'js/views/scanner.js',
@@ -26,9 +26,12 @@ const ARQUIVOS = [
   'js/planejamento.js', 'js/views/plano.js', 'js/views/restaurante.js', 'js/jejum.js', 'js/views/atalhos-ui.js', 'js/views/boas-vindas.js', 'js/instantaneos.js',
 ];
 
+const LAZY = new Set(['foods.json', 'porcoes.json']);
+const SHELL = ARQUIVOS.filter((u) => !LAZY.has(u));
+
 self.addEventListener('install', (e) => {
-  // cache: 'reload' ignora o cache HTTP do GitHub Pages (garante arquivos da versão nova)
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ARQUIVOS.map((u) => new Request(u, { cache: 'reload' }))))
+  // precache só do shell leve: deixa a abertura e atualização instantâneas (foods.json/porcoes.json entram sob demanda)
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' }))))
     .then(() => self.skipWaiting()));   // atualização automática (DECISOES.md)
 });
 
@@ -62,6 +65,14 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
-  e.respondWith(caches.match(e.request, { ignoreSearch: true }).then((r) => r || fetch(e.request).catch(() =>
-    e.request.mode === 'navigate' ? caches.match('index.html') : Response.error())));
+  e.respondWith(caches.match(e.request, { ignoreSearch: true }).then((r) => {
+    if (r) return r;
+    return fetch(e.request).then((resp) => {
+      if (resp && resp.ok && [...LAZY].some((p) => url.pathname.endsWith('/' + p))) {
+        const copia = resp.clone();
+        caches.open(CACHE).then((c) => c.put(e.request, copia)).catch(() => {});
+      }
+      return resp;
+    }).catch(() => (e.request.mode === 'navigate' ? caches.match('index.html') : Response.error()));
+  }));
 });

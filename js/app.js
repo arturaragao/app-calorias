@@ -4,8 +4,8 @@ import { iniciarDB } from './db.js';
 import { estado, carregarEstado } from './state.js';
 import { $, $$, aviso, fecharFolha, esqueleto } from './ui.js';
 import { chaveData } from './utils.js';
-import { carregarBase } from './foods.js';
-import { tentarAuto } from './drive.js';
+import { tentarAuto, clientId } from './drive.js';
+import { exigeLogin, lerSessaoAuth, renderTelaLogin } from './auth.js';
 import { aplicarCores } from './cores.js';
 import { folhaOrganizar } from './layout.js';
 
@@ -127,8 +127,8 @@ async function iniciar() {
   await carregarEstado();
   aplicarCores(estado.config.cores);
   aplicarTema(estado.config.tema);
+  window.addEventListener('offline', () => aviso('Sem internet: tudo funciona, exceto a consulta ao Open Food Facts.', { ms: 5000 }));
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => aplicarTema(estado.config.tema));
-  window.addEventListener('hashchange', navegar);
   // "+" central (se existir em algum layout legado): segurar ou arrastar para cima abre as ações rápidas
   const fabEl = $('.nav a.fab');
   if (fabEl) import('./views/acoes.js').then((m) => m.ligarBotaoMais(fabEl)).catch(() => {});
@@ -160,9 +160,17 @@ async function iniciar() {
     hojeAntes = hoje;
     if ((location.hash.slice(1) || 'diario').startsWith('diario')) navegar();
   });
-  // pré-carrega a base de alimentos quando o celular estiver ocioso (busca instantânea depois)
-  (window.requestIdleCallback || ((f) => setTimeout(f, 1500)))(() => carregarBase().catch(() => {}));
-  window.addEventListener('offline', () => aviso('Sem internet: tudo funciona, exceto a consulta ao Open Food Facts.', { ms: 5000 }));
+  if (exigeLogin(clientId(), lerSessaoAuth())) {
+    renderTelaLogin($('#tela'), clientId(), () => iniciarAppPosAuth());
+    registrarSW();
+    return;
+  }
+  await iniciarAppPosAuth();
+}
+
+async function iniciarAppPosAuth() {
+  window.removeEventListener('hashchange', navegar);
+  window.addEventListener('hashchange', navegar);
   await navegar();
   registrarSW();
   // cópia automática local do dia (Ajustes › Cópias automáticas), quando o celular estiver ocioso

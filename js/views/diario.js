@@ -198,32 +198,33 @@ async function mudarDia(chave) {
 
 async function desenhar() {
   desenharTopo();
-  dia = await lerDia(estado.dataAtual);
-  const peso = await pesoAtual();
+  const [diaLido, peso, fotosLidas, dias, bk, ativos, agua, ontem, recentes] = await Promise.all([
+    lerDia(estado.dataAtual),
+    pesoAtual(),
+    contagemDoDia(estado.dataAtual).catch(() => ({})),
+    estado.config.dobras?.lembrete !== false ? diasDesdeUltima().catch(() => null) : null,
+    diasSemBackup().catch(() => ({ dias: 0 })),
+    datasComRegistro(),
+    db.get('water', estado.dataAtual),
+    lerDia(somarDias(estado.dataAtual, -1)),
+    diariosRecentes(30).catch(() => []),
+  ]);
+  dia = diaLido;
   meta = metaDoDia(estado.metas, estado.dataAtual, peso, { treino: ehTreino(dia) });
   alvoProtRef = alvoProteinaRefeicao(peso);
-  fotosCont = await contagemDoDia(estado.dataAtual).catch(() => ({}));
+  fotosCont = fotosLidas;
   const tot = totalDia(dia);
   const restante = meta.kcal - tot.kcal;
   const frac = meta.kcal > 0 ? Math.min(tot.kcal / meta.kcal, 1) : 0;
   const C = 2 * Math.PI * 64;
   const refs = refeicoesDoDia(dia, estado.config.refeicoes);
   const diaSemItens = !Object.values(dia.refeicoes).some((l) => l.length);
-  // o anel anima a partir do valor anterior só no mesmo dia (trocar de dia redesenha direto)
   if (anelAntes && anelAntes.data !== estado.dataAtual) anelAntes = null;
   const ehHoje = estado.dataAtual === chaveData();
-  const [dias, bk, ativos, agua] = await Promise.all([
-    estado.config.dobras?.lembrete !== false ? diasDesdeUltima().catch(() => null) : null,
-    diasSemBackup().catch(() => ({ dias: 0 })),
-    datasComRegistro(),
-    db.get('water', estado.dataAtual),
-  ]);
   const ag = { ...AGUA_PADRAO, ...(estado.config.agua || {}) }, mlAgua = totalAgua(agua);
-  // chips de 1 toque nas refeições vazias: "Repetir de ontem" e "Seu … de sempre"
   chips = {};
   const vazias = refs.filter((r) => !(dia.refeicoes[r.id] || []).length);
   if (vazias.length) {
-    const [ontem, recentes] = await Promise.all([lerDia(somarDias(estado.dataAtual, -1)), diariosRecentes(30).catch(() => [])]);
     const anteriores = recentes.filter((d) => d.data < estado.dataAtual);
     for (const r of vazias) {
       const deOntem = ontem.refeicoes[r.id] || [];

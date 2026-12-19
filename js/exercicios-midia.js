@@ -1,0 +1,242 @@
+// exercicios-midia.js — fotos demonstrativas em 2 quadros (0.jpg/1.jpg, domínio público free-exercise-db via jsDelivr)
+// e instruções passo a passo em português para todos os 95 exercícios do catálogo.
+
+const BASE_CDN = 'https://cdn.jsdelivr.net/gh/yuhonas/free-exercise-db@main/exercises';
+
+export const MIDIA_EXERCICIOS = {
+  // Peitoral
+  'supino-reto-barra': 'Barbell_Bench_Press_-_Medium_Grip',
+  'supino-inclinado-barra': 'Barbell_Incline_Bench_Press_-_Medium_Grip',
+  'supino-declinado-barra': 'Decline_Barbell_Bench_Press',
+  'supino-pegada-fechada': 'Close-Grip_Barbell_Bench_Press',
+  'supino-reto-halter': 'Dumbbell_Bench_Press',
+  'supino-inclinado-halter': 'Incline_Dumbbell_Press',
+  'supino-declinado-halter': 'Decline_Dumbbell_Bench_Press',
+  'crucifixo-reto-halter': 'Dumbbell_Flyes',
+  'crucifixo-inclinado-halter': 'Incline_Dumbbell_Flyes',
+  'pullover-halter': 'Straight-Arm_Dumbbell_Pullover',
+  'flexao-braco': 'Pushups',
+  'flexao-inclinada-pes': 'Decline_Push-Up',
+  'flexao-inclinada-maos': 'Incline_Push-Up',
+  'supino-chao-barra': 'Floor_Press',
+  'supino-chao-halter': 'Dumbbell_Floor_Press',
+  // LPO
+  'arranco-completo': 'Power_Snatch',
+  'power-snatch': 'Power_Snatch',
+  'hang-power-snatch': 'Hang_Snatch',
+  'arremesso-clean-jerk': 'Clean_and_Jerk',
+  'power-clean': 'Clean',
+  'hang-clean': 'Alternating_Hang_Clean',
+  'clean-pull': 'Clean_Pull',
+  'snatch-pull': 'Snatch_Pull',
+  'push-press': 'Push_Press',
+  'split-jerk': 'Split_Jerk',
+  'overhead-squat': 'Overhead_Squat',
+  'thruster-barra': 'Kettlebell_Thruster',
+  // Costas
+  'barra-fixa-pronada': 'Pullups',
+  'barra-fixa-supinada': 'Chin-Up',
+  'barra-fixa-neutra': 'Chin-Up',
+  'remada-curvada-barra': 'Bent_Over_Barbell_Row',
+  'remada-pendlay': 'Bent_Over_Barbell_Row',
+  'remada-yates': 'Bent_Over_Barbell_Row',
+  'remada-unilateral-halter': 'One-Arm_Dumbbell_Row',
+  'remada-apoiada-halter': 'Lying_T-Bar_Row',
+  'remada-curvada-halter': 'Bent_Over_Two-Dumbbell_Row',
+  'encolhimento-barra': 'Barbell_Shrug',
+  'encolhimento-halter': 'Dumbbell_Shrug',
+  'crucifixo-inverso-banco': 'Bent_Over_Dumbbell_Rear_Delt_Raise_With_Head_On_Bench',
+  'levantamento-terra': 'Barbell_Deadlift',
+  'levantamento-terra-sumo': 'Sumo_Deadlift',
+  'levantamento-terra-romeno': 'Romanian_Deadlift',
+  'rdl-halter': 'Stiff-Legged_Dumbbell_Deadlift',
+  'bom-dia-barra': 'Good_Morning',
+  'rack-pull': 'Rack_Pulls',
+  // Ombros
+  'desenvolvimento-barra': 'Standing_Military_Press',
+  'desenvolvimento-halter': 'Dumbbell_Shoulder_Press',
+  'desenvolvimento-arnold': 'Arnold_Dumbbell_Press',
+  'elevacao-lateral-halter': 'Side_Lateral_Raise',
+  'elevacao-lateral-inclinada': 'One-Arm_Incline_Lateral_Raise',
+  'elevacao-frontal-halter': 'Front_Dumbbell_Raise',
+  'crucifixo-inverso-halter': 'Reverse_Flyes',
+  'crucifixo-inverso-peito-apoiado': 'Seated_Bent-Over_Rear_Delt_Raise',
+  'remada-alta-halter': 'Standing_Dumbbell_Upright_Row',
+  'remada-alta-barra': 'Upright_Barbell_Row',
+  // Braços
+  'rosca-direta-barra': 'Barbell_Curl',
+  'rosca-alternada-halter': 'Dumbbell_Alternate_Bicep_Curl',
+  'rosca-inclinada-halter': 'Incline_Dumbbell_Curl',
+  'rosca-spider-halter': 'Spider_Curl',
+  'rosca-martelo': 'Hammer_Curls',
+  'rosca-inversa-barra': 'Reverse_Barbell_Curl',
+  'rosca-concentrada': 'Concentration_Curls',
+  'rosca-punho-halter': 'Palms-Up_Dumbbell_Wrist_Curl_Over_A_Bench',
+  'triceps-testa-barra': 'EZ-Bar_Skullcrusher',
+  'triceps-testa-halter': 'Lying_Dumbbell_Tricep_Extension',
+  'triceps-frances-halter': 'Standing_Dumbbell_Triceps_Extension',
+  'triceps-coice-halter': 'Tricep_Dumbbell_Kickback',
+  'mergulho-banco': 'Bench_Dips',
+  'flexao-diamante': 'Close-Grip_Push-Up_off_of_a_Dumbbell',
+  // Pernas
+  'agachamento-livre': 'Barbell_Squat',
+  'agachamento-frontal': 'Front_Barbell_Squat',
+  'agachamento-pausa': 'Barbell_Squat_To_A_Bench',
+  'agachamento-goblet': 'Goblet_Squat',
+  'agachamento-bulgaro-halter': 'Split_Squat_with_Dumbbells',
+  'agachamento-bulgaro-barra': 'Barbell_Side_Split_Squat',
+  'afundo-barra': 'Barbell_Lunge',
+  'afundo-halter': 'Dumbbell_Lunges',
+  'step-up-halter': 'Dumbbell_Step_Ups',
+  'stiff-barra': 'Stiff-Legged_Barbell_Deadlift',
+  'stiff-unilateral-halter': 'Stiff-Legged_Dumbbell_Deadlift',
+  'flexora-halter': 'Lying_Leg_Curls',
+  'sissy-squat-livre': 'Weighted_Sissy_Squat',
+  'elevacao-pelvica-barra': 'Barbell_Hip_Thrust',
+  'ponte-gluteo-unilateral': 'Single_Leg_Glute_Bridge',
+  'abducao-quadril-lateral': 'Side_Leg_Raises',
+  'cossack-squat': 'Barbell_Side_Split_Squat',
+  'panturrilha-pe-barra': 'Standing_Barbell_Calf_Raise',
+  'panturrilha-pe-halter': 'Rocking_Standing_Calf_Raise',
+  'panturrilha-sentado-halter': 'Dumbbell_Seated_One-Leg_Calf_Raise',
+  // Core & Carregamento
+  'elevacao-pernas-barra': 'Hanging_Leg_Raise',
+  'prancha-abdominal': 'Plank',
+  'prancha-lateral': 'Side_Bridge',
+  'abdominal-remador': 'Sit-Up',
+  'russian-twist-halter': 'Russian_Twist',
+  'farmers-walk': 'Farmers_Walk',
+  // Academia completa (Máquinas, Polias/Cabos e Smith)
+  'puxada-frente-polia': 'Wide-Grip_Lat_Pulldown',
+  'remada-baixa-cabo': 'Seated_Cable_Rows',
+  'remada-unilateral-cabo': 'Seated_One-arm_Cable_Pulley_Rows',
+  'crossover-polia': 'Cable_Crossover',
+  'peck-deck': 'Butterfly',
+  'supino-maquina': 'Machine_Bench_Press',
+  'leg-press-45': 'Leg_Press',
+  'cadeira-extensora': 'Leg_Extensions',
+  'mesa-flexora': 'Lying_Leg_Curls',
+  'cadeira-flexora': 'Seated_Leg_Curl',
+  'cadeira-abdutora': 'Thigh_Abductor',
+  'cadeira-adutora': 'Thigh_Adductor',
+  'agachamento-hack': 'Hack_Squat',
+  'agachamento-smith': 'Smith_Machine_Squat',
+  'triceps-polia-corda': 'Triceps_Pushdown_-_Rope_Attachment',
+  'triceps-polia-barra': 'Triceps_Pushdown',
+  'rosca-polia-baixa': 'Standing_Biceps_Cable_Curl',
+  'face-pull-cabo': 'Face_Pull',
+  'elevacao-lateral-cabo': 'Cable_Seated_Lateral_Raise',
+  'gluteo-polia-coice': 'One-Legged_Cable_Kickback',
+};
+
+const INSTRUCOES_ESPECIFICAS = {
+  'barra-fixa-pronada': [
+    'Segure a barra fixa com pegada pronada um pouco mais larga que os ombros.',
+    'Deixe o corpo pendurado com braços estendidos, escápulas firmes e abdômen contraído.',
+    'Puxe o peito em direção à barra levando os cotovelos para baixo e para trás.',
+    'Expire ao passar o queixo da linha da barra e segure um instante no topo.',
+    'Desça de forma lenta e controlada até a extensão completa dos braços.',
+  ],
+  'barra-fixa-supinada': [
+    'Segure a barra com as palmas voltadas para você, na largura dos ombros.',
+    'Inicie com os braços estendidos, tronco estável e pés fora do chão.',
+    'Puxe até o queixo ultrapassar a barra concentrando a força em dorsais e bíceps.',
+    'Desça devagar controlando o alongamento sem balançar o quadril.',
+  ],
+  'remada-curvada-barra': [
+    'Segure a barra na largura dos ombros e incline o tronco à frente mantendo a coluna neutra.',
+    'Deixe os braços pendurados com os ombros longe das orelhas e o core travado.',
+    'Puxe a barra em direção ao umbigo/baixo abdômen fechando as escápulas no topo.',
+    'Pause 1 segundo na contração máxima.',
+    'Desça a barra com controle até alongar os dorsais sem arredondar a lombar.',
+  ],
+  'supino-reto-barra': [
+    'Deite no banco com os pés firmes no chão, olhos sob a barra e glúteos apoiados.',
+    'Retraia e abaixe as escápulas criando um arco natural e estável na lombar.',
+    'Tire a barra do rack e desça de forma controlada até a linha média do peitoral.',
+    'Empurre para cima e levemente para trás até estender os cotovelos sem perder a base.',
+  ],
+  'supino-inclinado-halter': [
+    'Ajuste o banco entre 30° e 45° e apoie os halteres nas coxas antes de deitar.',
+    'Posicione os cotovelos a cerca de 45° do tronco, punhos firmes e escápulas retraídas.',
+    'Desça os halteres até sentir alongamento confortável no peitoral superior.',
+    'Empurre de forma firme aproximando os halteres no topo sem batê-los.',
+  ],
+  'agachamento-livre': [
+    'Apoie a barra firmemente no trapézio, pés na largura dos ombros ou um pouco além.',
+    'Inspire fundo travando o abdômen (bracing) antes de iniciar a descida.',
+    'Flexione quadril e joelhos juntos mantendo os joelhos alinhados com a ponta dos pés.',
+    'Desça até quebrar a paralela (ou amplitude confortável sem perder a coluna neutra).',
+    'Empurre o chão com o pé inteiro subindo de forma explosiva e expire no final.',
+  ],
+  'levantamento-terra': [
+    'Posicione a barra sobre o meio dos pés e aproxime as canelas sem movê-la.',
+    'Segure firme a barra, estufe o peito e trave as costas e o abdômen.',
+    'Empurre o chão com as pernas mantendo a barra colada ao corpo durante toda a subida.',
+    'Finalize estendendo o quadril e contraindo os glúteos sem hiperestender a lombar.',
+    'Desça empurrando o quadril para trás antes de flexionar os joelhos.',
+  ],
+  'levantamento-terra-romeno': [
+    'Retire a barra em pé, pés na largura do quadril e joelhos levemente destravados.',
+    'Mantenha a barra rente às coxas e empurre o quadril para trás.',
+    'Desça até sentir forte alongamento nos posteriores sem perder a coluna neutra.',
+    'Retorne contraindo glúteos e posteriores até ficar ereto.',
+  ],
+  'desenvolvimento-barra': [
+    'Segure a barra na altura das clavículas com cotovelos levemente à frente.',
+    'Trave abdômen e glúteos para evitar inclinar o tronco para trás.',
+    'Empurre a barra verticalmente passando perto do rosto e encaixe a cabeça sob a barra no topo.',
+    'Desça com controle até a posição inicial mantendo a tensão.',
+  ],
+};
+
+/** Retorna URLs verificadas { thumb, frames: [url0, url1] } para o exercício, ou null se customizado. */
+export function imagensExercicio(exId) {
+  const pasta = MIDIA_EXERCICIOS[exId];
+  if (!pasta) return null;
+  const f0 = `${BASE_CDN}/${pasta}/0.jpg`;
+  const f1 = `${BASE_CDN}/${pasta}/1.jpg`;
+  return { thumb: f0, frames: [f0, f1] };
+}
+
+/** Gera lista numerada de instruções claras em português para qualquer exercício. */
+export function instrucoesExercicio(def) {
+  if (!def) return ['Execute o movimento com amplitude completa e controle postural.'];
+  if (INSTRUCOES_ESPECIFICAS[def.id]) return INSTRUCOES_ESPECIFICAS[def.id];
+
+  const cat = String(def.categoria || '').toLowerCase();
+  const faixa = def.faixaReps ? `${def.faixaReps[0]}–${def.faixaReps[1]} repetições` : 'a faixa alvo';
+  const passoBase = [];
+  if (cat.includes('lpo')) {
+    passoBase.push('Posicione os pés firmes, coluna neutra e braços estendidos antes do primeiro puxão.');
+    passoBase.push('Mantenha a barra próxima ao corpo e acelere com a extensão tripla (tornozelo, joelho e quadril).');
+    passoBase.push('Receba a barra em posição estável com abdômen firme e controle total do equilíbrio.');
+  } else if (cat.includes('peito')) {
+    passoBase.push('Estabilize as escápulas contra o banco (ou tronco firme no chão) e trave o core.');
+    passoBase.push('Desça a carga com controle de 2 segundos até sentir alongamento confortável no peitoral.');
+    passoBase.push('Empurre de forma firme expirando no topo sem perder o alinhamento dos punhos.');
+  } else if (cat.includes('costa')) {
+    passoBase.push('Mantenha coluna neutra, ombros longe das orelhas e core estabilizado.');
+    passoBase.push('Inicie a puxada retraindo as escápulas e trazendo os cotovelos junto ao tronco.');
+    passoBase.push('Segure a contração por 1 segundo e retorne devagar até o alongamento completo.');
+  } else if (cat.includes('perna')) {
+    passoBase.push('Pés firmes apoiados por inteiro no chão e joelhos alinhados à ponta dos pés.');
+    passoBase.push('Desça controlando o movimento com coluna neutra e respiração travada no abdômen.');
+    passoBase.push('Empurre o chão com firmeza na subida expirando ao finalizar a repetição.');
+  } else if (cat.includes('ombro')) {
+    passoBase.push('Mantenha o tronco firme sem balançar e escápulas organizadas.');
+    passoBase.push('Eleve ou empurre a carga em arco controlado mantendo tensão constante no deltoide.');
+    passoBase.push('Retorne devagar à posição inicial evitando deixar o peso cair.');
+  } else if (cat.includes('bra')) {
+    passoBase.push('Fixe os cotovelos ao lado do corpo (ou acima da cabeça) evitando impulso com a lombar.');
+    passoBase.push('Execute a fase concêntrica com contração máxima no topo por um instante.');
+    passoBase.push('Desça lentamente controlando toda a extensão muscular.');
+  } else {
+    passoBase.push('Organize a postura, estabilize o abdômen e posicione a carga com segurança.');
+    passoBase.push('Realize o movimento em velocidade controlada com amplitude completa.');
+    passoBase.push('Respire de forma constante e mantenha tensão no músculo alvo até o fim da série.');
+  }
+  if (def.dica) passoBase.push(def.dica);
+  passoBase.push(`Busque qualidade técnica dentro de ${faixa}, mantendo o ritmo constante.`);
+  return passoBase;
+}
