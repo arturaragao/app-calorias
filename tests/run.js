@@ -1141,7 +1141,7 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
 
   t('Migração v1 -> v2 adiciona equipamentosCasa preservando config e perfil', () => {
     const v1 = { kv: { meta: { schemaVersion: 1 }, perfil: { peso: 80 }, config: { tema: 'escuro' } } };
-    const v2 = DB.migrar(v1, 1);
+    const v2 = DB.migrar(v1, 1, 2);
     if (v2.kv.meta.schemaVersion !== 2) throw new Error('schemaVersion esperado 2');
     if (v2.kv.config.tema !== 'escuro' || v2.kv.perfil.peso !== 80) throw new Error('perdeu dados existentes');
     if (!v2.kv.config.equipamentosCasa.includes('barra_olimpica')) throw new Error('equipamentosCasa ausente');
@@ -1250,6 +1250,79 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
     const sesBw = [{ id: 'wb', inicioMs: 1000, fimMs: 2000, exercicios: [{ id: 'flexao-braco', series: [{ tipo: 'trabalho', kg: 0, reps: 20, rir: 1, feita: true }] }] }];
     const sug = TR.sugerirProximaCarga('flexao-braco', sesBw, [10, 20], 2.5);
     if (sug.kg !== 0 || sug.reps !== 21) throw new Error(JSON.stringify(sug));
+  });
+}
+
+// ---------- v30: Nutrição 2.0, Projetos Integrados e paletas Kit UI v3 ----------
+{
+  const DB = await import('../js/db.js');
+  const BK = await import('../js/backup.js');
+  const NP = await import('../js/nutri-plus.js');
+  const PJ = await import('../js/projetos.js');
+  const CO = await import('../js/cores.js');
+  const EX = await import('../js/exercicios.js');
+  const TR = await import('../js/treino.js');
+
+  t('Migração v1 -> v3 e v2 -> v3 preservam dados e criam stores pantry/evaluations', () => {
+    const v1 = { kv: { meta: { schemaVersion: 1 }, perfil: { peso: 80 }, config: { tema: 'escuro' } } };
+    const v3 = DB.migrar(v1, 1);
+    if (v3.kv.meta.schemaVersion !== 3) throw new Error('esperava v3');
+    if (v3.kv.config.tema !== 'escuro' || !v3.kv.config.equipamentosCasa?.length) throw new Error('perdeu config v2');
+    if (typeof v3.kv.config.porcoesAprendidas !== 'object') throw new Error('porcoesAprendidas ausente');
+    if (!DB.STORES.includes('pantry') || !DB.STORES.includes('evaluations')) throw new Error('stores v3 ausentes');
+    const bkV2 = { app: 'app-calorias', schemaVersion: 2, exportadoEm: '2026-12-19T00:00:00Z', comFotos: false, stores: { kv: [['perfil', { peso: 80 }]] } };
+    if (!BK.validarBackup(bkV2).ok || BK.migrarBackup(bkV2).schemaVersion !== 3) throw new Error('backup v2 falhou');
+  });
+
+  t('Memória de porções: média móvel exponencial 0,7/0,3', () => {
+    let m = NP.atualizarPorcaoAprendida({}, 'taco-3', 100);
+    if (NP.consultarPorcaoAprendida(m, 'taco-3').g !== 100) throw new Error('1ª gravação');
+    m = NP.atualizarPorcaoAprendida(m, 'taco-3', 200);
+    if (NP.consultarPorcaoAprendida(m, 'taco-3').g !== 130 || NP.consultarPorcaoAprendida(m, 'taco-3').vezes !== 2) throw new Error(JSON.stringify(m));
+  });
+
+  t('Nutricionista: razão K/Na, fibra/1000 kcal, proteína/refeição e dicas', () => {
+    const diarios = [{
+      data: '2026-12-18',
+      refeicoes: {
+        cafe: [{ nome: 'Pão', n: { kcal: 300, prot: 8, carb: 50, gord: 4, fibra: 2, sodio_mg: 400 }, g: 100, por100: { mic: { potassio_mg: 100, magnesio_mg: 20 } } }],
+        almoco: [{ nome: 'Frango com arroz', n: { kcal: 700, prot: 42, carb: 80, gord: 15, fibra: 4, sodio_mg: 800 }, g: 300, por100: { mic: { potassio_mg: 200, magnesio_mg: 30 } } }],
+      },
+    }];
+    const a = NP.analisarSaudePeriodo(diarios, [['2026-12-18', { itens: [{ ml: 1500 }] }]], () => ({ kcal: 2000, prot: 150, fibra: 28, sodio: 2000 }), { sexo: 'M', idade: 30, peso: 80 });
+    if (a.nDias !== 1 || a.fibraPor1000 !== 6) throw new Error('fibra/1000 incorreta: ' + a.fibraPor1000);
+    if (a.pctProtRef !== 50) throw new Error('pctProtRef esperado 50, veio ' + a.pctProtRef);
+    if (a.razaoKNa == null || a.razaoKNa >= 1.5) throw new Error('razaoKNa esperada baixa: ' + a.razaoKNa);
+    if (!a.dicas.length || a.aguaMediaMl !== 1500) throw new Error('dicas/agua falharam');
+  });
+
+  t('Despensa: compras inteligentes e gerador offline de refeições', () => {
+    const foods = JSON.parse(readFileSync(new URL('../foods.json', import.meta.url), 'utf8'));
+    const desp = [
+      { id: '1', nome: 'Peito de frango', foodId: foods.find((f) => /frango, peito.*grelhado/i.test(f.nome))?.id, categoria: 'Proteínas', status: 'tem' },
+      { id: '2', nome: 'Arroz cozido', foodId: foods.find((f) => /arroz, tipo 1, cozido/i.test(f.nome))?.id, categoria: 'Carboidratos', status: 'tem' },
+      { id: '3', nome: 'Aveia', foodId: null, categoria: 'Carboidratos', status: 'acabando' },
+    ];
+    const comp = NP.sugerirComprasInteligentes(desp, [{ campo: 'magnesio_mg', nome: 'Magnésio', un: 'mg', pct: 40 }], foods);
+    if (comp.faltando.length !== 1 || comp.faltando[0].nome !== 'Aveia') throw new Error('faltando incorreto');
+    if (!comp.sugeridosSaude.length) throw new Error('deveria sugerir alimentos ricos em magnésio');
+    const sugs = NP.sugerirRefeicoesDespensa({ kcal: 500, prot: 40 }, desp, foods, { n: 2 });
+    if (!sugs.length || !sugs[0].itens.length) throw new Error('gerador offline vazio');
+  });
+
+  t('Projetos integrados e prioridade muscular no gerador de treino', () => {
+    const p = PJ.criarProjeto({ fase: 'cutting', inicio: '2026-12-01', duracaoSemanas: 12, pesoInicial: 85, pesoAlvo: 79, prioridades: ['delt_post', 'peito_sup'] });
+    const pr = PJ.progressoProjeto(p, '2026-12-19', 83.2);
+    if (pr.semanaAtual !== 3 || pr.deltaPeso !== -1.8) throw new Error(JSON.stringify(pr));
+    const fad = TR.calcularFadigaSubmusculos([], Date.parse('2026-12-19T12:00:00Z'), EX.EXERCICIOS);
+    const negl = TR.detectarNegligenciados(fad, EX.EQUIPAMENTOS_PADRAO, EX.EXERCICIOS, 4, ['delt_post']);
+    if (negl[0].id !== 'delt_post' || !negl[0].prioritario) throw new Error('prioridade não ficou em 1º: ' + negl[0].id);
+  });
+
+  t('Paletas Kit UI v3 mapeadas corretamente em cores.js', () => {
+    if (CO.paletaKitParaCor('#3d5e3a') !== 'salvia') throw new Error('salvia');
+    if (CO.paletaKitParaCor('#34548a') !== 'nevoa') throw new Error('nevoa');
+    if (CO.paletaKitParaCor('#5b3e8c') !== 'lavcinza') throw new Error('lavcinza');
   });
 }
 

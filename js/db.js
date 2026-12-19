@@ -1,10 +1,10 @@
 // db.js — armazenamento: IndexedDB com fallback para localStorage e migração de esquema.
 // API mínima: get/put/del/getAll por "store". As stores já existem para as próximas etapas.
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 const DB_NOME = 'app-calorias';
-const DB_VERSION = 2;
-export const STORES = ['kv', 'diary', 'customFoods', 'recipes', 'weights', 'water', 'circumferences', 'skinfolds', 'photos', 'workouts', 'routines'];
+const DB_VERSION = 3;
+export const STORES = ['kv', 'diary', 'customFoods', 'recipes', 'weights', 'water', 'circumferences', 'skinfolds', 'photos', 'workouts', 'routines', 'pantry', 'evaluations'];
 
 // ---------- Migração (pura, testável) ----------
 // Cada função recebe o "estado" { kv: {chave: valor}, ... } e devolve o estado na versão seguinte.
@@ -20,6 +20,17 @@ export const MIGRACOES = {
     }
     kv.config = cfg;
     kv.meta = { ...(kv.meta || {}), schemaVersion: 2 };
+    return { ...estado, kv };
+  },
+  // 2 -> 3: adiciona stores pantry (despensa) e evaluations (avaliações musculares), porções aprendidas e projeto integrado.
+  3: (estado) => {
+    const kv = { ...(estado.kv || {}) };
+    const cfg = { ...(kv.config || {}) };
+    if (cfg.projeto === undefined) cfg.projeto = null;
+    if (!cfg.porcoesAprendidas || typeof cfg.porcoesAprendidas !== 'object') cfg.porcoesAprendidas = {};
+    if (!cfg.ponteIA || typeof cfg.ponteIA !== 'object') cfg.ponteIA = { url: '', modo: 'auto' };
+    kv.config = cfg;
+    kv.meta = { ...(kv.meta || {}), schemaVersion: 3 };
     return { ...estado, kv };
   },
 };

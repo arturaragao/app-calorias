@@ -20,6 +20,7 @@ import { chaveData, somarDias, fmtData, fmtKcal, fmtG, fmtNum, lerNumero, DIAS_S
 import { pendenteToque } from '../drive.js';
 import { folhaOQueComer, diariosRecentes, contextoSuspeito, primeiraSugestao, lancarCombo, refeicaoPeloHorario } from './sugestao.js';
 import { refeicaoDeSempre, avaliarSuspeito } from '../inteligencia.js';
+import { htmlFaixaProjeto, folhaProjeto } from './projeto-ui.js';
 
 // Carregados só quando usados (abrir o Diário fica mais leve: orçamento de JS inicial do Pacote 16)
 const sob = (mod, nome) => async (...a) => (await import(mod))[nome](...a);
@@ -242,8 +243,10 @@ async function desenhar() {
     ${faixaSemana(ativos, sits)}
     <div class="diario-acoes" data-bloco="acoes">
       <a class="btn prim" href="#adicionar">${ic('plus', 'p')} Registrar alimento</a>
+      <a class="btn suave" href="#nutri">${ic('chef-hat', 'p')} Nutri</a>
       <button type="button" class="btn suave" data-acoes aria-label="Mais ações rápidas">${ic('zap', 'p')} Ações</button>
     </div>
+    ${ehHoje ? htmlFaixaProjeto(peso) : ''}
     ${ehHoje && pendenteToque() ? '<button class="nota" data-drive>' + ic('cloud-upload', 'p') + ' Backup diário no Google Drive pendente — tocar para enviar.</button>' : ''}
     ${bk.dias > 30 && ehHoje ? `<a class="nota" href="#config">${ic('save', 'p')} ${bk.nunca ? `Você usa o app há ${bk.dias} dias sem backup` : `Último backup há ${bk.dias} dias`} — tocar para exportar.</a>` : ''}
     ${dias > 30 && ehHoje ? `<a class="nota" href="#registros?aba=dobras">${ic('ruler', 'p')} Última avaliação de dobras há ${dias} dias — tocar para registrar.</a>` : ''}
@@ -493,6 +496,7 @@ async function clique(e) {
   const ir = e.target.closest('[data-ir]');
   if (ir) return mudarDia(ir.dataset.ir);
   if (e.target.closest('[data-agua]')) return adicionarAgua();
+  if (e.target.closest('[data-abrir-projeto]')) return folhaProjeto(desenhar);
   if (e.target.closest('[data-acoes]')) { const m = await import('./acoes.js'); return m.folhaAcoes(); }
   const pg = e.target.closest('[data-ir-pag]');
   if (pg) { const box = tela.querySelector('.heroi-pags'); return box.scrollTo({ left: Number(pg.dataset.irPag) * box.clientWidth, behavior: 'smooth' }); }

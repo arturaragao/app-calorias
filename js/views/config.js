@@ -12,7 +12,7 @@ import { aplicarTema } from '../app.js';
 import { uid, chaveData, fmtNum, fmtKcal, lerNumero, fmtData } from '../utils.js';
 import { exportar, apagarTudo } from '../backup.js';
 import { cartaoDrive, ligarCartaoDrive, confirmarEImportar } from './drive-ui.js';
-import { lerChave, salvarChave, chaveValida, rotuloCota } from '../ia.js';
+import { lerChave, salvarChave, chaveValida, rotuloCota, lerPonte, salvarPonte, testarPonte } from '../ia.js';
 import { limiteDiario, definirLimite, LIMITE_PADRAO } from '../ia-cota.js';
 import { localDisponivel } from '../ia-local.js';
 import { abrirTour } from './tour.js';
@@ -99,7 +99,21 @@ export async function render(tela) {
       <p class="mudo" id="ia-status" style="margin:10px 0 6px"></p>
       <label class="campo"><span>Limite diário de chamadas ao Gemini (do app; padrão ${LIMITE_PADRAO})</span>
         <input type="text" inputmode="numeric" name="ia-limite" value="${limiteDiario()}" style="max-width:120px"></label>
-      <p class="mudo" style="margin:0;font-size:.76rem">O Google não informa a cota restante; este limite do app evita esbarrar nela. Se o Chrome tiver a IA embutida (Gemini Nano) pronta, ela é usada primeiro: offline e sem contar no limite.</p></div>
+      <p class="mudo" style="margin:0;font-size:.76rem">O Google não informa a cota restante; este limite do app evita esbarrar nela. Se o Chrome tiver a IA embutida (Gemini Nano) pronta, ela é usada primeiro: offline e sem contar no limite.</p>
+      <hr style="border:0;border-top:1px solid var(--borda);margin:14px 0">
+      <h3 style="margin:0 0 4px;font-size:1rem">Ponte Privada (PC via Tailscale)</h3>
+      <p class="mudo" style="margin:0 0 8px">Opcional: usa suas cotas locais do Antigravity ou Claude Code pelo seu computador (ideal para fotos corporais privadas e revisões semanais completas). Rode <code>scripts/ponte-ia.mjs</code> no PC.</p>
+      <form id="f-ponte" novalidate>
+        <label class="campo"><span>Endereço da ponte (use HTTPS via <code>tailscale serve</code>)</span><input type="url" name="ponteUrl" value="${esc(lerPonte().url)}" placeholder="https://sua-maquina.sua-tailnet.ts.net" autocomplete="off"></label>
+        <label class="campo"><span>Token</span><input type="password" name="ponteToken" value="${esc(lerPonte().token)}" placeholder="Token definido em PONTE_TOKEN" autocomplete="off"></label>
+        <label class="campo"><span>Modo de uso</span><select name="ponteModo">
+          <option value="auto" ${lerPonte().modo === 'auto' ? 'selected' : ''}>Automático (Ponte para privacidade / Gemini no dia a dia)</option>
+          <option value="ponte" ${lerPonte().modo === 'ponte' ? 'selected' : ''}>Só Ponte Privada</option>
+          <option value="gemini" ${lerPonte().modo === 'gemini' ? 'selected' : ''}>Só Gemini / IA do Chrome</option>
+        </select></label>
+        <div class="grade2"><button class="btn prim">Salvar ponte</button><button type="button" class="btn suave" data-testar-ponte>Testar conexão</button></div>
+      </form>
+      <p class="mudo" id="ponte-status" style="margin:8px 0 0"></p></div>
     <div class="card"><h2 style="margin-bottom:6px">Exportar diário (planilha)</h2>
       <p class="mudo" style="margin-top:0">Arquivo CSV que abre no Excel ou no Planilhas Google (separador “;”, vírgula decimal).</p>
       <div class="grade2"><button class="btn" data-csv="itens">Item por item</button><button class="btn" data-csv="totais">Totais por dia</button></div></div>
@@ -116,7 +130,7 @@ export async function render(tela) {
       ficam em branco e marcados como “dados parciais”.</p>
       <p class="mudo">Produtos industrializados: <b>Open Food Facts</b> (openfoodfacts.org), base colaborativa sob licença
       Open Database License (ODbL). Confira sempre com o rótulo.</p>
-      <p class="mudo"><b>Licenças</b>: tabelas TACO (NEPA/UNICAMP) e TBCA (USP/FoRC), uso com citação da fonte · dados do Open Food Facts (ODbL; produtos salvos continuam sob ODbL) · ícones <b>Lucide</b> (lucide.dev, licença ISC) · fonte: Roboto do próprio sistema (o app não distribui fontes). Tudo feito para uso pessoal, sem anúncios e sem coleta de dados.</p>
+      <p class="mudo"><b>Licenças</b>: tabelas TACO (NEPA/UNICAMP) e TBCA (USP/FoRC), uso com citação da fonte · dados do Open Food Facts (ODbL; produtos salvos continuam sob ODbL) · ícones <b>Lucide</b> (lucide.dev, licença ISC) · fonte nativa do sistema (o app não distribui fontes). Tudo feito para uso pessoal, sem anúncios e sem coleta de dados.</p>
       <p class="mudo">Porções caseiras são aproximadas e editáveis. TMB por Mifflin-St Jeor (Am J Clin Nutr 1990;51:241-7).
       Os dados ficam só neste aparelho (e no seu Google Drive, se conectar). Na estimativa por foto, a imagem vai ao Gemini (Google);
       na cota gratuita o Google pode usá-la para melhorar seus produtos.</p></div>`;
@@ -139,6 +153,26 @@ export async function render(tela) {
     const c = e.target.chave.value.trim();
     if (!chaveValida(c)) return aviso('Isso não parece uma chave do Gemini: copie de novo em aistudio.google.com/apikey.');
     salvarChave(c); aviso('Chave do Gemini salva'); render(tela);
+  };
+  $('#f-ponte', tela).onsubmit = (e) => {
+    e.preventDefault();
+    const url = e.target.ponteUrl.value.trim();
+    const token = e.target.ponteToken.value.trim();
+    const modo = e.target.ponteModo.value;
+    salvarPonte({ url, token, modo });
+    aviso(url ? 'Ponte Privada salva neste aparelho.' : 'Ponte Privada desativada.');
+  };
+  $('[data-testar-ponte]', tela).onclick = async () => {
+    const f = $('#f-ponte', tela);
+    salvarPonte({ url: f.ponteUrl.value.trim(), token: f.ponteToken.value.trim(), modo: f.ponteModo.value });
+    const st = $('#ponte-status', tela);
+    st.textContent = 'Testando conexão…';
+    try {
+      const r = await testarPonte();
+      st.textContent = `Conectado! Motores disponíveis: ${(r.motores || []).join(', ') || 'nenhum detectado'}.`;
+    } catch (err) {
+      st.textContent = err.message || 'Falha ao conectar à ponte.';
+    }
   };
 
   // cores: prévia ao arrastar o seletor, salva ao confirmar

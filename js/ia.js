@@ -1,4 +1,4 @@
-// ia.js — IA via API do Gemini (camada gratuita, chave do Artur): estimar prato por foto ou por texto e ler rótulo.
+// ia.js — IA via API do Gemini (camada gratuita, chave do usuário): estimar prato por foto ou por texto e ler rótulo.
 // A chave fica só no localStorage deste aparelho (não vai para o backup). Sem faturamento ativado
 // no projeto do Google AI Studio, a API só usa a cota gratuita: passou do limite, ela recusa (429), não cobra.
 // A IA só IDENTIFICA e PESA; quando há correspondência na TACO, os nutrientes vêm da tabela (ver views/foto-ia.js).
@@ -8,8 +8,9 @@ import { localDisponivel, promptLocal } from './ia-local.js';
 import { restantesHoje, registrarUso, limiteDiario } from './ia-cota.js';
 
 const CHAVE_LS = 'geminiChave', MODELO_LS = 'geminiModelo';
+const PONTE_URL_LS = 'ponteIaUrl', PONTE_TOKEN_LS = 'ponteIaToken', PONTE_MODO_LS = 'ponteIaModo';
 // Ordem de tentativa: o primeiro que existir para a chave é lembrado (modelos mudam de nome com o tempo).
-export const MODELOS = ['gemini-3-flash', 'gemini-3-flash-preview', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+export const MODELOS = ['gemini-3.5-flash-lite', 'gemini-3-flash', 'gemini-3-flash-preview', 'gemini-2.5-flash', 'gemini-2.0-flash'];
 const URL_API = (m) => `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`;
 
 const ls = (k, v) => { try { if (v === undefined) return localStorage.getItem(k) || ''; if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch { return ''; } };
@@ -19,6 +20,30 @@ export const limparChave = (c) => String(c || '').replace(/[\s"'`]/g, '');
 /** Checagem leve: chaves do Google podem ter letras, números, _ - e ponto (formato novo "AQ.…"). Quem valida de fato é a API. */
 export const chaveValida = (c) => /^[\w.-]{20,}$/.test(limparChave(c));
 export const salvarChave = (c) => ls(CHAVE_LS, limparChave(c));
+
+// ---------- Ponte Privada (PC via Tailscale — Antigravity / Claude Code) ----------
+export const lerPonte = () => ({
+  url: ls(PONTE_URL_LS).replace(/\/+$/, ''),
+  token: ls(PONTE_TOKEN_LS),
+  modo: ls(PONTE_MODO_LS) || 'auto',   // 'auto' | 'ponte' | 'gemini'
+});
+export const salvarPonte = ({ url = '', token = '', modo = 'auto' } = {}) => {
+  ls(PONTE_URL_LS, String(url || '').trim().replace(/\/+$/, ''));
+  ls(PONTE_TOKEN_LS, String(token || '').trim());
+  ls(PONTE_MODO_LS, ['auto', 'ponte', 'gemini'].includes(modo) ? modo : 'auto');
+};
+export async function testarPonte() {
+  const { url, token } = lerPonte();
+  if (!url) throw new Error('Informe o endereço da Ponte Privada.');
+  const ctrl = new AbortController();
+  const tm = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const r = await fetch(`${url}/health`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: ctrl.signal });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) throw new Error(j?.erro || `Ponte respondeu HTTP ${r.status}`);
+    return j;
+  } finally { clearTimeout(tm); }
+}
 
 // ---------- Prompts e esquemas ----------
 
@@ -154,23 +179,59 @@ export function mensagemErro(status, msgApi = '') {
 
 const blobBase64 = (b) => new Promise((ok, erro) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = erro; r.readAsDataURL(b); });
 
-/** Motor disponível agora: 'local' (IA do Chrome), 'gemini' (chave cadastrada) ou null (esconder a função). */
-export async function motorIA({ comImagem = false } = {}) {
+/** Motor disponível agora: 'ponte', 'local' (IA do Chrome), 'gemini' (chave cadastrada) ou null. */
+export async function motorIA({ comImagem = false, preferirPrivada = false } = {}) {
+  const ponte = lerPonte();
+  if (ponte.url && ponte.modo !== 'gemini' && (preferirPrivada || ponte.modo === 'ponte')) return 'ponte';
   if (await localDisponivel(comImagem)) return 'local';
+  if (ponte.url && ponte.modo === 'auto' && !lerChave()) return 'ponte';
   return lerChave() ? 'gemini' : null;
 }
 
 /** Texto curto sobre o motor e a cota, para mostrar nas telas de IA. */
-export async function rotuloCota({ comImagem = false } = {}) {
-  const m = await motorIA({ comImagem });
+export async function rotuloCota({ comImagem = false, preferirPrivada = false } = {}) {
+  const m = await motorIA({ comImagem, preferirPrivada });
+  if (m === 'ponte') return 'Ponte Privada (seu PC via Tailscale).';
   if (m === 'local') return 'IA do Chrome neste aparelho (offline, sem limite).';
   if (m === 'gemini') return `Gemini: ${restantesHoje()} de ${limiteDiario()} chamadas restantes hoje.`;
   return '';
 }
 
-/** Chamada genérica: partes [{ text } | { blob }] + esquema → objeto JSON. IA do Chrome primeiro; senão Gemini. */
-async function chamar(partes, esquema) {
-  if (await localDisponivel(partes.some((p) => p.blob))) {
+async function chamarPonte(partes, esquema, tarefa = '') {
+  const { url, token } = lerPonte();
+  if (!url) throw new Error('Ponte Privada não configurada (Ajustes › IA).');
+  const payloadPartes = await Promise.all(partes.map(async (p) => (
+    p.blob ? { tipo: 'imagem', mime: p.blob.type || 'image/jpeg', data: await blobBase64(p.blob) } : { tipo: 'texto', text: p.text }
+  )));
+  const ctrl = new AbortController();
+  const tm = setTimeout(() => ctrl.abort(), 90000);
+  try {
+    const r = await fetch(`${url}/ia`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({ partes: payloadPartes, esquema, tarefa }),
+      signal: ctrl.signal,
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) throw new Error(j?.erro || `Erro na Ponte Privada (${r.status}).`);
+    return j.dados;
+  } finally { clearTimeout(tm); }
+}
+
+/** Chamada genérica: Ponte Privada → IA do Chrome → Gemini. Para fotos privadas, nunca faz fallback externo silencioso. */
+async function chamar(partes, esquema, { preferirPrivada = false, permitirExterno = true, tarefa = '' } = {}) {
+  const ponte = lerPonte();
+  const comImagem = partes.some((p) => p.blob);
+  const tentarPonte = ponte.url && ponte.modo !== 'gemini' && (ponte.modo === 'ponte' || preferirPrivada || !lerChave());
+  if (tentarPonte) {
+    try { return await chamarPonte(partes, esquema, tarefa); }
+    catch (e) {
+      if (ponte.modo === 'ponte' || !permitirExterno) throw e;
+      console.warn('Ponte Privada indisponível; tentando fallback', e);
+    }
+  }
+  if (!permitirExterno) throw new Error('Configure a Ponte Privada (Ajustes › IA) ou autorize o envio ao Gemini.');
+  if (await localDisponivel(comImagem)) {
     try { return await promptLocal(partes, esquema); } catch (e) { console.warn('IA do Chrome falhou; usando o Gemini', e); }
   }
   return chamarGemini(await Promise.all(partes.map(async (p) => (p.blob ? imagem(p.blob) : { text: p.text }))), esquema);
@@ -310,4 +371,129 @@ Link: ${url}`;
     return { nome: String(o.nome || '').trim().slice(0, 80), porcoes: porcoes > 0 && porcoes <= 100 ? porcoes : null, ...n };
   }
   throw new Error('Nenhum modelo do Gemini leu o link. Cole o texto da receita.');
+}
+
+// ---------- Onda 3 & 4: Despensa por foto, Chef IA, Nutricionista IA e Avaliação Muscular ----------
+
+const ESQUEMA_DESPENSA = {
+  type: 'OBJECT',
+  properties: {
+    itens: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
+      nome: S,
+      categoria: { type: 'STRING', enum: ['Proteínas', 'Carboidratos', 'Hortifrúti', 'Laticínios', 'Gorduras e temperos', 'Outros'] },
+      status: { type: 'STRING', enum: ['tem', 'acabando'] },
+    }, required: ['nome', 'categoria'] } },
+    observacao: S,
+  },
+  required: ['itens'],
+};
+
+const ESQUEMA_CHEF = {
+  type: 'OBJECT',
+  properties: {
+    sugestoes: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
+      titulo: S,
+      preparo: S,
+      justificativa: S,
+      itens: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
+        nome: S, nome_taco: S, gramas: N, kcal: N, prot: N, carb: N, gord: N,
+      }, required: ['nome', 'gramas', 'kcal', 'prot', 'carb', 'gord'] } },
+    }, required: ['titulo', 'itens', 'preparo'] } },
+  },
+  required: ['sugestoes'],
+};
+
+const ESQUEMA_NUTRI = {
+  type: 'OBJECT',
+  properties: {
+    pontosFortes: { type: 'ARRAY', items: S },
+    ajustes: { type: 'ARRAY', items: S },
+    incluir: { type: 'ARRAY', items: S },
+    resumo: S,
+  },
+  required: ['pontosFortes', 'ajustes', 'incluir', 'resumo'],
+};
+
+const ESQUEMA_AVALIACAO = {
+  type: 'OBJECT',
+  properties: {
+    resumo: S,
+    pontosFortes: { type: 'ARRAY', items: S },
+    simetria: S,
+    prioridadesMusculares: { type: 'ARRAY', items: S },
+    recomendacaoFase: S,
+  },
+  required: ['resumo', 'pontosFortes', 'prioridadesMusculares', 'recomendacaoFase'],
+};
+
+export async function escanearDespensaFoto(blobs) {
+  const fotos = (Array.isArray(blobs) ? blobs : [blobs]).slice(0, 3).map((blob) => ({ blob }));
+  const txt = `Liste os alimentos visíveis nesta geladeira/despensa/compra em português do Brasil.
+Use nomes simples (ex.: "Ovos", "Peito de frango", "Banana", "Aveia", "Brócolis", "Iogurte natural").
+Classifique em uma das categorias: Proteínas, Carboidratos, Hortifrúti, Laticínios, Gorduras e temperos, Outros.
+Se parecer no fim do pacote/recipiente, marque status "acabando"; senão "tem". Responda só o JSON.`;
+  const o = await chamar([...fotos, { text: txt }], ESQUEMA_DESPENSA, { tarefa: 'despensa' });
+  const itens = (Array.isArray(o?.itens) ? o.itens : []).map((i) => ({
+    nome: String(i?.nome || '').trim().slice(0, 60),
+    categoria: ['Proteínas', 'Carboidratos', 'Hortifrúti', 'Laticínios', 'Gorduras e temperos', 'Outros'].includes(i?.categoria) ? i.categoria : 'Outros',
+    status: i?.status === 'acabando' ? 'acabando' : 'tem',
+  })).filter((i) => i.nome);
+  return { itens, obs: String(o?.observacao || '').trim().slice(0, 240) };
+}
+
+export async function sugerirChefIA({ restante, despensa, lacunasMicros = [], refeicao = 'próxima refeição' }) {
+  const emCasa = (despensa || []).filter((i) => i.status === 'tem').map((i) => i.nome).slice(0, 40);
+  const txt = `Você é um nutricionista e chef prático brasileiro. Monte 3 opções de refeição para "${refeicao}"
+usando PRIORITARIAMENTE os itens disponíveis em casa: ${emCasa.join(', ') || 'alimentos básicos brasileiros'}.
+Meta restante aproximada: ${Math.round(restante?.kcal || 500)} kcal, P ${Math.round(restante?.prot || 35)} g, C ${Math.round(restante?.carb || 55)} g, G ${Math.round(restante?.gord || 15)} g.
+Micronutrientes em déficit recente para priorizar: ${lacunasMicros.map((l) => l.nome).join(', ') || 'nenhum específico'}.
+Para cada sugestão: "titulo" curto, "preparo" em até 2 frases, "justificativa" nutricional curta e "itens" com gramas, kcal, prot, carb, gord e nome_taco. Responda só o JSON.`;
+  const o = await chamar([{ text: txt }], ESQUEMA_CHEF, { tarefa: 'chef' });
+  return (Array.isArray(o?.sugestoes) ? o.sugestoes : []).slice(0, 3).map((s) => ({
+    titulo: String(s?.titulo || 'Refeição sugerida').trim().slice(0, 80),
+    preparo: String(s?.preparo || '').trim().slice(0, 320),
+    justificativa: String(s?.justificativa || '').trim().slice(0, 220),
+    origem: 'ia',
+    itens: normalizarEstimativa({ itens: s?.itens }).itens,
+  })).filter((s) => s.itens.length > 0);
+}
+
+export async function analiseNutricionistaIA(resumoSaude) {
+  const txt = `Você é um nutricionista brasileiro baseado em evidências. Analise APENAS os números agregados abaixo (sem diagnóstico médico).
+Devolva em português do Brasil: "resumo" (1–2 frases), "pontosFortes" (até 3 itens curtos), "ajustes" (até 3 itens práticos citando os números) e "incluir" (até 3 alimentos brasileiros fáceis de achar).
+Dados:\n${JSON.stringify(resumoSaude)}`;
+  const o = await chamar([{ text: txt }], ESQUEMA_NUTRI, { tarefa: 'nutricionista' });
+  return {
+    resumo: String(o?.resumo || '').trim().slice(0, 320),
+    pontosFortes: (Array.isArray(o?.pontosFortes) ? o.pontosFortes : []).slice(0, 3).map((x) => String(x).slice(0, 180)),
+    ajustes: (Array.isArray(o?.ajustes) ? o.ajustes : []).slice(0, 3).map((x) => String(x).slice(0, 180)),
+    incluir: (Array.isArray(o?.incluir) ? o.incluir : []).slice(0, 3).map((x) => String(x).slice(0, 120)),
+  };
+}
+
+export async function avaliarCorpoIA(blobs, contexto, { permitirExterno = false } = {}) {
+  const fotos = (Array.isArray(blobs) ? blobs : [blobs]).slice(0, 3).map((blob) => ({ blob }));
+  const idsValidos = ['peito_sup', 'peito_med', 'peito_inf', 'latissimo', 'trap_sup', 'trap_med', 'trap_inf', 'romboides',
+    'eretores', 'delt_ant', 'delt_lat', 'delt_post', 'biceps_longa', 'biceps_curta', 'braquial', 'triceps_longa',
+    'triceps_lat_med', 'antebraco', 'quad_reto', 'quad_vastos', 'isquiotibiais', 'gluteo_max', 'gluteo_med',
+    'adutores', 'pant_gastro', 'pant_soleo', 'reto_abd', 'obliquos'];
+  const txt = `Você é um treinador de musculação e avaliação física baseado em evidências (sem diagnóstico médico).
+Analise as fotos corporais padronizadas junto às medidas e fase atual: ${JSON.stringify(contexto)}.
+Devolva em português do Brasil:
+- "resumo": avaliação objetiva e respeitosa em 2 frases;
+- "pontosFortes": até 3 grupos/proporções bem desenvolvidos;
+- "simetria": observação breve sobre equilíbrio esquerda/direita e postura;
+- "prioridadesMusculares": até 4 IDs EXATAMENTE desta lista: ${idsValidos.join(', ')};
+- "recomendacaoFase": sugestão prática de foco para a fase atual (bulking/cutting/recomposição/manutenção).
+Responda só o JSON.`;
+  const o = await chamar([...fotos, { text: txt }], ESQUEMA_AVALIACAO, { preferirPrivada: true, permitirExterno, tarefa: 'avaliacao-corporal' });
+  const prios = (Array.isArray(o?.prioridadesMusculares) ? o.prioridadesMusculares : [])
+    .map((x) => String(x || '').trim()).filter((id) => idsValidos.includes(id)).slice(0, 4);
+  return {
+    resumo: String(o?.resumo || '').trim().slice(0, 400),
+    pontosFortes: (Array.isArray(o?.pontosFortes) ? o.pontosFortes : []).slice(0, 3).map((x) => String(x).slice(0, 160)),
+    simetria: String(o?.simetria || '').trim().slice(0, 260),
+    prioridadesMusculares: prios,
+    recomendacaoFase: String(o?.recomendacaoFase || '').trim().slice(0, 280),
+  };
 }

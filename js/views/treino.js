@@ -1,7 +1,8 @@
 // views/treino.js — Aba Treino (musculação & LPO em casa, estilo Hevy + mapa de fadiga granular + Kit UI v3).
 
 import { db } from '../db.js';
-import { estado, salvarConfig } from '../state.js';
+import { estado, salvarConfig, lerDia, gravarDia, pesoAtual } from '../state.js';
+import { htmlFaixaProjeto, folhaProjeto } from './projeto-ui.js';
 import { ic } from '../icones.js';
 import { topo, esc, $, aviso, abrirFolha, fecharFolha, vibrar, confirmar } from '../ui.js';
 import { chaveData, fmtData, fmtNum, lerNumero } from '../utils.js';
@@ -26,6 +27,7 @@ let sessoesCache = [];
 let rotinasCache = [];
 let sessaoAtiva = null;
 let fadigaAtual = {};
+let pesoRecente = 0;
 let timerDescanso = null;   // { fimMs, totalS }
 let intervaloRelogio = null;
 
@@ -43,7 +45,8 @@ const cfgTreino = () => ({ barraKg: 20, anilhas: [20, 15, 10, 5, 2.5, 1.25], des
 const catalogoAtual = () => montarCatalogo(cfgTreino().exerciciosCustom);
 
 async function carregarDados() {
-  const [ws, rs] = await Promise.all([db.getAll('workouts'), db.getAll('routines')]);
+  const [ws, rs, pAtual] = await Promise.all([db.getAll('workouts'), db.getAll('routines'), pesoAtual().catch(() => 0)]);
+  pesoRecente = pAtual || estado.perfil?.peso || 0;
   sessoesCache = ordenarSessoes(ws.map(([, v]) => v).filter(Boolean));
   const salvas = rs.map(([, v]) => v).filter(Boolean);
   if (!salvas.length) {
@@ -94,7 +97,8 @@ function desenharHome() {
   const vol7 = ses7.reduce((s, w) => s + volumeSessao(w).volumeKg, 0);
   const todosSubs = Object.values(fadigaAtual);
   const mediaRec = todosSubs.length ? Math.round(todosSubs.reduce((s, x) => s + x.recuperacao, 0) / todosSubs.length) : 100;
-  const negl = detectarNegligenciados(fadigaAtual, equipsUsuario(), catalogoAtual(), 4);
+  const prios = estado.config.projeto?.prioridades || [];
+  const negl = detectarNegligenciados(fadigaAtual, equipsUsuario(), catalogoAtual(), 4, prios);
   const recentes = sessoesCache.slice(0, 6);
   const temAtivo = !!sessaoAtiva;
 
@@ -106,6 +110,7 @@ function desenharHome() {
       </div>
       <button type="button" class="tr-cta" data-iniciar-vazio>${ic('play', 'p')} ${temAtivo ? 'Continuar treino' : 'Iniciar treino'}</button>
     </div>
+    ${htmlFaixaProjeto(pesoRecente)}
 
     <section class="tr-resumo" aria-label="Resumo semanal de treino">
       <div class="tr-resumo-p">
@@ -206,6 +211,7 @@ function ligarEventosHome() {
   telaEl.onclick = (e) => {
     const sub = e.target.closest('[data-sub]');
     if (sub) return folhaSubmusculo(sub.dataset.sub);
+    if (e.target.closest('[data-abrir-projeto]')) return folhaProjeto(desenharHome);
     if (e.target.closest('[data-iniciar-vazio]')) return sessaoAtiva ? desenharSessao() : iniciarSessao({ nome: 'Treino livre', exercicios: [] });
     if (e.target.closest('[data-gerar-auto]')) return iniciarTreinoInteligente('auto');
     const irRot = e.target.closest('[data-iniciar-rotina]');
@@ -261,7 +267,8 @@ function iniciarPorRotina(rotinaId) {
 }
 
 function iniciarTreinoInteligente(foco, subId = null) {
-  const exercicios = gerarSugestaoTreino(sessoesCache, equipsUsuario(), catalogoAtual(), { foco, subId, qtdExercicios: 5 });
+  const prios = estado.config.projeto?.prioridades || [];
+  const exercicios = gerarSugestaoTreino(sessoesCache, equipsUsuario(), catalogoAtual(), { foco, subId, qtdExercicios: 5, prioridades: prios });
   const nome = subId ? `Foco: ${SUBMUSCULO_POR_ID[subId]?.curto || 'Região'}` : 'Treino inteligente';
   iniciarSessao({ nome, exercicios });
   aviso('Treino montado com base nos músculos descansados e abaixo da meta.');
@@ -518,6 +525,16 @@ async function finalizarSessao() {
   };
   const res = resumoSessao(final, sessoesCache, catalogoAtual());
   await db.put('workouts', final.id, final);
+  // Sincronia Dieta × Treino: marca automaticamente a etiqueta 'treino' no diário do dia
+  try {
+    const dt = final.data || chaveData();
+    const d = await lerDia(dt);
+    const tags = new Set(d.tags || []);
+    if (!tags.has('treino')) {
+      tags.add('treino');
+      await gravarDia({ ...d, tags: [...tags] });
+    }
+  } catch (e) { console.warn('Não foi possível marcar dia de treino no diário', e); }
   timerDescanso = null;
   gravarAtivo(null);
   await carregarDados();

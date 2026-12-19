@@ -2,8 +2,14 @@
 // Guardadas na store "photos" com chave "corpo|AAAA-MM-DD" -> { fotos: [{ id, blob, pose, ts }] } (entram no backup com fotos).
 
 import { db } from '../db.js';
+import { estado, salvarConfig } from '../state.js';
 import { comprimir, urlMiniatura } from '../photos.js';
 import { lerPesos } from './reg-peso.js';
+import { lerDobras } from './reg-dobras.js';
+import { motorIA, avaliarCorpoIA } from '../ia.js';
+import { SUBMUSCULO_POR_ID } from '../exercicios.js';
+import { criarProjeto } from '../projetos.js';
+import { ic } from '../icones.js';
 import { $, $$, esc, aviso, abrirFolha, fecharFolha, ICONES, vibrar, confirmar } from '../ui.js';
 import { chaveData, fmtData, fmtNum, uid } from '../utils.js';
 
@@ -33,10 +39,33 @@ export async function render(el) {
   let pose = POSES.find(([p]) => comPose(p).length >= 2)?.[0] || 'frente';
 
   el.innerHTML = `<button class="btn prim bloco" data-nova>${ICONES.camera} Adicionar fotos de hoje</button>
+    ${regs.length ? `<button class="btn suave bloco" data-avaliar-ia style="margin-top:8px">${ic('sparkles', 'p')} Avaliar composição muscular (IA)</button>` : ''}
+    <div id="eval-hist" style="margin-top:12px"></div>
     <div class="card" id="comp" style="margin-top:12px"></div>
     <div id="lista"></div>
     <p class="mudo">Dica: mesma luz, mesmo lugar, mesma distância e de manhã. As fotos ficam só neste aparelho
       (e no backup, se você marcar “incluir fotos”).</p>`;
+
+  const desenharAvaliacoes = async () => {
+    const box = $('#eval-hist', el);
+    if (!box) return;
+    const rows = (await db.getAll('evaluations')).map(([, v]) => v).filter(Boolean)
+      .sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    if (!rows.length) { box.innerHTML = ''; return; }
+    const ult = rows[0];
+    const prios = (ult.prioridadesMusculares || []).map((id) => SUBMUSCULO_POR_ID[id]?.curto || id);
+    box.innerHTML = `<div class="card">
+      <div class="card-tit"><h2>Última avaliação muscular</h2><span class="mudo">${fmtData(ult.data)}</span></div>
+      <p style="margin:0 0 8px;font-size:var(--fs-14)">${esc(ult.resumo)}</p>
+      ${ult.simetria ? `<p class="mudo" style="margin:0 0 8px"><b>Simetria:</b> ${esc(ult.simetria)}</p>` : ''}
+      ${ult.pontosFortes?.length ? `<p class="mudo" style="margin:0 0 8px"><b>Pontos fortes:</b> ${ult.pontosFortes.map(esc).join(' · ')}</p>` : ''}
+      ${prios.length ? `<p class="mudo" style="margin:0 0 6px"><b>Prioridades sugeridas:</b></p>
+        <div class="tr-radar-lista" style="margin-bottom:10px">${prios.map((n) => `<span class="tr-pilula salvia">${esc(n)}</span>`).join('')}</div>` : ''}
+      ${ult.recomendacaoFase ? `<p class="mudo" style="margin:0 0 10px">${esc(ult.recomendacaoFase)}</p>` : ''}
+      ${prios.length ? `<button type="button" class="btn suave bloco" data-aplicar-eval="${esc(ult.id)}">Aplicar prioridades ao Projeto & Treino</button>` : ''}
+    </div>`;
+  };
+  desenharAvaliacoes().catch(() => {});
 
   const desenharComp = () => {
     const ds = comPose(pose);
@@ -86,6 +115,64 @@ export async function render(el) {
 
   el.onclick = async (e) => {
     if (e.target.closest('[data-nova]')) return folhaNova(() => render(el));
+    const apEv = e.target.closest('[data-aplicar-eval]');
+    if (apEv) {
+      const ev = await db.get('evaluations', apEv.dataset.aplicarEval);
+      if (!ev?.prioridadesMusculares?.length) return;
+      const atual = estado.config.projeto;
+      estado.config.projeto = atual
+        ? { ...atual, prioridades: ev.prioridadesMusculares.slice(0, 4) }
+        : criarProjeto({ fase: 'recomposicao', pesoInicial: pesos.at(-1)?.kg || estado.perfil?.peso || 0, prioridades: ev.prioridadesMusculares.slice(0, 4) });
+      await salvarConfig();
+      aviso('Prioridades aplicadas ao Projeto e ao Radar do Treino.');
+      return;
+    }
+    if (e.target.closest('[data-avaliar-ia]')) {
+      const motor = await motorIA({ comImagem: true, preferirPrivada: true });
+      if (!motor) return aviso('Configure a Ponte Privada (PC) ou uma chave do Gemini em Ajustes › IA.');
+      let permitirExterno = false;
+      if (motor === 'gemini') {
+        const ok = await confirmar(
+          'A Ponte Privada não está configurada. Deseja enviar as fotos mais recentes ao Gemini na cota gratuita? (Na camada gratuita do Google, as imagens podem ser usadas para melhorar o serviço.)',
+          { titulo: 'Privacidade das fotos corporais', ok: 'Enviar mesmo assim' },
+        );
+        if (!ok) return;
+        permitirExterno = true;
+      } else if (motor === 'local') {
+        const ok = await confirmar(
+          'As fotos serão analisadas pela IA local do navegador neste aparelho. Se ela não estiver disponível, deseja permitir o envio ao Gemini na cota gratuita?',
+          { titulo: 'Privacidade das fotos corporais', ok: 'Continuar' },
+        );
+        if (!ok) return;
+        permitirExterno = true;
+      }
+      const btn = e.target.closest('[data-avaliar-ia]');
+      btn.disabled = true; btn.textContent = 'Analisando composição muscular…';
+      try {
+        const maisRec = regs[0];
+        const blobs = maisRec.fotos.slice(0, 3).map((f) => f.blob);
+        const dobras = await lerDobras().catch(() => []);
+        const ultD = dobras.at(-1);
+        const ctx = {
+          pesoKg: pesos.at(-1)?.kg || estado.perfil?.peso || null,
+          alturaCm: estado.perfil?.altura || null,
+          gorduraPct: ultD?.pct ?? null,
+          massaMagraKg: ultD?.mMagra ?? null,
+          faseProjeto: estado.config.projeto?.fase || 'nao_definida',
+          poses: maisRec.fotos.slice(0, 3).map((f) => f.pose),
+        };
+        const res = await avaliarCorpoIA(blobs, ctx, { permitirExterno });
+        const registro = { id: `ev-${Date.now()}`, data: maisRec.data, ts: Date.now(), ...res };
+        await db.put('evaluations', registro.id, registro);
+        aviso('Avaliação muscular concluída!');
+        await desenharAvaliacoes();
+      } catch (err) {
+        aviso(err.message || 'Erro ao avaliar fotos.');
+      } finally {
+        btn.disabled = false; btn.innerHTML = `${ic('sparkles', 'p')} Avaliar composição muscular (IA)`;
+      }
+      return;
+    }
     const v = e.target.closest('[data-ver]');
     if (v) {
       const [data, id] = v.dataset.ver.split('|');

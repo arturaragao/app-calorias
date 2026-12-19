@@ -2,7 +2,8 @@
 // A IA identifica os alimentos e estima o peso; quando há correspondência na base (TACO/Meus alimentos),
 // os nutrientes vêm da tabela (item normal, com gramas editáveis no diário). Sem correspondência, usa os valores da IA.
 
-import { estado, lerDia, gravarDia } from '../state.js';
+import { estado, lerDia, gravarDia, salvarConfig } from '../state.js';
+import { consultarPorcaoAprendida, atualizarPorcaoAprendida } from '../nutri-plus.js';
 import { ic } from '../icones.js';
 import { criarItem, criarItemRapido, adicionarItem, nutrientesPorGramas, NUTRIENTES } from '../diary.js';
 import { comprimir, fotosDe, gravarFotos } from '../photos.js';
@@ -275,9 +276,16 @@ function revisar(p, { itens: visiveis, ocultos = [], obs, cat, blob, url, guarda
   // ingredientes ocultos prováveis (óleo, molho, açúcar) entram no fim, desmarcados
   const itens = [...visiveis, ...ocultos];
   const corresp = itens.map((it) => correspondencias(cat.indice, it));
+  const casadosTaco = corresp.filter((c) => c.exata).length;
   const CONF = { alta: 'confiança alta', media: 'confiança média', baixa: 'confiança baixa' };
+  const INCERTEZA = { alta: 0.1, media: 0.2, baixa: 0.3 };
   const linha = (it, i) => {
     const c = corresp[i];
+    const gBase = Math.round(it.g || 100);
+    const inc = it.confianca ? INCERTEZA[it.confianca] : 0.2;
+    const faixaTxt = it.confianca ? `±${Math.round(inc * 100)}% (${Math.max(5, Math.round(gBase * (1 - inc)))}–${Math.round(gBase * (1 + inc))} g)` : '';
+    const chaveAp = c.exata && c.opcoes[0] ? c.opcoes[0].id : it.nome;
+    const hab = consultarPorcaoAprendida(estado.config.porcoesAprendidas, chaveAp);
     return `<div class="ia-item" data-i="${i}">
       <label class="linha"><input type="checkbox" data-usar ${it.oculto ? '' : 'checked'} style="flex:0;width:22px;height:22px"><b style="flex:1">${esc(it.nome)}</b>
         ${it.confianca ? `<span class="selo ${it.confianca === 'alta' ? 'alta' : it.confianca === 'baixa' ? 'baixa' : ''}">${CONF[it.confianca]}</span>` : ''}</label>
@@ -285,10 +293,15 @@ function revisar(p, { itens: visiveis, ocultos = [], obs, cat, blob, url, guarda
       <div class="ia-linha2"><select name="fonte" aria-label="De onde vêm os nutrientes">
           ${c.opcoes.map((f, k) => `<option value="${esc(f.id)}" ${c.exata && k === 0 ? 'selected' : ''}>${esc(f.nome)}</option>`).join('')}
           <option value="${IA}" ${c.exata ? '' : 'selected'}>Valores estimados pela IA</option></select>
-        <label class="ia-g"><input type="text" inputmode="decimal" name="g" value="${fmtNum(Math.round(it.g || 100))}" aria-label="Gramas"><span>g</span></label></div>
-      <div class="mudo num ia-n"></div></div>`;
+        <label class="ia-g"><input type="text" inputmode="decimal" name="g" value="${fmtNum(gBase)}" aria-label="Gramas"><span>g</span></label></div>
+      <div class="mudo num ia-n"></div>
+      ${faixaTxt || hab ? `<div class="linha" style="gap:6px;margin-top:4px;flex-wrap:wrap">
+        ${faixaTxt ? `<small class="mudo">Faixa: ${faixaTxt}</small>` : ''}
+        ${hab ? `<button type="button" class="btn texto peq" data-usar-hab="${i}" data-hab-g="${Math.round(hab.g)}" style="min-height:28px;padding:0 6px;font-size:var(--fs-12)">Usar habitual (${Math.round(hab.g)} g)</button>` : ''}
+      </div>` : ''}</div>`;
   };
   p.innerHTML = p.innerHTML.split('</h2>')[0] + `</h2>${url ? `<img src="${url}" alt="" class="ia-foto" decoding="async">` : ''}
+    ${visiveis.length ? `<p class="nota">${ic('circle-check', 'p')} ${casadosTaco} de ${itens.length} itens casados com TACO/TBCA${casadosTaco === itens.length ? ' — micronutrientes completos.' : ' — selecione a tabela quando possível.'}</p>` : ''}
     ${obs ? `<p class="nota">${esc(obs)}</p>` : ''}
     ${itens.length ? itens.map(linha).join('') : '<p class="erro">Nenhum alimento reconhecido. Tente de novo ou use a Adição rápida.</p>'}
     <p class="num" id="ia-tot" style="font-weight:600"></p>
@@ -315,6 +328,12 @@ function revisar(p, { itens: visiveis, ocultos = [], obs, cat, blob, url, guarda
     if (b && !receita) b.textContent = sel.length ? `Lançar ${sel.length} ${sel.length === 1 ? 'item' : 'itens'}` : 'Lançar';
   };
   p.oninput = atualizar; p.onchange = atualizar;
+  p.querySelectorAll('[data-usar-hab]').forEach((b) => {
+    b.onclick = () => {
+      const box = p.querySelector(`.ia-item[data-i="${b.dataset.usarHab}"] [name=g]`);
+      if (box) { box.value = fmtNum(Number(b.dataset.habG)); atualizar(); }
+    };
+  });
   atualizar();
   $('[data-lancar]', p).onclick = async () => {
     const sel = ler().filter((x) => x.usar);
@@ -334,13 +353,17 @@ function revisar(p, { itens: visiveis, ocultos = [], obs, cat, blob, url, guarda
     const novaRef = $('[name=ref]', p).value, nomeRef = refs.find((r) => r.id === novaRef)?.nome;
     const antes = await lerDia(data);
     let d = antes, kcal = 0;
+    let aprendidas = { ...(estado.config.porcoesAprendidas || {}) };
     for (const x of sel) {
       const item = x.food ? criarItem(x.food, x.g)
         : { ...criarItemRapido({ nome: `${x.it.nome} (≈${fmtNum(Math.round(x.g))} g)`, kcal: x.n.kcal, prot: x.n.prot, carb: x.n.carb, gord: x.n.gord, fibra: x.n.fibra, sodio_mg: null }), fonte: origem };
       if (x.food) registrarRecente(x.food.id);
+      aprendidas = atualizarPorcaoAprendida(aprendidas, x.food ? x.food.id : x.it.nome, x.g);
       kcal += x.n.kcal;
       d = adicionarItem(d, novaRef, nomeRef, item);
     }
+    estado.config.porcoesAprendidas = aprendidas;
+    await salvarConfig();
     await gravarDia(d);
     let fotoId = null;
     if (guardar && blob) {

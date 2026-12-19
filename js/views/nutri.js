@@ -1,0 +1,542 @@
+// views/nutri.js — Tela unificada Nutrição 2.0 (Kit UI v3):
+// Despensa & Geladeira | Chef IA (fechar o dia) | Nutricionista (saúde e micros) | Compras Inteligentes.
+
+import { db } from '../db.js';
+import { estado, lerDia, gravarDia, pesoAtual } from '../state.js';
+import { ic } from '../icones.js';
+import { topo, esc, $, aviso, abrirFolha, fecharFolha, vibrar } from '../ui.js';
+import { chaveData, somarDias, fmtKcal, fmtMacro, fmtNum, fmtData, idadeEm, normalizar, uid } from '../utils.js';
+import { carregarBase, buscar } from '../foods.js';
+import { totalDia, ehTreino, criarItem, criarItemRapido, adicionarItem } from '../diary.js';
+import { metaDoDia } from '../goals.js';
+import { comprimir } from '../photos.js';
+import { motorIA, escanearDespensaFoto, sugerirChefIA, analiseNutricionistaIA } from '../ia.js';
+import { refeicaoPeloHorario } from './sugestao.js';
+import {
+  CATEGORIAS_DESPENSA, STATUS_DESPENSA, STATUS_ROTULO, proximoStatus, inferirCategoriaDespensa,
+  analisarSaudePeriodo, sugerirComprasInteligentes, sugerirRefeicoesDespensa,
+} from '../nutri-plus.js';
+
+const ABAS = [
+  ['despensa', 'Despensa'],
+  ['chef', 'Chef'],
+  ['nutri', 'Saúde'],
+  ['compras', 'Compras'],
+];
+
+let telaEl = null;
+let abaAtual = 'despensa';
+let periodoSaude = 7;
+let itensDespensa = [];
+let baseAlim = [];
+let indiceAlim = [];
+let analiseAtual = null;
+let iaChefCache = null;
+let iaNutriCache = null;
+let buscaDesp = '';
+
+const idadePerfil = (p) => (p?.nascimento ? idadeEm(p.nascimento) : p?.idade || 30);
+
+async function carregarDespensa() {
+  const rows = await db.getAll('pantry');
+  itensDespensa = rows.map(([, v]) => v).filter(Boolean)
+    .sort((a, b) => a.categoria.localeCompare(b.categoria, 'pt-BR') || a.nome.localeCompare(b.nome, 'pt-BR'));
+}
+
+async function calcularSaude(dias = periodoSaude) {
+  const hoje = chaveData();
+  const ini = somarDias(hoje, -(dias - 1));
+  const [dRows, wRows, peso] = await Promise.all([db.getAll('diary'), db.getAll('water'), pesoAtual()]);
+  const diarios = dRows.map(([, d]) => d).filter((d) => d?.data >= ini && d?.data <= hoje);
+  const metaFn = (dt) => metaDoDia(estado.metas, dt, peso, { treino: ehTreino(diarios.find((x) => x.data === dt)) });
+  analiseAtual = analisarSaudePeriodo(diarios, wRows, metaFn, {
+    sexo: estado.perfil?.sexo || 'M', idade: idadePerfil(estado.perfil), peso,
+  });
+  return analiseAtual;
+}
+
+export async function render(tela) {
+  telaEl = tela;
+  const q = new URLSearchParams(location.hash.split('?')[1] || '');
+  const abaQ = q.get('aba');
+  if (abaQ && ABAS.some(([id]) => id === abaQ)) abaAtual = abaQ;
+  const [base] = await Promise.all([carregarBase().catch(() => ({ foods: [], indice: [] })), carregarDespensa(), calcularSaude(periodoSaude)]);
+  baseAlim = Array.isArray(base?.foods) ? base.foods : [];
+  indiceAlim = base?.indice || [];
+  await desenhar();
+}
+
+async function desenhar() {
+  topo(`<button type="button" class="ico" data-voltar-diario aria-label="Voltar ao Diário">${ic('chevron-left')}</button>
+    <h1 class="esq" style="padding-left:0">Nutrição e Despensa</h1>`);
+  const tp = $('#topo');
+  if (tp) tp.onclick = (e) => { if (e.target.closest('[data-voltar-diario]')) location.hash = '#diario'; };
+
+  let corpo = '';
+  if (abaAtual === 'despensa') corpo = renderDespensa();
+  else if (abaAtual === 'chef') corpo = await renderChef();
+  else if (abaAtual === 'nutri') corpo = renderSaude();
+  else corpo = renderCompras();
+
+  telaEl.innerHTML = `<div class="nt-wrap">
+    <div class="nt-tabs" role="tablist" aria-label="Seções de Nutrição">
+      ${ABAS.map(([id, rot]) => `<button type="button" role="tab" data-aba="${id}" aria-selected="${abaAtual === id}">${rot}</button>`).join('')}
+    </div>
+    ${corpo}
+  </div>`;
+
+  ligarEventos();
+}
+
+// ---------- Sub-aba 1: Despensa & Geladeira ----------
+
+function renderListaDespensa() {
+  const q = normalizar(buscaDesp);
+  const filtrados = q ? itensDespensa.filter((i) => normalizar(`${i.nome} ${i.categoria}`).includes(q)) : itensDespensa;
+  if (!filtrados.length) {
+    return `<div class="tr-grupo"><div class="tr-vazio">${q ? 'Nenhum item encontrado para esse filtro.' : 'Sua despensa ainda está vazia. Adicione itens acima ou tire uma foto da geladeira para o Chef IA sugerir refeições.'}</div></div>`;
+  }
+  const porCat = new Map();
+  for (const it of filtrados) (porCat.get(it.categoria) || porCat.set(it.categoria, []).get(it.categoria)).push(it);
+  return [...porCat.entries()].map(([cat, lista]) => `
+    <div class="tr-sec-h"><h2>${esc(cat)}</h2><span class="mudo">${lista.length}</span></div>
+    <div class="tr-grupo">
+      ${lista.map((it) => {
+        const stSeguro = STATUS_DESPENSA.includes(it.status) ? it.status : 'tem';
+        return `<div class="tr-cel sem-ic">
+          <div class="tr-cel-txt" data-editar-item="${esc(it.id)}" role="button" tabindex="0">
+            <b>${esc(it.nome)}</b>
+            <small>${it.validade ? `Validade: ${esc(fmtData(it.validade))}` : 'Toque no selo para mudar status'}</small>
+          </div>
+          <button type="button" class="nt-status ${stSeguro}" data-status="${esc(it.id)}">${STATUS_ROTULO[stSeguro]}</button>
+        </div>`;
+      }).join('')}
+    </div>`).join('');
+}
+
+function renderDespensa() {
+  const tem = itensDespensa.filter((i) => i.status === 'tem').length;
+  const acab = itensDespensa.filter((i) => i.status !== 'tem').length;
+
+  return `
+    <div class="nt-hero">
+      <div class="nt-hero-top">
+        <b class="num">${tem} ${tem === 1 ? 'item em casa' : 'itens em casa'}</b>
+        <span>${acab} acabando ou em falta</span>
+      </div>
+      <div class="nt-acoes-linha">
+        <button type="button" class="tr-btn-largo forte" data-add-item>${ic('plus', 'p')} Adicionar item</button>
+        <button type="button" class="tr-btn-largo" data-foto-desp>${ic('camera', 'p')} Foto da geladeira</button>
+      </div>
+    </div>
+
+    ${itensDespensa.length > 4 ? `<input class="tr-busca" style="margin-bottom:0" type="search" id="nt-busca" placeholder="Filtrar despensa…" value="${esc(buscaDesp)}" aria-label="Filtrar despensa">` : ''}
+
+    <div id="nt-desp-lista">${renderListaDespensa()}</div>
+  `;
+}
+
+// ---------- Sub-aba 2: Chef (fechar o dia com o que há em casa) ----------
+
+async function renderChef() {
+  const hoje = chaveData();
+  const [dia, peso] = await Promise.all([lerDia(hoje), pesoAtual()]);
+  const meta = metaDoDia(estado.metas, hoje, peso, { treino: ehTreino(dia) });
+  const tot = totalDia(dia);
+  const rest = {
+    kcal: Math.max(0, Math.round(meta.kcal - tot.kcal)),
+    prot: Math.max(0, Math.round(meta.prot - tot.prot)),
+    carb: Math.max(0, Math.round(meta.carb - tot.carb)),
+    gord: Math.max(0, Math.round(meta.gord - tot.gord)),
+  };
+  const offline = sugerirRefeicoesDespensa(rest, itensDespensa, baseAlim, { n: 3 });
+  const lacunas = analiseAtual?.lacunas || [];
+
+  return `
+    <div class="nt-hero">
+      <div class="nt-hero-top">
+        <b class="num">${fmtKcal(rest.kcal)} kcal</b>
+        <span>restantes hoje</span>
+      </div>
+      <div class="nt-macros">
+        <div class="nt-mac"><b>${fmtNum(rest.prot)} g</b><span>Proteína</span></div>
+        <div class="nt-mac"><b>${fmtNum(rest.carb)} g</b><span>Carbo</span></div>
+        <div class="nt-mac"><b>${fmtNum(rest.gord)} g</b><span>Gordura</span></div>
+        <div class="nt-mac"><b>${itensDespensa.filter((i) => i.status === 'tem').length}</b><span>Em casa</span></div>
+      </div>
+      <button type="button" class="tr-btn-largo forte" data-chef-ia>${ic('sparkles', 'p')} Sugerir receitas com Chef IA</button>
+    </div>
+
+    ${lacunas.length ? `<p class="mudo" style="margin:0 4px;font-size:var(--fs-13)">Priorizando lacunas recentes: ${lacunas.map((l) => esc(l.nome)).join(', ')}.</p>` : ''}
+
+    ${iaChefCache?.length ? `
+      <div class="tr-sec-h"><h2>Sugestões do Chef IA</h2></div>
+      ${iaChefCache.map((s, idx) => renderCardSugestao(s, `ia:${idx}`)).join('')}
+    ` : ''}
+
+    <div class="tr-sec-h"><h2>Combinações rápidas (offline, 0 tokens)</h2></div>
+    ${offline.length ? offline.map((s, idx) => renderCardSugestao(s, `off:${idx}`)).join('')
+    : `<div class="tr-grupo"><div class="tr-vazio">Cadastre alguns itens marcados como “Tenho” na Despensa (ex.: frango, ovos, arroz, banana, brócolis) para gerar refeições automáticas sem internet.</div></div>`}
+  `;
+}
+
+function renderCardSugestao(s, chave) {
+  const tot = s.totais || {
+    kcal: Math.round((s.itens || []).reduce((a, x) => a + (x.kcal || 0), 0)),
+    prot: Math.round((s.itens || []).reduce((a, x) => a + (x.prot || 0), 0) * 10) / 10,
+    carb: Math.round((s.itens || []).reduce((a, x) => a + (x.carb || 0), 0) * 10) / 10,
+    gord: Math.round((s.itens || []).reduce((a, x) => a + (x.gord || 0), 0) * 10) / 10,
+  };
+  return `<section class="nt-sug">
+    <div class="nt-sug-h">
+      <div>
+        <b>${esc(s.titulo)}</b>
+        <div class="nt-sug-meta">${fmtKcal(tot.kcal)} kcal · P ${fmtMacro(tot.prot)} · C ${fmtMacro(tot.carb)} · G ${fmtMacro(tot.gord)}</div>
+      </div>
+      <button type="button" class="tr-cel-acao" data-lancar-sug="${chave}">Lançar</button>
+    </div>
+    <ul class="nt-sug-itens">
+      ${(s.itens || []).map((x) => `<li>${esc((x.food?.nome || x.nome || '').split(',')[0])} — <span class="num">${fmtNum(Math.round(x.g || 100))} g</span></li>`).join('')}
+    </ul>
+    ${s.preparo ? `<p class="nt-sug-preparo">${esc(s.preparo)}</p>` : ''}
+    ${s.justificativa ? `<small class="mudo">${esc(s.justificativa)}</small>` : ''}
+  </section>`;
+}
+
+// ---------- Sub-aba 3: Nutricionista / Saúde ----------
+
+function renderSaude() {
+  const a = analiseAtual;
+  if (!a || !a.nDias) {
+    return `<div class="tr-grupo"><div class="tr-vazio">Registre refeições por alguns dias para liberar a análise de saúde e micronutrientes.</div></div>`;
+  }
+  const fmtMicro = (v) => fmtNum(v >= 100 ? Math.round(v) : v >= 10 ? Math.round(v * 10) / 10 : Math.round(v * 100) / 100);
+  return `
+    <div class="nt-tabs" style="grid-template-columns:1fr 1fr" role="group" aria-label="Período da análise">
+      <button type="button" data-per="7" aria-selected="${periodoSaude === 7}">Últimos 7 dias</button>
+      <button type="button" data-per="30" aria-selected="${periodoSaude === 30}">Últimos 30 dias</button>
+    </div>
+
+    <div class="nt-hero">
+      <div class="nt-hero-top">
+        <b class="num">${a.qualidadeMedia != null ? `${a.qualidadeMedia}/100` : '—'}</b>
+        <span>qualidade média (${a.nDias} ${a.nDias === 1 ? 'dia' : 'dias'})</span>
+      </div>
+      <div class="nt-acoes-linha" style="grid-template-columns:1fr">
+        <button type="button" class="tr-btn-largo forte" data-nutri-ia>${ic('sparkles', 'p')} Revisão completa com Nutricionista IA</button>
+      </div>
+    </div>
+
+    ${iaNutriCache ? `<section class="nt-dicas" style="background:var(--lavanda-bg);color:var(--lavanda-ink)">
+      <b>Parecer da IA (${periodoSaude} dias)</b>
+      <p>${esc(iaNutriCache.resumo)}</p>
+      ${iaNutriCache.pontosFortes.length ? `<p><b>Pontos fortes:</b> ${iaNutriCache.pontosFortes.map(esc).join(' · ')}</p>` : ''}
+      ${iaNutriCache.ajustes.length ? `<p><b>Ajustes:</b> ${iaNutriCache.ajustes.map(esc).join(' · ')}</p>` : ''}
+      ${iaNutriCache.incluir.length ? `<p><b>Vale incluir:</b> ${iaNutriCache.incluir.map(esc).join(', ')}</p>` : ''}
+    </section>` : ''}
+
+    <div class="nt-kpis">
+      <div class="nt-kpi">
+        <b>${a.razaoKNa != null ? fmtNum(a.razaoKNa) : '—'}</b>
+        <span>Razão potássio / sódio</span>
+        <small class="${a.razaoKNa != null && a.razaoKNa < 1.5 ? 'atencao' : ''}">${a.razaoKNa == null ? 'Sem dados' : a.razaoKNa >= 1.5 ? 'Equilibrada (≥ 1,5)' : 'Baixa (alvo ≥ 1,5)'}</small>
+      </div>
+      <div class="nt-kpi">
+        <b>${fmtNum(a.fibraPor1000)} g</b>
+        <span>Fibra / 1.000 kcal</span>
+        <small class="${a.fibraPor1000 < 14 ? 'atencao' : ''}">${a.fibraPor1000 >= 14 ? 'Ótima (≥ 14 g)' : 'Abaixo (alvo 14 g)'}</small>
+      </div>
+      <div class="nt-kpi">
+        <b>${a.pctProtRef != null ? `${a.pctProtRef}%` : '—'}</b>
+        <span>Refeições na meta proteica</span>
+        <small class="${a.pctProtRef != null && a.pctProtRef < 65 ? 'atencao' : ''}">Alvo ≥ 0,4 g/kg/ref.</small>
+      </div>
+      <div class="nt-kpi">
+        <b>${a.aguaMediaMl ? `${fmtNum(Math.round(a.aguaMediaMl / 100) / 10)} L` : '—'}</b>
+        <span>Água média / dia</span>
+        <small>${a.aguaMediaMl ? 'Dias registrados' : 'Sem registro de água'}</small>
+      </div>
+    </div>
+
+    <section class="nt-dicas">
+      <b>Orientações do período</b>
+      ${a.dicas.map((d) => `<p>• ${esc(d)}</p>`).join('')}
+    </section>
+
+    <div class="tr-sec-h"><h2>Micronutrientes (média vs DRI)</h2></div>
+    ${a.cobertura < 0.3 ? `<p class="mudo" style="margin:0 4px;font-size:var(--fs-13)">Cobertura baixa de micronutrientes neste período — use alimentos da base TACO/TBCA para preencher as vitaminas e minerais.</p>` : ''}
+    <div class="tr-grupo">
+      ${a.micros.map((m) => `<div class="nt-micro">
+        <div class="nt-micro-top"><b>${esc(m.nome)}</b><span>${fmtMicro(m.media)} / ${fmtMicro(m.ref)} ${m.un} (${m.pct}%)</span></div>
+        <div class="nt-bar ${m.status === 'baixo' ? 'baixo' : ''}"><i style="width:${Math.min(100, m.pct)}%"></i></div>
+      </div>`).join('')}
+    </div>
+
+    ${a.topAlimentos.length ? `<div class="tr-sec-h"><h2>O que você mais comeu</h2></div>
+      <div class="tr-grupo">${a.topAlimentos.map((x) => `<div class="tr-cel sem-ic">
+        <span class="tr-cel-txt"><b>${esc(x.nome)}</b><small>${x.vezes}× no período</small></span>
+        <span class="tr-cel-fim">${fmtKcal(x.kcalDia)} kcal/dia</span>
+      </div>`).join('')}</div>` : ''}
+  `;
+}
+
+// ---------- Sub-aba 4: Compras Inteligentes ----------
+
+function renderCompras() {
+  const { faltando, sugeridosSaude } = sugerirComprasInteligentes(itensDespensa, analiseAtual?.lacunas || [], baseAlim);
+  return `
+    <div class="nt-hero">
+      <div class="nt-hero-top">
+        <b class="num">${faltando.length + sugeridosSaude.length}</b>
+        <span>itens na lista inteligente</span>
+      </div>
+      <button type="button" class="tr-btn-largo forte" data-copiar-lista>${ic('copy', 'p')} Copiar lista para WhatsApp</button>
+    </div>
+
+    <div class="tr-sec-h"><h2>Repor na despensa</h2><span class="mudo">${faltando.length}</span></div>
+    <div class="tr-grupo">
+      ${faltando.length ? faltando.map((it) => `<div class="tr-cel sem-ic">
+        <div class="tr-cel-txt"><b>${esc(it.nome)}</b><small>${esc(it.categoria)} · ${STATUS_ROTULO[it.status]}</small></div>
+        <button type="button" class="tr-cel-acao" data-comprei="${esc(it.id)}">Comprei</button>
+      </div>`).join('') : '<div class="tr-vazio">Tudo em dia na despensa! Marque itens como “Acabando” para aparecerem aqui.</div>'}
+    </div>
+
+    <div class="tr-sec-h"><h2>Vale a pena comprar (saúde)</h2><span class="mudo">${sugeridosSaude.length}</span></div>
+    <div class="tr-grupo">
+      ${sugeridosSaude.length ? sugeridosSaude.map((s) => `<div class="tr-cel sem-ic">
+        <div class="tr-cel-txt"><b>${esc(s.nome.split(',').slice(0, 2).join(','))}</b><small>${esc(s.motivo)}</small></div>
+        <button type="button" class="tr-cel-acao" data-add-sug="${esc(s.id)}">+ Despensa</button>
+      </div>`).join('') : '<div class="tr-vazio">Seus micronutrientes estão bem cobertos ou ainda faltam registros da semana.</div>'}
+    </div>
+  `;
+}
+
+// ---------- Eventos e folhas ----------
+
+function ligarEventos() {
+  const bInp = $('#nt-busca', telaEl);
+  if (bInp) bInp.oninput = (e) => {
+    buscaDesp = e.target.value;
+    const lista = $('#nt-desp-lista', telaEl);
+    if (lista) lista.innerHTML = renderListaDespensa();
+  };
+  telaEl.onkeydown = (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      const ed = e.target.closest('[data-editar-item]');
+      if (ed) { e.preventDefault(); folhaItemDespensa(itensDespensa.find((x) => x.id === ed.dataset.editarItem)); }
+    }
+  };
+
+  telaEl.onclick = async (e) => {
+    const ab = e.target.closest('[data-aba]');
+    if (ab) { abaAtual = ab.dataset.aba; return desenhar(); }
+    const per = e.target.closest('[data-per]');
+    if (per) { periodoSaude = Number(per.dataset.per); iaNutriCache = null; await calcularSaude(periodoSaude); return desenhar(); }
+    const st = e.target.closest('[data-status]');
+    if (st) {
+      const it = itensDespensa.find((x) => x.id === st.dataset.status);
+      if (!it) return;
+      it.status = proximoStatus(it.status);
+      await db.put('pantry', it.id, it);
+      vibrar(8);
+      return desenhar();
+    }
+    const ed = e.target.closest('[data-editar-item]');
+    if (ed) return folhaItemDespensa(itensDespensa.find((x) => x.id === ed.dataset.editarItem));
+    if (e.target.closest('[data-add-item]')) return folhaItemDespensa(null);
+    if (e.target.closest('[data-foto-desp]')) return folhaFotoDespensa();
+    if (e.target.closest('[data-chef-ia]')) return executarChefIA();
+    if (e.target.closest('[data-nutri-ia]')) return executarNutriIA();
+    const lc = e.target.closest('[data-lancar-sug]');
+    if (lc) return lancarSugestao(lc.dataset.lancarSug);
+    const cp = e.target.closest('[data-comprei]');
+    if (cp) {
+      const it = itensDespensa.find((x) => x.id === cp.dataset.comprei);
+      if (!it) return;
+      it.status = 'tem';
+      await db.put('pantry', it.id, it);
+      aviso(`${it.nome} marcado como Tenho na despensa.`);
+      return desenhar();
+    }
+    const adS = e.target.closest('[data-add-sug]');
+    if (adS) {
+      const f = baseAlim.find((x) => x.id === adS.dataset.addSug);
+      if (!f) return;
+      const novo = { id: `p-${uid()}`, nome: f.nome.split(',')[0].trim(), foodId: f.id, categoria: inferirCategoriaDespensa(f.nome, f.grupo), status: 'acabando', validade: '' };
+      await db.put('pantry', novo.id, novo);
+      await carregarDespensa();
+      aviso(`${novo.nome} adicionado à lista/despensa.`);
+      return desenhar();
+    }
+    if (e.target.closest('[data-copiar-lista]')) {
+      const { faltando, sugeridosSaude } = sugerirComprasInteligentes(itensDespensa, analiseAtual?.lacunas || [], baseAlim);
+      const linhas = ['*Lista de compras — Calorias & Saúde*'];
+      if (faltando.length) linhas.push('', '*Repor*', ...faltando.map((i) => `[ ] ${i.nome} (${STATUS_ROTULO[i.status]})`));
+      if (sugeridosSaude.length) linhas.push('', '*Recomendados para saúde*', ...sugeridosSaude.map((s) => `[ ] ${s.nome.split(',').slice(0, 2).join(',')} — ${s.motivo}`));
+      try { await navigator.clipboard.writeText(linhas.join('\n')); aviso('Lista copiada para colar no WhatsApp.'); }
+      catch { aviso('Não foi possível copiar automaticamente.'); }
+    }
+  };
+}
+
+function folhaItemDespensa(existente) {
+  const it = existente ? { ...existente } : { id: `p-${uid()}`, nome: '', foodId: null, categoria: 'Proteínas', status: 'tem', validade: '' };
+  const p = abrirFolha(existente ? 'Editar item' : 'Adicionar à despensa', `
+    <div class="tr-campo-linha"><label for="dp-nome">Alimento</label><input id="dp-nome" type="text" value="${esc(it.nome)}" placeholder="Ex.: Peito de frango, Aveia, Banana"></div>
+    <div id="dp-sugs" class="tr-chips-scroll" style="margin-top:-4px"></div>
+    <div class="tr-grid-2">
+      <div class="tr-campo-linha"><label for="dp-cat">Categoria</label><select id="dp-cat">${CATEGORIAS_DESPENSA.map((c) => `<option ${c === it.categoria ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+      <div class="tr-campo-linha"><label for="dp-st">Status</label><select id="dp-st">${Object.entries(STATUS_ROTULO).map(([k, v]) => `<option value="${k}" ${k === it.status ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+    </div>
+    <div class="tr-campo-linha"><label for="dp-val">Validade (opcional)</label><input id="dp-val" type="date" value="${esc(it.validade || '')}"></div>
+    <button type="button" class="tr-btn-largo forte" data-salvar>Salvar item</button>
+    ${existente ? '<button type="button" class="tr-btn-largo perigo" style="margin-top:8px" data-apagar>Remover</button>' : ''}`);
+
+  const inpNome = $('#dp-nome', p);
+  inpNome.oninput = () => {
+    const q = inpNome.value.trim();
+    const box = $('#dp-sugs', p);
+    if (q.length < 2 || !indiceAlim.length) { box.innerHTML = ''; return; }
+    const hits = buscar(indiceAlim, q).slice(0, 4);
+    box.innerHTML = hits.map((f) => `<button type="button" class="tr-pilula salvia" data-fid="${esc(f.id)}">${esc(f.nome.split(',')[0])}</button>`).join('');
+    box.querySelectorAll('[data-fid]').forEach((b) => {
+      b.onclick = () => {
+        const f = baseAlim.find((x) => x.id === b.dataset.fid);
+        if (!f) return;
+        it.foodId = f.id;
+        inpNome.value = f.nome.split(',')[0].trim();
+        $('#dp-cat', p).value = inferirCategoriaDespensa(f.nome, f.grupo);
+        box.innerHTML = '';
+      };
+    });
+  };
+  $('[data-salvar]', p).onclick = async () => {
+    it.nome = inpNome.value.trim();
+    if (!it.nome) return aviso('Informe o nome do alimento.');
+    it.categoria = $('#dp-cat', p).value;
+    it.status = $('#dp-st', p).value;
+    it.validade = $('#dp-val', p).value || '';
+    await db.put('pantry', it.id, it);
+    await carregarDespensa();
+    fecharFolha();
+    desenhar();
+  };
+  const ap = $('[data-apagar]', p);
+  if (ap) ap.onclick = async () => {
+    await db.del('pantry', it.id);
+    await carregarDespensa();
+    fecharFolha();
+    desenhar();
+    aviso(`${it.nome} removido`, { acao: async () => { await db.put('pantry', it.id, it); await carregarDespensa(); desenhar(); } });
+  };
+}
+
+async function folhaFotoDespensa() {
+  if (!(await motorIA({ comImagem: true }))) {
+    return aviso('Cadastre uma chave gratuita do Gemini ou configure a Ponte Privada em Ajustes › IA.');
+  }
+  const p = abrirFolha('Foto da geladeira ou despensa', `
+    <p class="mudo" style="margin-top:0">Tire uma foto aberta da geladeira, armário ou compras para cadastrar vários itens de uma vez.</p>
+    <div class="grade2"><label class="btn prim">${ic('camera', 'p')} Câmera<input type="file" accept="image/*" capture="environment" hidden></label>
+      <label class="btn">${ic('upload', 'p')} Galeria<input type="file" accept="image/*" hidden></label></div>
+    <div id="fd-st" class="mudo" style="margin-top:10px"></div>`, { foco: false });
+  p.querySelectorAll('input[type=file]').forEach((inp) => {
+    inp.onchange = async () => {
+      const arq = inp.files?.[0];
+      if (!arq) return;
+      $('#fd-st', p).textContent = 'Identificando alimentos na foto…';
+      try {
+        const blob = await comprimir(arq);
+        const res = await escanearDespensaFoto([blob]);
+        if (!res.itens.length) { $('#fd-st', p).textContent = res.obs || 'Nenhum alimento identificado.'; return; }
+        const nomesVistos = new Set(itensDespensa.map((x) => normalizar(x.nome)));
+        let adicionados = 0;
+        for (const it of res.itens) {
+          const nk = normalizar(it.nome);
+          if (!nk || nomesVistos.has(nk)) continue;
+          nomesVistos.add(nk);
+          const id = `p-${uid()}`;
+          await db.put('pantry', id, { id, nome: it.nome, foodId: null, categoria: it.categoria, status: it.status, validade: '' });
+          adicionados += 1;
+        }
+        await carregarDespensa();
+        fecharFolha();
+        aviso(`${adicionados} ${adicionados === 1 ? 'item adicionado' : 'itens adicionados'} à despensa.`);
+        desenhar();
+      } catch (err) {
+        $('#fd-st', p).textContent = err.message || 'Erro ao analisar a foto.';
+      }
+    };
+  });
+}
+
+async function executarChefIA() {
+  if (!(await motorIA())) return aviso('Configure Gemini (grátis) ou Ponte Privada em Ajustes › IA.');
+  const btn = telaEl.querySelector('[data-chef-ia]');
+  if (btn) { btn.disabled = true; btn.textContent = 'Pensando nas melhores opções…'; }
+  try {
+    const hoje = chaveData();
+    const [dia, peso] = await Promise.all([lerDia(hoje), pesoAtual()]);
+    const meta = metaDoDia(estado.metas, hoje, peso, { treino: ehTreino(dia) });
+    const tot = totalDia(dia);
+    const rest = { kcal: Math.max(0, meta.kcal - tot.kcal), prot: Math.max(0, meta.prot - tot.prot), carb: Math.max(0, meta.carb - tot.carb), gord: Math.max(0, meta.gord - tot.gord) };
+    const refId = refeicaoPeloHorario();
+    const refNome = estado.config.refeicoes.find((r) => r.id === refId)?.nome || 'próxima refeição';
+    iaChefCache = await sugerirChefIA({ restante: rest, despensa: itensDespensa, lacunasMicros: analiseAtual?.lacunas || [], refeicao: refNome });
+    desenhar();
+  } catch (err) {
+    aviso(err.message || 'Erro ao gerar sugestões.');
+    desenhar();
+  }
+}
+
+async function executarNutriIA() {
+  if (!(await motorIA())) return aviso('Configure Gemini (grátis) ou Ponte Privada em Ajustes › IA.');
+  const btn = telaEl.querySelector('[data-nutri-ia]');
+  if (btn) { btn.disabled = true; btn.textContent = 'Analisando seu período…'; }
+  try {
+    const a = analiseAtual;
+    iaNutriCache = await analiseNutricionistaIA({
+      periodoDias: periodoSaude, diasRegistrados: a.nDias, qualidadeMedia: a.qualidadeMedia,
+      kcalMedia: a.kcalMedia, protMedia: a.protMedia, fibraPor1000kcal: a.fibraPor1000,
+      razaoPotassioSodio: a.razaoKNa, sodioMedioMg: a.sodioMedio, aguaMediaMl: a.aguaMediaMl,
+      pctRefeicoesNaMetaProteica: a.pctProtRef,
+      lacunas: a.lacunas.map((l) => `${l.nome}: ${l.pct}% da referência`),
+      alimentosMaisComidos: a.topAlimentos.map((x) => `${x.nome} (${x.vezes}x)`),
+    });
+    desenhar();
+  } catch (err) {
+    aviso(err.message || 'Erro na revisão nutricional.');
+    desenhar();
+  }
+}
+
+async function lancarSugestao(chave) {
+  const [origem, idxStr] = chave.split(':');
+  const idx = Number(idxStr);
+  let sug = null;
+  if (origem === 'ia') sug = iaChefCache?.[idx];
+  else {
+    const hoje = chaveData();
+    const [dia, peso] = await Promise.all([lerDia(hoje), pesoAtual()]);
+    const meta = metaDoDia(estado.metas, hoje, peso, { treino: ehTreino(dia) });
+    const tot = totalDia(dia);
+    const rest = { kcal: Math.max(0, meta.kcal - tot.kcal), prot: Math.max(0, meta.prot - tot.prot), carb: Math.max(0, meta.carb - tot.carb), gord: Math.max(0, meta.gord - tot.gord) };
+    sug = sugerirRefeicoesDespensa(rest, itensDespensa, baseAlim, { n: 3 })[idx];
+  }
+  if (!sug?.itens?.length) return;
+  const hoje = chaveData();
+  const refId = refeicaoPeloHorario();
+  const nomeRef = estado.config.refeicoes.find((r) => r.id === refId)?.nome || 'Refeição';
+  const antes = await lerDia(hoje);
+  let d = antes;
+  for (const x of sug.itens) {
+    const item = x.food
+      ? criarItem(x.food, Math.round(x.g || 100))
+      : { ...criarItemRapido({ nome: `${x.nome} (≈${fmtNum(Math.round(x.g || 100))} g)`, kcal: x.kcal, prot: x.prot, carb: x.carb, gord: x.gord, fibra: x.fibra ?? null, sodio_mg: null }), fonte: 'Chef IA' };
+    d = adicionarItem(d, refId, nomeRef, item);
+  }
+  await gravarDia(d);
+  await desenhar();
+  aviso(`"${sug.titulo}" lançado em ${nomeRef}.`, { acao: async () => { await gravarDia(antes); await desenhar(); aviso('Lançamento desfeito.'); } });
+}

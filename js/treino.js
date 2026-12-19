@@ -228,13 +228,15 @@ export function calcularFadigaSubmusculos(sessoes = [], agoraMs = Date.now(), ca
  * Identifica até `limite` sub-regiões com volume semanal abaixo do MEV, ordenadas pelo maior déficit relativo,
  * e sugere exercícios compatíveis com os equipamentos disponíveis na casa do usuário.
  */
-export function detectarNegligenciados(estadoFadiga, equipamentosUsuario, catalogo = EXERCICIOS, limite = 5) {
+export function detectarNegligenciados(estadoFadiga, equipamentosUsuario, catalogo = EXERCICIOS, limite = 5, prioridades = []) {
+  const prioSet = new Set(prioridades || []);
   const candidatos = Object.values(estadoFadiga || {})
-    .filter((s) => s.series7d < s.mev)
+    .filter((s) => s.series7d < s.mev || prioSet.has(s.id))
     .map((s) => ({
       ...s,
-      deficit: Math.round((s.mev - s.series7d) * 10) / 10,
-      deficitRel: s.mev > 0 ? (s.mev - s.series7d) / s.mev : 0,
+      prioritario: prioSet.has(s.id),
+      deficit: Math.max(0, Math.round((s.mev - s.series7d) * 10) / 10),
+      deficitRel: (s.mev > 0 ? Math.max(0, (s.mev - s.series7d) / s.mev) : 0) + (prioSet.has(s.id) ? 0.5 : 0),
     }))
     .sort((a, b) => (b.deficitRel - a.deficitRel) || (b.mev - a.mev));
 
@@ -254,6 +256,7 @@ export function detectarNegligenciados(estadoFadiga, equipamentosUsuario, catalo
  */
 export function gerarSugestaoTreino(sessoes = [], equipamentosUsuario, catalogo = EXERCICIOS, opcoes = {}) {
   const foco = opcoes.foco || 'auto';
+  const prioSet = new Set(opcoes.prioridades || []);
   const qtd = Math.max(3, Math.min(8, Number(opcoes.qtdExercicios) || 5));
   const fadiga = calcularFadigaSubmusculos(sessoes, opcoes.agoraMs || Date.now(), catalogo);
   const compativeis = catalogo.filter((e) => compativelComEquipamentos(e, equipamentosUsuario));
@@ -269,6 +272,7 @@ export function gerarSugestaoTreino(sessoes = [], equipamentosUsuario, catalogo 
         pesoTotal += peso;
         score += (s.recuperacao / 100) * peso * 2;
         if (s.series7d < s.mev) score += ((s.mev - s.series7d) / s.mev) * peso * 3;
+        if (prioSet.has(subId)) score += peso * 2.5;
         if (s.status === 'fadigado') penalidade += peso * 2.2;
         if (opcoes.subId && subId === opcoes.subId) score += peso * 5;
       }

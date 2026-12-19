@@ -60,6 +60,15 @@ No menu **⋯** de uma refeição → **Estimar por foto (IA)**, ou **Por foto**
 3. O script gera `foods.json` e mostra um relatório (total importado, duplicatas e campos faltando). Em nomes repetidos, a TBCA prevalece sobre a TACO, mas herda o id `taco-N` (favoritos e recentes continuam valendo).
 4. Incremente `VERSAO` em `sw.js` e em `js/versao.js` e publique.
 
+## Ponte Privada de IA (opcional, via Tailscale)
+Para usar seus planos locais (`agy` ou `claude`) em análises privadas (ex.: avaliação muscular por foto e revisões completas), rode no seu PC:
+
+```bash
+PONTE_TOKEN="troque-por-um-token-longo-16-chars+" PONTE_ORIGEM="https://seu-usuario.github.io" node scripts/ponte-ia.mjs
+```
+
+Exponha em HTTPS privado com `tailscale serve` e cole o endereço (`https://<maquina>.<tailnet>.ts.net`) e o token em **Ajustes › IA › Ponte Privada**. O token fica salvo apenas no navegador do aparelho.
+
 ## Desenvolvimento
 - HTML, CSS e JavaScript puros (ES modules), sem build e sem dependências.
 - Testes: `node tests/run.js`.

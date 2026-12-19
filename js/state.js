@@ -28,6 +28,9 @@ export const CONFIG_PADRAO = {
     descansoIsoladorS: 60,
     exerciciosCustom: [],
   },
+  projeto: null,
+  porcoesAprendidas: {},
+  ponteIA: { url: '', modo: 'auto' },
 };
 
 export async function carregarEstado() {
@@ -38,6 +41,8 @@ export async function carregarEstado() {
     ...CONFIG_PADRAO,
     ...salvo,
     treino: { ...CONFIG_PADRAO.treino, ...(salvo.treino || {}) },
+    porcoesAprendidas: { ...(salvo.porcoesAprendidas || {}) },
+    ponteIA: { ...CONFIG_PADRAO.ponteIA, ...(salvo.ponteIA || {}) },
   };
 }
 

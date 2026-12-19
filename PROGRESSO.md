@@ -1,6 +1,20 @@
 # PROGRESSO
 
-**Etapa atual:** v29 publicada (Ondas 1 e 2: Kit UI v3 + Aba Treino completa). Próximas: Onda 3 (Foto do Prato 2.0 + Despensa + Chef IA + Nutricionista), Onda 4 (Projetos Integrados + Avaliação Muscular por Foto) e Onda 5 (ponte opcional de IA privada). Pendente só o backup no Drive (ID OAuth).
+**Etapa atual:** v30 publicada (todas as ondas concluídas: Kit UI v3 global, Aba Treino completa, Nutrição 2.0, Projetos Integrados, Avaliação Muscular por Foto e Ponte Privada de IA). Pendente só o backup no Drive (ID OAuth).
+
+**Ondas 3, 4 e 5 — Kit UI v3 global + Nutrição 2.0 + Projetos + Ponte Privada (v30, 2026-12-19)**
+- **Coloração e Kit UI v3 global:** paleta base harmonizada em Sálvia pastel (`css/app.css`), fonte nativa do sistema, 6 paletas pastéis em `js/cores.js` sincronizando `data-palette` e validação hex contra CSS injection via backup.
+- **Banco IndexedDB v3:** novas stores `pantry` (despensa) e `evaluations` (avaliações musculares), migração `2 -> 3` preservando todo o histórico.
+- **Nutrição 2.0 (`#nutri`, `js/nutri-plus.js`, `js/views/nutri.js`, `css/nutri.css`):**
+  - **Despensa & Geladeira:** controle rápido por categoria (`Tenho / Acabando / Acabou`), validade opcional, busca sem perder foco/acentos e cadastro em lote por foto da geladeira (IA).
+  - **Chef:** sugestões instantâneas offline (0 tokens) combinando itens da despensa para o saldo do dia + **Chef IA** com preparo e justificativa nutricional + lançamento em 1 toque no Diário.
+  - **Saúde / Nutricionista (7d e 30d):** qualidade média, razão potássio/sódio, fibra por 1.000 kcal, % de refeições na meta proteica, hidratação, mapa dos 12 micronutrientes vs DRI (protegido contra falsos déficits em baixa cobertura), dicas educativas e revisão completa por IA.
+  - **Compras inteligentes:** une o que está acabando na despensa com alimentos TACO de alta densidade para cobrir os déficits reais da semana, cópia para WhatsApp e botão "Comprei".
+- **Foto do Prato 2.0 (`js/views/foto-ia.js`):** cobertura TACO/TBCA, faixa estimada de incerteza (±10/20/30%) e memória de porções habituais (média móvel exponencial).
+- **Projetos Integrados (`js/projetos.js`, `js/views/projeto-ui.js`):** Bulking, Cutting, Recomposição e Manutenção com faixa clicável no Diário e no Treino, ajuste opcional de metas preservando histórico e sincronia automática (finalizar treino marca dia de treino no Diário; prioridades do projeto sobem no Radar do Treino).
+- **Avaliação Muscular por Foto (`js/views/reg-fotos.js`):** análise cruzada com peso, dobras e fase atual, histórico salvo em `evaluations`, consentimento transparente antes de envio externo e aplicação em 1 toque das prioridades ao Projeto & Treino.
+- **Ponte Privada de IA (`scripts/ponte-ia.mjs` + Ajustes › IA):** micro-servidor local Node.js (zero dependências) para usar `agy`/`claude` via Tailscale Serve (HTTPS) com suas cotas pessoais; hardening com `timingSafeEqual`, CORS estrito, prompt via stdin, restrição de ferramentas na CLI e limpeza garantida de arquivos temporários.
+- Revisão cruzada concluída e todos os achados bloqueantes/médios corrigidos. Testes: 182 aprovados, 0 reprovados. Lint Kit UI v3: 0 achados.
 
 **Ondas 1 e 2 — Kit UI v3 + Aba Treino completa (v29, 2026-12-19)**
 - Kit UI v3 integrado (`css/kit-ui.css`, `data-palette="salvia"`, `data-theme` sincronizado nos modos claro/escuro), mantendo as cores verde pastel atuais do app e blindando seletores compartilhados em `css/app.css`.

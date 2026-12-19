@@ -11,6 +11,7 @@ import { folhaOrganizar } from './layout.js';
 
 const ROTAS = {
   diario: () => import('./views/diario.js'),
+  nutri: () => import('./views/nutri.js'),
   treino: () => import('./views/treino.js'),
   adicionar: () => import('./views/adicionar.js'),
   registros: () => import('./views/registros.js'),
@@ -23,7 +24,7 @@ const ROTAS = {
   compartilhado: () => import('./views/compartilhado.js'),
   plano: () => import('./views/plano.js'),
 };
-const ABA_DA_ROTA = { metas: 'config', perfil: 'config', importar: 'config', receita: 'diario', compartilhado: 'diario', plano: 'diario', adicionar: 'diario' };
+const ABA_DA_ROTA = { metas: 'config', perfil: 'config', importar: 'config', receita: 'diario', compartilhado: 'diario', plano: 'diario', adicionar: 'diario', nutri: 'diario' };
 
 // ---------- Tema ----------
 export function aplicarTema(tema) {

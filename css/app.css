@@ -4,10 +4,10 @@
 
 /* ---------- Tokens de tema ---------- */
 :root {
-  --bg: #f2f6f3; --sup: #ffffff; --sup2: #e9f3ec; --sup3: #f6faf7; --borda: #dce8df;
-  --txt: #11211a; --txt2: #55695d; --acento: #2b7a4d; --acento-forte: #215f3c; --acento-txt: #ffffff; --acento-suave: #d9eee0;
-  --alerta: #955700; --perigo: #b3261e;
-  --prot: #4f8a63; --carb: #e3c868; --gord: #e8955a; --agua: #2f7fa6; --anel-fundo: #e1ede4;
+  --bg: #f3f6f2; --sup: #ffffff; --sup2: #e9efe7; --sup3: #f7faf6; --borda: #dbe5d8;
+  --txt: #18211b; --txt2: #526157; --acento: #3d5e3a; --acento-forte: #2d492b; --acento-txt: #ffffff; --acento-suave: #dce8d8;
+  --alerta: #8a5a14; --perigo: #8e2f3c;
+  --prot: #4a7c62; --carb: #c9a84c; --gord: #c87d55; --agua: #4a74a8; --anel-fundo: #e2ebe0;
   --agua-forte: color-mix(in srgb, var(--agua) 78%, #000);   /* fundo de texto claro (calendário) com contraste AA */
   /* elevação: 1 = cartão, 2 = elemento flutuante (+, chips ativos), 3 = folha, aviso, diálogo */
   --elev-1: 0 1px 2px rgb(17 40 26 / .05), 0 4px 14px rgb(17 40 26 / .05);
@@ -21,7 +21,7 @@
   /* tipografia: escala 12/14/16/20/28/40 em rem (acompanha o ajuste de tamanho de fonte) */
   --fs-12: .75rem; --fs-13: .8125rem; --fs-14: .875rem; --fs-16: 1rem; --fs-20: 1.25rem; --fs-28: 1.75rem; --fs-40: 2.5rem;
   --fw-r: 400; --fw-m: 500; --fw-sb: 600; --fw-b: 700;
-  --fonte: Roboto, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --fonte: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI Variable Text", "Segoe UI", sans-serif;
   --escala-fonte: 1;
   /* espaço: grade de 4 px */
   --e1: 4px; --e2: 8px; --e3: 12px; --e4: 16px; --e5: 20px; --e6: 24px; --e8: 32px;
@@ -38,21 +38,21 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-tema="claro"]) {
-    --bg: #0a110d; --sup: #121b15; --sup2: #18241d; --sup3: #0f1712; --borda: #213027;
-    --txt: #e5eee8; --txt2: #9cb2a4; --acento: #7ccd97; --acento-forte: #5fb47d; --acento-txt: #08170e; --acento-suave: #1b3324;
-    --alerta: #e6b46a; --perigo: #f08d83;
-    --prot: #8fbb9c; --carb: #ebd895; --gord: #efb48b; --agua: #71b8dc; --anel-fundo: #1f3027; --agua-forte: var(--agua);
-    --elev-1: 0 1px 0 rgb(255 255 255 / .02) inset; --elev-2: 0 4px 14px rgb(0 0 0 / .45); --elev-3: 0 10px 30px rgb(0 0 0 / .6);
+    --bg: #0b0e0b; --sup: #151a16; --sup2: #1e251f; --sup3: #101411; --borda: #28322a;
+    --txt: #edf2ec; --txt2: #9ead9e; --acento: #a9c79f; --acento-forte: #8db381; --acento-txt: #121a12; --acento-suave: #253324;
+    --alerta: #e6cf7e; --perigo: #e59aa3;
+    --prot: #8fc0a4; --carb: #e6cf7e; --gord: #f0b48e; --agua: #9dbce8; --anel-fundo: #212c22; --agua-forte: var(--agua);
+    --elev-1: none; --elev-2: 0 4px 14px rgb(0 0 0 / .45); --elev-3: 0 10px 30px rgb(0 0 0 / .6);
     --sup-alto: var(--sup2); --aviso-bg: color-mix(in srgb, var(--sup2) 88%, var(--txt)); --aviso-txt: var(--txt); --aviso-acao: var(--acento); --aviso-borda: var(--borda);
     color-scheme: dark;
   }
 }
 :root[data-tema="escuro"] {
-  --bg: #0a110d; --sup: #121b15; --sup2: #18241d; --sup3: #0f1712; --borda: #213027;
-  --txt: #e5eee8; --txt2: #9cb2a4; --acento: #7ccd97; --acento-forte: #5fb47d; --acento-txt: #08170e; --acento-suave: #1b3324;
-  --alerta: #e6b46a; --perigo: #f08d83;
-  --prot: #8fbb9c; --carb: #ebd895; --gord: #efb48b; --agua: #71b8dc; --anel-fundo: #1f3027; --agua-forte: var(--agua);
-  --elev-1: 0 1px 0 rgb(255 255 255 / .02) inset; --elev-2: 0 4px 14px rgb(0 0 0 / .45); --elev-3: 0 10px 30px rgb(0 0 0 / .6);
+  --bg: #0b0e0b; --sup: #151a16; --sup2: #1e251f; --sup3: #101411; --borda: #28322a;
+  --txt: #edf2ec; --txt2: #9ead9e; --acento: #a9c79f; --acento-forte: #8db381; --acento-txt: #121a12; --acento-suave: #253324;
+  --alerta: #e6cf7e; --perigo: #e59aa3;
+  --prot: #8fc0a4; --carb: #e6cf7e; --gord: #f0b48e; --agua: #9dbce8; --anel-fundo: #212c22; --agua-forte: var(--agua);
+  --elev-1: none; --elev-2: 0 4px 14px rgb(0 0 0 / .45); --elev-3: 0 10px 30px rgb(0 0 0 / .6);
   --sup-alto: var(--sup2); --aviso-bg: color-mix(in srgb, var(--sup2) 88%, var(--txt)); --aviso-txt: var(--txt); --aviso-acao: var(--acento); --aviso-borda: var(--borda);
   color-scheme: dark;
 }
@@ -115,7 +115,7 @@ code { font-size: .85em; background: var(--sup2); padding: 1px 4px; border-radiu
   color: var(--txt); text-decoration: none; font-weight: var(--fw-m); font-size: var(--fs-16);
   transition: transform var(--dur-c) var(--curva), background-color var(--dur-m) var(--curva), box-shadow var(--dur-m) var(--curva);
 }
-.btn:active:not(:disabled) { transform: scale(.98); }
+.btn:active:not(:disabled) { transform: scale(.97); }
 .btn.prim { background-color: var(--acento); color: var(--acento-txt); border-color: transparent; font-weight: var(--fw-sb); box-shadow: 0 2px 8px color-mix(in srgb, var(--acento) 30%, transparent); }
 .btn.suave { background-color: var(--acento-suave); border-color: transparent; color: var(--txt); }
 .btn.texto { background-color: transparent; border-color: transparent; color: var(--acento); font-weight: var(--fw-sb); padding: 0 var(--e3); }
@@ -356,8 +356,8 @@ a.nota { display: block; text-decoration: none; }
   background: color-mix(in srgb, var(--sup) 94%, transparent);
   -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border-top: 1px solid var(--borda); box-shadow: none; display: flex;
 }
-.diario-acoes { display: flex; gap: var(--e2); margin: 0 0 var(--e3); }
-.diario-acoes .btn.prim { flex: 1; }
+.diario-acoes { display: flex; flex-wrap: wrap; gap: var(--e2); margin: 0 0 var(--e3); }
+.diario-acoes .btn.prim { flex: 1 1 180px; }
 .diario-acoes .btn.suave { flex: 0 0 auto; }
 .nav a { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: var(--txt2); text-decoration: none; font-size: var(--fs-12); font-weight: var(--fw-m); }
 .nav a .pilula { width: 60px; height: 32px; border-radius: var(--r-pilula); display: grid; place-items: center; transition: background-color var(--dur-m) var(--curva), width var(--dur-m) var(--curva); }
