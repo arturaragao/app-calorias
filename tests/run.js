@@ -2788,6 +2788,17 @@ await Promise.all(pendentes);
   });
 }
 
+{
+  t('v48.1: Worker aceita o ID OAuth do app e o do Worker, recusa outros', async () => {
+    const WK = await import('../worker/src/index.js');
+    const env = { GOOGLE_CLIENT_ID: 'worker-id.apps.googleusercontent.com' };
+    eq(WK.audienciaOk({ aud: WK.CLIENT_ID_APP }, env), true, 'app');
+    eq(WK.audienciaOk({ azp: 'worker-id.apps.googleusercontent.com' }, env), true, 'worker');
+    eq(WK.audienciaOk({ aud: 'outro-app.apps.googleusercontent.com' }, env), false, 'outro');
+    eq(WK.audienciaOk({ aud: 'extra.apps' }, { ...env, GOOGLE_CLIENT_IDS: 'extra.apps, x' }), true, 'lista extra');
+  });
+}
+
 // ---------- Resultado ----------
 await Promise.all(pendentes);
 console.log(`\n${ok} aprovados, ${falhas.length} reprovados`);

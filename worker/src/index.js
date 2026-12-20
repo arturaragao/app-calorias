@@ -141,21 +141,27 @@ async function exigirSessao(request, env, tokenQuery = '') {
   return s;
 }
 
+// IDs OAuth aceitos: o do Worker (segredo) e o ID público do app no GitHub Pages (o mesmo do Rádio/Pato, não é segredo).
+// v48.1: só o do Worker era aceito e o login do app (feito com o ID público) virava "Token do Google inválido".
+export const CLIENT_ID_APP = '52135680165-osm3mvv6adf2id28e67u5s67rs1kf6js.apps.googleusercontent.com';
+export function audiencias(env) {
+  return [env.GOOGLE_CLIENT_ID, CLIENT_ID_APP, ...String(env.GOOGLE_CLIENT_IDS || '').split(',')]
+    .map((x) => String(x || '').trim()).filter(Boolean);
+}
+export const audienciaOk = (info, env) => audiencias(env).some((id) => info?.aud === id || info?.azp === id);
+
 async function validarGoogleToken({ idToken, accessToken }, env) {
   let info = null;
   if (idToken) {
     const r = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
     if (!r.ok) return null;
     info = await r.json();
-    if (env.GOOGLE_CLIENT_ID && info.aud && info.aud !== env.GOOGLE_CLIENT_ID) return null;
+    if (info.aud && !audienciaOk(info, env)) return null;
   } else if (accessToken) {
     const rt = await fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(accessToken)}`);
     if (!rt.ok) return null;
     const tinfo = await rt.json();
-    if (env.GOOGLE_CLIENT_ID) {
-      const clienteOk = tinfo.aud === env.GOOGLE_CLIENT_ID || tinfo.azp === env.GOOGLE_CLIENT_ID;
-      if (!clienteOk) return null;
-    }
+    if (!audienciaOk(tinfo, env)) return null;
     info = tinfo;
     if (!info.email || !info.name) {
       const r = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
