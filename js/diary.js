@@ -209,19 +209,66 @@ export function sugestoesRefeicao(diarios, refId, max = 6) {
 export const PROT_G_KG_REFEICAO = 0.4;
 export const alvoProteinaRefeicao = (peso) => Math.round(PROT_G_KG_REFEICAO * (peso || 0));
 
-// ---------- Parcela de cada refeição no dia (painel da refeição) ----------
-// Referência prática editável (não é norma): café 25%, almoço 35%, lanche 10%, jantar 25%, ceia 5%.
-export const DIST_PADRAO = { cafe: 25, almoco: 35, lanche: 10, jantar: 25, ceia: 5 };
+// ---------- Parcela de cada refeição no dia (painel da refeição e Chef) ----------
+// Padrão crononutrição editável em Configurações: café 25%, almoço 35%, lanche 20%, jantar 20%; ceia opcional (0%).
+export const DIST_PADRAO = { cafe: 25, almoco: 35, lanche: 20, jantar: 20, ceia: 0 };
 
 /** Frações (somam 1) por refeição. Personalizada > padrão; refeições sem valor dividem a sobra igualmente. */
 export function distribuicaoRefeicoes(refs, personal = {}) {
-  const val = refs.map((r) => personal[r.id] ?? DIST_PADRAO[r.id] ?? null);
-  const conhecidos = val.filter((v) => v != null).reduce((s, v) => s + v, 0);
-  const semValor = val.filter((v) => v == null).length;
+  const val = refs.map((r) => (personal?.[r.id] != null && personal[r.id] !== '' ? Number(personal[r.id]) : (DIST_PADRAO[r.id] ?? null)));
+  const conhecidos = val.filter((v) => v != null && Number.isFinite(v)).reduce((s, v) => s + Math.max(0, v), 0);
+  const semValor = val.filter((v) => v == null || !Number.isFinite(v)).length;
   const resto = semValor ? Math.max(0, 100 - conhecidos) / semValor || 100 / refs.length : 0;
-  const brutos = val.map((v) => (v == null ? resto : Math.max(0, v)));
+  const brutos = val.map((v) => (v == null || !Number.isFinite(v) ? resto : Math.max(0, v)));
   const soma = brutos.reduce((s, v) => s + v, 0) || 1;
   return Object.fromEntries(refs.map((r, i) => [r.id, brutos[i] / soma]));
+}
+
+/**
+ * Escolhe a próxima refeição pelo horário atual (`hora`, 0–23):
+ * se a refeição do horário ainda está vazia, ela mesma; senão a próxima refeição vazia com fração > 0.
+ */
+export function proximaRefeicao(dia, refs = REFEICOES_PADRAO, { hora = new Date().getHours(), dist = null } = {}) {
+  if (!refs.length) return null;
+  const idHora = hora < 10 ? 'cafe' : hora < 15 ? 'almoco' : hora < 18 ? 'lanche' : hora < 22 ? 'jantar' : 'ceia';
+  const ordem = refs.map((r) => r.id);
+  const ini = Math.max(0, ordem.indexOf(refs.find((r) => r.id === idHora)?.id));
+  const temItens = (id) => (dia?.refeicoes?.[id] || []).some((i) => !i.planejado);
+  const ativa = (id) => !dist || (dist[id] ?? 0) > 0;
+  const candidatos = ordem.slice(ini);
+  const escolhida = candidatos.find((id) => !temItens(id) && ativa(id))
+    || candidatos.find((id) => !temItens(id))
+    || ordem.find((id) => !temItens(id) && ativa(id))
+    || ordem[ini];
+  return refs.find((r) => r.id === escolhida) || refs[0];
+}
+
+/**
+ * Porção-alvo (kcal e macros) de uma refeição específica pela distribuição configurada do dia.
+ * Se `restante` for passado e `usarRestante` for verdadeiro, limita pela sobra do dia sem zerar o alvo mínimo.
+ */
+export function alvoRefeicao(meta, refs, dist, refId, restante = null) {
+  const mapa = dist && typeof dist === 'object' ? dist : distribuicaoRefeicoes(refs || REFEICOES_PADRAO);
+  const frac = Math.max(0, Number(mapa[refId]) || 0);
+  const baseKcal = Math.max(0, Number(meta?.kcal) || 0) * frac;
+  const baseProt = Math.max(0, Number(meta?.prot) || 0) * frac;
+  const baseCarb = Math.max(0, Number(meta?.carb) || 0) * frac;
+  const baseGord = Math.max(0, Number(meta?.gord) || 0) * frac;
+  const r = restante && typeof restante === 'object' ? restante : null;
+  return {
+    fracao: frac,
+    pct: Math.round(frac * 100),
+    kcal: Math.round(r ? Math.min(Math.max(0, r.kcal || 0), baseKcal || Math.max(0, r.kcal || 0)) : baseKcal),
+    prot: Math.round((r ? Math.min(Math.max(0, r.prot || 0), baseProt || Math.max(0, r.prot || 0)) : baseProt) * 10) / 10,
+    carb: Math.round((r ? Math.min(Math.max(0, r.carb || 0), baseCarb || Math.max(0, r.carb || 0)) : baseCarb) * 10) / 10,
+    gord: Math.round((r ? Math.min(Math.max(0, r.gord || 0), baseGord || Math.max(0, r.gord || 0)) : baseGord) * 10) / 10,
+    cheia: {
+      kcal: Math.round(baseKcal),
+      prot: Math.round(baseProt * 10) / 10,
+      carb: Math.round(baseCarb * 10) / 10,
+      gord: Math.round(baseGord * 10) / 10,
+    },
+  };
 }
 
 // ---------- Itens planejados (Pacote 12) ----------

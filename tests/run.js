@@ -2194,6 +2194,164 @@ await Promise.all(pendentes);
   });
 }
 
+// ---------- v47: IA de saúde (princípios, distribuição, água EFSA, exames e análise crítica) ----------
+{
+  const IA = await import('../js/ia.js');
+  const D = await import('../js/diary.js');
+  const NP = await import('../js/nutri-plus.js');
+  const CM = await import('../js/coach-memoria.js');
+
+  t('v47 saúde: princípios únicos em todos os prompts de IA', () => {
+    const p = IA.PRINCIPIOS_SAUDE_IA;
+    const termos = [
+      'Guia Alimentar', '2 g/dia', 'saturada', 'trans', '25–38 g/dia',
+      '30 tipos', '1,6–2,2 g/kg/dia', '0,3–0,4 g/kg', 'crononutrição', 'fermentados', 'EFSA',
+      'sem moralismo', 'LDL',
+    ];
+    for (const termo of termos) {
+      if (!p.toLowerCase().includes(termo.toLowerCase())) throw new Error(`Falta princípio: ${termo}`);
+    }
+    const pChef = IA.montarPromptChef({
+      restante: { kcal: 900, prot: 60, carb: 90, gord: 25 },
+      metaRefeicao: { kcal: 700, prot: 45, carb: 70, gord: 20 },
+      distribuicao: { cafe: 0.25, almoco: 0.35, lanche: 0.2, jantar: 0.2 },
+      despensa: [{ nome: 'Frango', status: 'tem' }, { nome: 'Aveia', status: 'acabou' }],
+      refeicao: 'Almoço',
+      exames: ['LDL acima da faixa: 155 mg/dL'],
+    });
+    if (!pChef.includes('PRINCÍPIOS FIXOS') || !pChef.includes('Frango') || pChef.includes('Aveia') || !pChef.includes('700 kcal')) {
+      throw new Error('Prompt do Chef incompleto');
+    }
+    const pAgora = IA.montarPromptComerAgora({
+      dossie: { exames: { ultimos: { ldl: { valor: 155 } } } },
+      despensa: [{ nome: 'Ovos', status: 'tem' }],
+      restante: { kcal: 600, prot: 40, carb: 60, gord: 18 },
+      refeicao: 'Jantar',
+    });
+    if (!pAgora.includes('PRINCÍPIOS FIXOS') || !pAgora.includes('Ovos') || !pAgora.includes('155')) {
+      throw new Error('Prompt de O que comer agora incompleto');
+    }
+    const pComp = IA.montarPromptCompras({
+      despensa: [{ nome: 'Iogurte natural', categoria: 'Laticínios', status: 'tem' }],
+      exames: ['LDL acima da faixa'],
+    });
+    if (!pComp.includes('PRINCÍPIOS FIXOS') || !pComp.includes('Iogurte natural') || !pComp.includes('LDL')) {
+      throw new Error('Prompt de Compras incompleto');
+    }
+  });
+
+  t('v47 saúde: distribuição por refeição (25/35/20/20 + ceia opcional) e porções', () => {
+    eq(D.DIST_PADRAO.cafe, 25);
+    eq(D.DIST_PADRAO.almoco, 35);
+    eq(D.DIST_PADRAO.lanche, 20);
+    eq(D.DIST_PADRAO.jantar, 20);
+    eq(D.DIST_PADRAO.ceia, 0);
+    const refs = D.REFEICOES_PADRAO;
+    const dist = D.distribuicaoRefeicoes(refs);
+    aprox(dist.cafe, 0.25);
+    aprox(dist.almoco, 0.35);
+    aprox(dist.lanche, 0.2);
+    aprox(dist.jantar, 0.2);
+    aprox(dist.ceia, 0);
+    const prox1 = D.proximaRefeicao(D.diaVazio('2026-12-20'), refs, { hora: 12, dist });
+    eq(prox1.id, 'almoco');
+    const diaComAlmoco = { data: '2026-12-20', refeicoes: { almoco: [{ id: '1', n: { kcal: 500 } }] } };
+    const prox2 = D.proximaRefeicao(diaComAlmoco, refs, { hora: 12, dist });
+    eq(prox2.id, 'lanche');
+    const alvo = D.alvoRefeicao({ kcal: 2000, prot: 160, carb: 200, gord: 60 }, refs, dist, 'almoco');
+    eq(alvo.pct, 35);
+    eq(alvo.cheia.kcal, 700);
+    aprox(alvo.cheia.prot, 56);
+    aprox(alvo.cheia.carb, 70);
+    aprox(alvo.cheia.gord, 21);
+  });
+
+  t('v47 saúde: meta de água EFSA com ~20% alimentos, peso, treino e calor', () => {
+    const h = NP.metaAguaEFSA({ sexo: 'M', pesoKg: 70 });
+    eq(h.totalMl, 2500);
+    eq(h.alimentosMl, 500);
+    eq(h.metaBebidaMl, 2000);
+    const m = NP.metaAguaEFSA({ sexo: 'F', pesoKg: 60 });
+    eq(m.totalMl, 2000);
+    eq(m.alimentosMl, 400);
+    eq(m.metaBebidaMl, 1600);
+    const hTC = NP.metaAguaEFSA({ sexo: 'M', pesoKg: 80, treino: true, calor: true });
+    if (!(hTC.metaBebidaMl > h.metaBebidaMl)) throw new Error('Esperava meta maior com peso/treino/calor');
+    eq(hTC.ajusteTreinoMl, 500);
+    eq(hTC.ajusteCalorMl, 400);
+    if (!hTC.explicacao.includes('EFSA') || !hTC.explicacao.includes('20%')) throw new Error('Falta explicação EFSA');
+  });
+
+  t('v47 saúde: cadastro, validação, alertas e série de exames (20 analitos)', () => {
+    eq(NP.ANALITOS_EXAMES.length, 20);
+    eq(NP.normalizarRegistroExame({ data: '2026-13-40', valores: { ldl: '120' } }).ok, false);
+    eq(NP.normalizarRegistroExame({ data: '2026-12-20', valores: {} }).ok, false);
+    eq(NP.normalizarRegistroExame({ data: '2026-12-20', valores: { ldl: '9999' } }).ok, false);
+    eq(NP.normalizarRegistroExame({ data: '2026-12-20', valores: { ldl: { valor: '120', refMin: '150', refMax: '100' } } }).ok, false);
+
+    const ex1 = NP.normalizarRegistroExame({
+      data: '2026-06-01',
+      valores: {
+        ldl: { valor: '148', unidade: 'mg/dL', refMin: null, refMax: 130 },
+        vitamina_d: { valor: '17', unidade: 'ng/mL', refMin: 20, refMax: 60 },
+      },
+    }, 'M');
+    eq(ex1.ok, true);
+    const ex2 = NP.normalizarRegistroExame({
+      data: '2026-12-10',
+      valores: {
+        ldl: { valor: '162', unidade: 'mg/dL', refMin: null, refMax: 130 },
+        hba1c: { valor: '5,3', unidade: '%', refMin: 4, refMax: 5.6 },
+      },
+    }, 'M');
+    eq(ex2.ok, true);
+    const regs = [ex1.registro, ex2.registro];
+    const ult = NP.ultimosValoresExames(regs, 'M');
+    eq(ult.ldl.valor, 162);
+    eq(ult.ldl.status, 'alto');
+    eq(ult.vitamina_d.status, 'baixo');
+    eq(ult.hba1c.status, 'normal');
+    const alertas = NP.alertasExames(regs, 'M');
+    if (!alertas.some((a) => a.id === 'ldl' && a.acao.toLowerCase().includes('fibra solúvel'))) {
+      throw new Error('Esperava alerta de LDL com recomendação de fibra solúvel');
+    }
+    const serie = NP.serieAnalitoExames(regs, 'ldl', 'M');
+    eq(serie.pontos.length, 2);
+    eq(serie.pontos[0].valor, 148);
+    eq(serie.pontos[1].valor, 162);
+
+    // Dossiê integrado recebe exames, meta EFSA e distribuição
+    const dossie = CM.montarDossieIntegrado({ perfil: { sexo: 'M', peso: 80 }, exames: regs });
+    eq(dossie.exames.ultimos.ldl.valor, 162);
+    if (!dossie.dieta14d.aguaMetaEfsaMl || !dossie.dieta14d.distribuicaoRefeicoesPct) {
+      throw new Error('Dossiê sem meta de água EFSA ou distribuição');
+    }
+
+    // Análise de saúde calcula saturada, trans, NOVA, plantas, proteína e trocas locais
+    const analise = NP.analisarSaudePeriodo(
+      [{
+        data: '2026-12-19',
+        refeicoes: {
+          almoco: [
+            { foodId: 'f1', nome: 'Presunto cozido', g: 100, nova: { grupo: 4 }, n: { kcal: 200, prot: 15, carb: 2, gord: 14, fibra: 0, sodio_mg: 1200 }, por100: { gord_sat_g: 5, gord_trans_g: 0.3, sodio_mg: 1200, nova: { grupo: 4 } } },
+            { foodId: 'f2', nome: 'Brócolis, cozido', g: 150, n: { kcal: 40, prot: 3, carb: 6, gord: 0.5, fibra: 5, sodio_mg: 20 }, por100: { gord_sat_g: 0, gord_trans_g: 0, sodio_mg: 13 } },
+            { foodId: 'f3', nome: 'Feijão, carioca, cozido', g: 150, n: { kcal: 114, prot: 7, carb: 20, gord: 0.8, fibra: 12, sodio_mg: 3 }, por100: { gord_sat_g: 0, gord_trans_g: 0, sodio_mg: 2 } },
+          ],
+        },
+      }],
+      [['2026-12-19', { itens: [{ ml: 1500 }] }]],
+      () => ({ kcal: 2000, prot: 140, fibra: 30, sodio: 2000 }),
+      { sexo: 'M', peso: 80, exames: regs },
+    );
+    eq(analise.novaPctKcal != null, true);
+    eq(analise.pctKcalGordSat != null, true);
+    eq(analise.gordTransMediaG, 0.3);
+    if (analise.plantasUnicas < 2) throw new Error('Esperava contar brócolis e feijão como plantas');
+    if (!analise.trocasLocais.length) throw new Error('Esperava gerar troca local para presunto NOVA 4');
+    if (!analise.alertasExames.some((a) => a.id === 'ldl')) throw new Error('Saúde não trouxe alerta de LDL');
+  });
+}
+
 // ---------- Resultado ----------
 await Promise.all(pendentes);
 console.log(`\n${ok} aprovados, ${falhas.length} reprovados`);

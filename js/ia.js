@@ -105,11 +105,30 @@ Liste cada ingrediente com a quantidade da receita convertida em gramas (ou ml),
 receita usar xícaras/colheres. Ignore água e sal. Em "observacao" informe quantas porções a receita rende, se estiver escrito. ${REGRAS_ITENS}
 Se não houver receita legível, devolva itens vazio e explique em "observacao". Responda só o JSON.`;
 
-const PROMPT_COACH = `Você é um nutricionista esportivo brasileiro, direto e gentil. Abaixo estão SÓ números agregados da semana de um
+// ---------- Princípios únicos para todas as IAs de saúde (Nutri, Chef, Compras, Saúde, Personal) ----------
+export const PRINCIPIOS_SAUDE_IA = `PRINCÍPIOS FIXOS (baseados em evidência — siga em todas as respostas):
+- Prioridade: saúde e longevidade primeiro; depois hipertrofia e massa muscular.
+- Guia Alimentar para a População Brasileira: priorize comida de verdade (in natura e minimamente processados, NOVA 1); evite ultraprocessados (NOVA 4).
+- Sódio: < 2 g/dia (2.000 mg/dia, OMS).
+- Gordura saturada: < 10% das kcal; gordura trans: ≈ 0 g.
+- Fibra: 25–38 g/dia (ou ≥ 14 g/1.000 kcal).
+- Diversidade de plantas: ~30 tipos diferentes/semana (frutas, verduras, legumes, leguminosas, integrais, castanhas, sementes, ervas).
+- Proteína: 1,6–2,2 g/kg/dia, distribuída em 0,3–0,4 g/kg por refeição.
+- Crononutrição: refeições maiores mais cedo; jantar menor e 2–3 h antes de dormir.
+- Saúde intestinal: fibra variada + alimentos fermentados (iogurte natural, kefir, chucrute, kimchi, missô).
+- Hidratação (EFSA): 2,5 L/dia homens e 2,0 L/dia mulheres de água total (~20% dos alimentos), com ajuste por peso, treino e calor.
+- Exames de laboratório: quando houver valores no dossiê, cruze com a alimentação (ex.: LDL alto → reforçar fibra solúvel e reduzir saturada; glicemia/HbA1c alta → fibra e jantar leve cedo).
+- Postura: seja direto e crítico, sem moralismo e sem elogios vazios; sempre diga claramente O QUE trocar pelo quê.`;
+
+export function montarPromptComPrincipios(instrucao) {
+  return `${PRINCIPIOS_SAUDE_IA}\n\n${String(instrucao || '').trim()}`;
+}
+
+const PROMPT_COACH = montarPromptComPrincipios(`Você é um nutricionista esportivo brasileiro. Abaixo estão SÓ números agregados da semana de um
 usuário de um app de dieta (médias diárias, metas, aderência, peso e etiquetas). Escreva em português do Brasil:
 "observacoes": exatamente 3 observações curtas (até 25 palavras cada), baseadas nos números (cite-os), sem diagnóstico médico;
 "acao": 1 ação prática e específica para a próxima semana (até 30 palavras).
-Não invente dados que não estão abaixo. Se houver poucos dias registrados, diga isso em uma das observações.`;
+Não invente dados que não estão abaixo. Se houver poucos dias registrados, diga isso em uma das observações.`);
 
 const N = { type: 'NUMBER' }, S = { type: 'STRING' };
 const ESQUEMA_ITENS = {
@@ -722,17 +741,17 @@ function promptEspecialista(papel) {
   const base = papel === 'personal'
     ? `Você é um Personal Trainer e fisiologista do exercício brasileiro de alto nível (referências: Brad Schoenfeld, Mike Israetel/RP, Eric Helms).
 Especialidade: hipertrofia sustentável, força, longevidade articular, saúde metabólica e ganho de massa com pouca gordura.`
-    : `Você é um Nutricionista esportivo e clínico brasileiro baseado em evidências (referências: Helms, Morton, OMS, TACO/TBCA).
-Especialidade: recomposição corporal, longevidade, micronutrientes, fibras, sódio/potássio, hidratação e construção de hábitos sustentáveis.`;
-  return `${base}
-Use os dados reais do dossiê integrado do usuário (treino + dieta + corpo + equipamentos + memória de longo prazo).
+    : `Você é um Nutricionista esportivo e clínico brasileiro baseado em evidências (referências: Helms, Morton, OMS, EFSA, Guia Alimentar Brasileiro, TACO/TBCA).
+Especialidade: saúde e longevidade primeiro, recomposição corporal, micronutrientes, fibras, sódio/potássio, hidratação e hábitos sustentáveis.`;
+  return montarPromptComPrincipios(`${base}
+Use os dados reais do dossiê integrado do usuário (treino + dieta + corpo + equipamentos + exames + memória de longo prazo).
 Explique de forma clara, direta (colega) e científica o "porquê" fisiológico ou biomecânico (sem enrolação, sem elogios vazios, sem inventar dados).
 Se o usuário perguntar sobre "perda de gordura localizada", seja honesto com a ciência (déficit energético global reduz gordura sistêmica; não há queima localizada relevante).
 Devolva APENAS JSON válido no esquema pedido:
 - "resposta": resposta prática e personalizada em português do Brasil (pode usar **negrito** e linhas iniciando com "- ").
 - "aprendizados": 1 a 3 lições científicas curtas para o usuário aprender e fixar.
 - "novos_fatos": 0 a 2 fatos duráveis novos que valem lembrar nas próximas conversas (ex.: dor no ombro direito, preferência por treinar 4x/semana, intolerância à lactose). Deixe vazio se não houver fato novo durável.
-- "treino_sugerido": SOMENTE se o usuário pedir para montar/sugerir um treino concreto; use apenas IDs reais do catálogo fornecido no dossiê quando disponíveis.`;
+- "treino_sugerido": SOMENTE se o usuário pedir para montar/sugerir um treino concreto; use apenas IDs reais do catálogo fornecido no dossiê quando disponíveis.`);
 }
 
 /** Conversa com Personal IA ou Nutricionista IA usando o dossiê longitudinal e histórico recente. */
@@ -897,8 +916,9 @@ const ESQUEMA_CHEF = {
       titulo: S,
       preparo: S,
       justificativa: S,
+      so_despensa: { type: 'BOOLEAN' },
       itens: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
-        nome: S, nome_taco: S, gramas: N, kcal: N, prot: N, carb: N, gord: N,
+        nome: S, nome_taco: S, gramas: N, kcal: N, prot: N, carb: N, gord: N, fibra: N,
       }, required: ['nome', 'gramas', 'kcal', 'prot', 'carb', 'gord'] } },
     }, required: ['titulo', 'itens', 'preparo'] } },
   },
@@ -911,9 +931,52 @@ const ESQUEMA_NUTRI = {
     pontosFortes: { type: 'ARRAY', items: S },
     ajustes: { type: 'ARRAY', items: S },
     incluir: { type: 'ARRAY', items: S },
+    trocas: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: { tirar: S, colocar: S, motivo: S },
+        required: ['tirar', 'colocar', 'motivo'],
+      },
+    },
     resumo: S,
   },
   required: ['pontosFortes', 'ajustes', 'incluir', 'resumo'],
+};
+
+const ESQUEMA_COMPRAS = {
+  type: 'OBJECT',
+  properties: {
+    resumo: S,
+    manter: { type: 'ARRAY', items: { type: 'OBJECT', properties: { nome: S, motivo: S }, required: ['nome', 'motivo'] } },
+    trocar: { type: 'ARRAY', items: { type: 'OBJECT', properties: { item: S, por: S, motivo: S }, required: ['item', 'por', 'motivo'] } },
+    evitar: { type: 'ARRAY', items: { type: 'OBJECT', properties: { nome: S, motivo: S }, required: ['nome', 'motivo'] } },
+    comprar: { type: 'ARRAY', items: { type: 'OBJECT', properties: { nome: S, motivo: S }, required: ['nome', 'motivo'] } },
+  },
+  required: ['resumo', 'manter', 'trocar', 'evitar', 'comprar'],
+};
+
+const ESQUEMA_LAUDO = {
+  type: 'OBJECT',
+  properties: {
+    data: S,
+    obs: S,
+    valores: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          id: S,
+          valor: N,
+          unidade: S,
+          ref_min: N,
+          ref_max: N,
+        },
+        required: ['id', 'valor'],
+      },
+    },
+  },
+  required: ['valores'],
 };
 
 const ESQUEMA_AVALIACAO = {
@@ -943,34 +1006,142 @@ Se parecer no fim do pacote/recipiente, marque status "acabando"; senão "tem". 
   return { itens, obs: String(o?.observacao || '').trim().slice(0, 240) };
 }
 
-export async function sugerirChefIA({ restante, despensa, lacunasMicros = [], refeicao = 'próxima refeição' }) {
+export function montarPromptChef({ restante, metaRefeicao = null, distribuicao = null, despensa = [], lacunasMicros = [], refeicao = 'próxima refeição', exames = null } = {}) {
   const emCasa = (despensa || []).filter((i) => i.status === 'tem').map((i) => i.nome).slice(0, 40);
-  const txt = `Você é um nutricionista e chef prático brasileiro. Monte 3 opções de refeição para "${refeicao}"
-usando PRIORITARIAMENTE os itens disponíveis em casa: ${emCasa.join(', ') || 'alimentos básicos brasileiros'}.
-Meta restante aproximada: ${Math.round(restante?.kcal || 500)} kcal, P ${Math.round(restante?.prot || 35)} g, C ${Math.round(restante?.carb || 55)} g, G ${Math.round(restante?.gord || 15)} g.
+  const alvo = metaRefeicao || restante || { kcal: 500, prot: 35, carb: 55, gord: 15 };
+  const distTxt = distribuicao ? Object.entries(distribuicao).map(([k, v]) => `${k} ${Math.round(v * 100)}%`).join(', ') : '';
+  return montarPromptComPrincipios(`Você é um nutricionista e chef prático brasileiro.
+Monte 3 opções de receita/refeição concretas para a PRÓXIMA refeição: "${refeicao}".
+REGRA DE DESPENSA: use APENAS os itens disponíveis em casa sempre que possível: ${emCasa.join(', ') || 'nenhum item cadastrado (use comida de verdade básica brasileira)'}. Se precisar sugerir algo fora da despensa, marque "so_despensa": false; se usou só itens em casa, "so_despensa": true.
+Meta desta refeição (calibrada pela distribuição${distTxt ? ` [${distTxt}]` : ''}): ${Math.round(alvo.kcal || 500)} kcal, P ${Math.round(alvo.prot || 35)} g, C ${Math.round(alvo.carb || 55)} g, G ${Math.round(alvo.gord || 15)} g.
+Saldo restante do dia: ${Math.round(restante?.kcal || 500)} kcal, P ${Math.round(restante?.prot || 35)} g, C ${Math.round(restante?.carb || 55)} g, G ${Math.round(restante?.gord || 15)} g.
 Micronutrientes em déficit recente para priorizar: ${lacunasMicros.map((l) => l.nome).join(', ') || 'nenhum específico'}.
-Para cada sugestão: "titulo" curto, "preparo" em até 2 frases, "justificativa" nutricional curta e "itens" com gramas, kcal, prot, carb, gord e nome_taco. Responda só o JSON.`;
+${exames ? `Últimos exames de atenção: ${JSON.stringify(exames)}.` : ''}
+Para cada sugestão: "titulo" curto, "preparo" em até 2 frases, "justificativa" curta e direta (por quê), "so_despensa" (true/false) e "itens" com gramas EXATAS, kcal, prot, carb, gord, fibra e nome_taco. Responda só o JSON.`);
+}
+
+export async function sugerirChefIA(params = {}) {
+  const txt = montarPromptChef(params);
   const o = await chamar([{ text: txt }], ESQUEMA_CHEF, { tarefa: 'chef' });
   return (Array.isArray(o?.sugestoes) ? o.sugestoes : []).slice(0, 3).map((s) => ({
     titulo: String(s?.titulo || 'Refeição sugerida').trim().slice(0, 80),
     preparo: String(s?.preparo || '').trim().slice(0, 320),
-    justificativa: String(s?.justificativa || '').trim().slice(0, 220),
+    justificativa: String(s?.justificativa || '').trim().slice(0, 240),
+    soDespensa: s?.so_despensa !== false,
     origem: 'ia',
     itens: normalizarEstimativa({ itens: s?.itens }).itens,
   })).filter((s) => s.itens.length > 0);
 }
 
-export async function analiseNutricionistaIA(resumoSaude) {
-  const txt = `Você é um nutricionista brasileiro baseado em evidências. Analise APENAS os números agregados abaixo (sem diagnóstico médico).
-Devolva em português do Brasil: "resumo" (1–2 frases), "pontosFortes" (até 3 itens curtos), "ajustes" (até 3 itens práticos citando os números) e "incluir" (até 3 alimentos brasileiros fáceis de achar).
-Dados:\n${JSON.stringify(resumoSaude)}`;
-  const o = await chamar([{ text: txt }], ESQUEMA_NUTRI, { tarefa: 'nutricionista' });
+/** Nutri IA em Diário › "O que comer agora": 2–3 opções concretas com gramas e por quê. */
+export function montarPromptComerAgora({ dossie = {}, despensa = [], restante = {}, refeicao = 'próxima refeição', distribuicao = null } = {}) {
+  const emCasa = (despensa || []).filter((i) => i.status === 'tem').map((i) => i.nome).slice(0, 40);
+  const distTxt = distribuicao ? Object.entries(distribuicao).map(([k, v]) => `${k} ${Math.round(v * 100)}%`).join(', ') : '';
+  return montarPromptComPrincipios(`Você é a Nutri IA do app Dieta. Sugira de 2 a 3 opções concretas para comer AGORA em "${refeicao}".
+Saldo restante do dia: ${Math.round(restante?.kcal || 0)} kcal, P ${Math.round(restante?.prot || 0)} g, C ${Math.round(restante?.carb || 0)} g, G ${Math.round(restante?.gord || 0)} g.
+${distTxt ? `Distribuição do dia: ${distTxt}.` : ''}
+Despensa em casa: ${emCasa.join(', ') || 'não informada'}.
+Dossiê (treino, dieta 14d, exames, memória): ${JSON.stringify(dossie)}.
+Para cada opção: "titulo" curto, "preparo" (1 frase prática), "justificativa" direta explicando POR QUE esta opção fecha a refeição/dia (e respeita saúde/exames/proteína por refeição/crononutrição), "so_despensa" (boolean) e "itens" com gramas EXATAS, kcal, prot, carb, gord, fibra e nome_taco. Responda só o JSON.`);
+}
+
+export async function sugerirComerAgoraIA(params = {}) {
+  const txt = montarPromptComerAgora(params);
+  const o = await chamar([{ text: txt }], ESQUEMA_CHEF, { tarefa: 'comer-agora' });
+  return (Array.isArray(o?.sugestoes) ? o.sugestoes : []).slice(0, 3).map((s) => ({
+    titulo: String(s?.titulo || 'Opção sugerida').trim().slice(0, 80),
+    preparo: String(s?.preparo || '').trim().slice(0, 260),
+    justificativa: String(s?.justificativa || '').trim().slice(0, 280),
+    soDespensa: s?.so_despensa !== false,
+    origem: 'ia',
+    itens: normalizarEstimativa({ itens: s?.itens }).itens,
+  })).filter((s) => s.itens.length > 0);
+}
+
+/** Compras: análise crítica da despensa (manter, trocar, evitar e o que vale comprar). */
+export function montarPromptCompras({ despensa = [], dossie = {}, lacunas = [], exames = null } = {}) {
+  const lista = (despensa || []).map((i) => `${i.nome} (${i.categoria}, ${i.status})`).slice(0, 60);
+  return montarPromptComPrincipios(`Você é um nutricionista crítico revisando a despensa e lista de compras do usuário.
+Itens atuais na despensa: ${lista.join('; ') || 'vazia'}.
+Lacunas recentes de micronutrientes: ${(lacunas || []).map((l) => `${l.nome} (${l.pct}%)`).join(', ') || 'nenhuma clara'}.
+${exames ? `Exames recentes: ${JSON.stringify(exames)}.` : ''}
+Dossiê compacto: ${JSON.stringify({ perfil: dossie?.perfil, dieta14d: dossie?.dieta14d })}.
+Classifique de forma curta e direta (sem moralismo):
+- "resumo": 1–2 frases críticas sobre a qualidade geral da despensa;
+- "manter": até 5 itens bons já em casa ({nome, motivo curto});
+- "trocar": até 5 itens que vale substituir ({item, por, motivo curto});
+- "evitar": até 4 itens ultraprocessados/ruins se houver ({nome, motivo curto});
+- "comprar": até 6 alimentos estratégicos que faltam ({nome, motivo curto}).
+Responda só o JSON.`);
+}
+
+export async function analisarComprasIA(params = {}) {
+  const txt = montarPromptCompras(params);
+  const o = await chamar([{ text: txt }], ESQUEMA_COMPRAS, { tarefa: 'compras' });
+  const limparLista = (arr, fn, max) => (Array.isArray(arr) ? arr : []).slice(0, max).map(fn).filter(Boolean);
   return {
     resumo: String(o?.resumo || '').trim().slice(0, 320),
-    pontosFortes: (Array.isArray(o?.pontosFortes) ? o.pontosFortes : []).slice(0, 3).map((x) => String(x).slice(0, 180)),
-    ajustes: (Array.isArray(o?.ajustes) ? o.ajustes : []).slice(0, 3).map((x) => String(x).slice(0, 180)),
-    incluir: (Array.isArray(o?.incluir) ? o.incluir : []).slice(0, 3).map((x) => String(x).slice(0, 120)),
+    manter: limparLista(o?.manter, (x) => x?.nome ? { nome: String(x.nome).slice(0, 70), motivo: String(x.motivo || '').slice(0, 140) } : null, 5),
+    trocar: limparLista(o?.trocar, (x) => x?.item && x?.por ? { item: String(x.item).slice(0, 70), por: String(x.por).slice(0, 80), motivo: String(x.motivo || '').slice(0, 140) } : null, 5),
+    evitar: limparLista(o?.evitar, (x) => x?.nome ? { nome: String(x.nome).slice(0, 70), motivo: String(x.motivo || '').slice(0, 140) } : null, 4),
+    comprar: limparLista(o?.comprar, (x) => x?.nome ? { nome: String(x.nome).slice(0, 70), motivo: String(x.motivo || '').slice(0, 140) } : null, 6),
   };
+}
+
+export async function analiseNutricionistaIA(resumoSaude) {
+  const txt = montarPromptComPrincipios(`Você é um nutricionista brasileiro crítico e direto revisando o período (sem diagnóstico médico).
+Analise APENAS os números e exames abaixo. Se algum marcador estiver fora da meta (sódio, saturada, trans, NOVA 4, fibra, plantas, proteína/refeição, água ou exames), aponte claramente e diga o que trocar.
+Devolva em português do Brasil:
+- "resumo": 1–2 frases diretas e críticas;
+- "pontosFortes": até 3 itens curtos;
+- "ajustes": até 4 itens práticos citando os números;
+- "incluir": até 3 alimentos brasileiros fáceis de achar;
+- "trocas": até 5 trocas concretas {"tirar", "colocar", "motivo"}.
+Dados:\n${JSON.stringify(resumoSaude)}`);
+  const o = await chamar([{ text: txt }], ESQUEMA_NUTRI, { tarefa: 'nutricionista' });
+  return {
+    resumo: String(o?.resumo || '').trim().slice(0, 360),
+    pontosFortes: (Array.isArray(o?.pontosFortes) ? o.pontosFortes : []).slice(0, 3).map((x) => String(x).slice(0, 180)),
+    ajustes: (Array.isArray(o?.ajustes) ? o.ajustes : []).slice(0, 4).map((x) => String(x).slice(0, 200)),
+    incluir: (Array.isArray(o?.incluir) ? o.incluir : []).slice(0, 3).map((x) => String(x).slice(0, 120)),
+    trocas: (Array.isArray(o?.trocas) ? o.trocas : []).slice(0, 5)
+      .filter((t) => t?.tirar && t?.colocar)
+      .map((t) => ({ tirar: String(t.tirar).slice(0, 90), colocar: String(t.colocar).slice(0, 90), motivo: String(t.motivo || '').slice(0, 160) })),
+  };
+}
+
+const IDS_EXAMES_VALIDOS = [
+  'glicemia_jejum', 'hba1c', 'colesterol_total', 'ldl', 'hdl', 'nao_hdl', 'triglicerideos',
+  'tgo', 'tgp', 'ggt', 'creatinina', 'acido_urico', 'vitamina_d', 'b12', 'ferritina', 'ferro',
+  'tsh', 'pcr_us', 'sodio', 'potassio',
+];
+
+/** Lê foto(s) de laudo laboratorial (1–3) e devolve rascunho editável para o usuário conferir antes de salvar. */
+export async function lerLaudoExameFoto(blobs) {
+  const fotos = (Array.isArray(blobs) ? blobs : [blobs]).slice(0, 3).map((blob) => ({ blob }));
+  const txt = `Extraia os resultados de exames laboratoriais visíveis nestas fotos.
+NÃO invente valores que não estejam legíveis.
+Devolva APENAS JSON válido:
+- "data": data da coleta em AAAA-MM-DD (se visível; senão vazio);
+- "obs": nota curta sobre legibilidade;
+- "valores": lista de objetos {"id", "valor", "unidade", "ref_min", "ref_max"} usando SOMENTE estes ids: ${IDS_EXAMES_VALIDOS.join(', ')}.
+Use ponto como decimal. Omita ref_min ou ref_max se não estiverem impressos no laudo.`;
+  const o = await chamar([...fotos, { text: txt }], ESQUEMA_LAUDO, { preferirPrivada: true, permitirExterno: true, tarefa: 'ler-laudo' });
+  const data = /^\d{4}-\d{2}-\d{2}$/.test(String(o?.data || '').trim()) ? String(o.data).trim() : '';
+  const valores = {};
+  for (const it of Array.isArray(o?.valores) ? o.valores : []) {
+    const id = String(it?.id || '').trim();
+    if (!IDS_EXAMES_VALIDOS.includes(id)) continue;
+    const v = Number(it?.valor);
+    if (!Number.isFinite(v) || v < 0) continue;
+    valores[id] = {
+      valor: Math.round(v * 1000) / 1000,
+      unidade: String(it?.unidade || '').trim().slice(0, 20),
+      refMin: it?.ref_min != null && Number.isFinite(Number(it.ref_min)) ? Number(it.ref_min) : null,
+      refMax: it?.ref_max != null && Number.isFinite(Number(it.ref_max)) ? Number(it.ref_max) : null,
+    };
+  }
+  return { data, obs: String(o?.obs || '').trim().slice(0, 240), valores };
 }
 
 export async function avaliarCorpoIA(blobs, contexto, { permitirExterno = false } = {}) {

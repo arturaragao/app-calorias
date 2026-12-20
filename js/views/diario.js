@@ -3,7 +3,7 @@
 import { estado, lerDia, gravarDia, pesoAtual, datasComRegistro } from '../state.js';
 import { ic } from '../icones.js';
 import { db } from '../db.js';
-import { totalAgua, AGUA_PADRAO } from './reg-agua.js';
+import { totalAgua, AGUA_PADRAO, metaAguaAtual } from './reg-agua.js';
 import { aplicarLayout, botaoOrganizar } from '../layout.js';
 import { metaDoDia } from '../goals.js';
 import { totalDia, totalRefeicao, refeicoesDoDia, removerItem, alterarQuantidade, substituirItem,
@@ -227,7 +227,7 @@ async function desenhar() {
   const diaSemItens = !Object.values(dia.refeicoes).some((l) => l.length);
   if (anelAntes && anelAntes.data !== estado.dataAtual) anelAntes = null;
   const ehHoje = estado.dataAtual === chaveData();
-  const ag = { ...AGUA_PADRAO, ...(estado.config.agua || {}) }, mlAgua = totalAgua(agua);
+  const ag = metaAguaAtual(estado.config, estado.perfil, peso, { treino: treinouNoDia }), mlAgua = totalAgua(agua);
   chips = {};
   const vazias = refs.filter((r) => !(dia.refeicoes[r.id] || []).length);
   if (vazias.length) {
@@ -269,7 +269,8 @@ async function desenhar() {
     <section class="card agua-card" data-bloco="agua" aria-label="Água">
       <div class="gota">${ICONES.gota}</div>
       <div class="info"><b class="num">${fmtNum(mlAgua)} <span class="mudo">/ ${fmtNum(ag.metaMl)} ml</span></b>
-        <div class="trilho"><div class="enche" style="width:${Math.min(100, (mlAgua / ag.metaMl) * 100)}%"></div></div></div>
+        <div class="trilho"><div class="enche" style="width:${Math.min(100, (mlAgua / ag.metaMl) * 100)}%"></div></div>
+        <a href="#registros?aba=agua" class="agua-meta-info">${esc(ag.explicacao)}</a></div>
       <button class="btn peq suave" data-agua aria-label="Adicionar 1 copo de ${ag.copoMl} ml">+ ${fmtNum(ag.copoMl)} ml</button>
     </section>
     ${ehHoje && estado.config.jejum?.ativo ? '<section class="card jejum-card" data-bloco="jejum" aria-live="polite"></section>' : ''}

@@ -57,7 +57,7 @@ function fmtResposta(txt) {
 }
 
 async function montarDossieAtual(catExtra = null) {
-  const [diaryRows, waterRows, weightRows, pantryRows, workoutRows, routineRows, pAtual] = await Promise.all([
+  const [diaryRows, waterRows, weightRows, pantryRows, workoutRows, routineRows, pAtual, exames] = await Promise.all([
     db.getAll('diary').catch(() => []),
     db.getAll('water').catch(() => []),
     db.getAll('weights').catch(() => []),
@@ -65,6 +65,7 @@ async function montarDossieAtual(catExtra = null) {
     db.getAll('workouts').catch(() => []),
     db.getAll('routines').catch(() => []),
     pesoAtual().catch(() => 0),
+    db.get('kv', 'exames').catch(() => []),
   ]);
   const cat = catExtra || montarCatalogo(estado.config.treino?.exerciciosCustom);
   const sessoes = ordenarSessoes(workoutRows.map(([, v]) => v).filter(Boolean));
@@ -84,6 +85,7 @@ async function montarDossieAtual(catExtra = null) {
     fadiga,
     catalogo: cat,
     memoriaLonga: mem.fatos,
+    exames: Array.isArray(exames) ? exames : [],
   });
   return { dossie, cat, nTreinos: sessoes.length, nDias: diaryRows.length };
 }

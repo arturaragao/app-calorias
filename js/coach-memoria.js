@@ -3,7 +3,8 @@
 
 import { SUBMUSCULO_POR_ID } from './exercicios.js';
 import { calcular1RM, volumeSessao } from './treino.js';
-import { totalDia } from './diary.js';
+import { totalDia, distribuicaoRefeicoes, REFEICOES_PADRAO } from './diary.js';
+import { metaAguaEFSA, ultimosValoresExames, alertasExames } from './nutri-plus.js';
 
 const r0 = (v) => (v == null || !Number.isFinite(v) ? null : Math.round(v));
 const r1 = (v) => (v == null || !Number.isFinite(v) ? null : Math.round(v * 10) / 10);
@@ -81,6 +82,7 @@ export function montarDossieIntegrado({
   fadiga = {},
   catalogo = [],
   memoriaLonga = [],
+  exames = [],
   agoraMs = Date.now(),
 } = {}) {
   const ha28 = agoraMs - 28 * 86400000;
@@ -149,6 +151,14 @@ export function montarDossieIntegrado({
 
   const cfgTreino = config?.treino || {};
   const proj = config?.projeto || null;
+  const refs = Array.isArray(config?.refeicoes) && config.refeicoes.length ? config.refeicoes : REFEICOES_PADRAO;
+  const distRef = distribuicaoRefeicoes(refs, config?.distRef || {});
+  const aguaMeta = metaAguaEFSA({ sexo: perfil?.sexo || 'M', pesoKg, calor: !!config?.agua?.calor });
+  const exUltimos = ultimosValoresExames(exames, perfil?.sexo || 'M');
+  const exAlertas = alertasExames(exames, perfil?.sexo || 'M');
+  const exCompacto = Object.fromEntries(
+    Object.values(exUltimos).map((x) => [x.id, { valor: x.valor, unidade: x.unidade, status: x.status, data: x.data }]),
+  );
 
   return {
     perfil: {
@@ -190,8 +200,11 @@ export function montarDossieIntegrado({
       mediaSodioMg: r0(sodioMedia),
       razaoKNa: potassioMedia > 0 && sodioMedia > 0 ? r1(potassioMedia / sodioMedia) : null,
       mediaAguaMl,
+      aguaMetaEfsaMl: aguaMeta.metaBebidaMl,
+      distribuicaoRefeicoesPct: Object.fromEntries(Object.entries(distRef).map(([k, v]) => [k, Math.round(v * 100)])),
       despensaEmCasa: emCasa,
     },
+    exames: Object.keys(exCompacto).length ? { ultimos: exCompacto, alertas: exAlertas.map((a) => `${a.titulo}: ${a.valor} ${a.unidade} (${a.acao})`) } : null,
     memoriaLonga: (Array.isArray(memoriaLonga) ? memoriaLonga : []).slice(-40),
   };
 }

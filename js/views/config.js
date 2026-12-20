@@ -7,7 +7,7 @@ import { topo, esc, $, $$, seg, aviso, ICONES, abrirFolha, fecharFolha, entregar
 import { csvItens, csvTotais } from '../exportar.js';
 import { db } from '../db.js';
 import { metaDoDia } from '../goals.js';
-import { ehTreino } from '../diary.js';
+import { ehTreino, DIST_PADRAO, distribuicaoRefeicoes } from '../diary.js';
 import { aplicarTema } from '../app.js';
 import { uid, chaveData, fmtNum, fmtKcal, lerNumero, fmtData } from '../utils.js';
 import { exportar, apagarTudo } from '../backup.js';
@@ -109,6 +109,12 @@ export async function render(tela) {
     <div class="card"><div class="card-tit"><h2>Refeições</h2><button class="btn peq suave" data-nova>+ Nova</button></div>
       <ul class="lista" id="refs"></ul>
       <p class="mudo">Renomear, reordenar ou remover. Itens já lançados em dias anteriores são mantidos.</p></div>
+    <div class="card" id="cfg-dist">
+      <div class="card-tit" style="margin-bottom:6px"><h2>Distribuição por refeição (%)</h2><button type="button" class="btn peq suave" data-dist-padrao>Padrão</button></div>
+      <p class="mudo" style="margin:0 0 8px">Calibra a porção do Chef e do Diário (padrão crononutrição: café 25%, almoço 35%, lanche 20%, jantar 20%; ceia 0% opcional).</p>
+      <div id="dist-inputs"></div>
+      <p class="mudo num" id="dist-soma" style="margin:8px 0 0"></p>
+    </div>
     <p class="secao">Dados</p>
     ${cartaoSync()}
     ${cartaoDrive()}
@@ -300,6 +306,18 @@ export async function render(tela) {
       if (!(n >= 1 && n <= 500)) { e.target.value = limiteDiario(); return aviso('Use um número de 1 a 500.'); }
       definirLimite(n); aviso('Limite diário: ' + Math.round(n) + ' chamadas'); return;
     }
+    if (e.target.dataset.distRef) {
+      const refs = estado.config.refeicoes;
+      const atualDist = { ...(estado.config.distRef || {}) };
+      const v = Math.max(0, Math.min(100, lerNumero(e.target.value) || 0));
+      atualDist[e.target.dataset.distRef] = Math.round(v * 10) / 10;
+      estado.config.distRef = atualDist;
+      salvarConfig();
+      const soma = refs.reduce((s, r) => s + (Number(atualDist[r.id] ?? DIST_PADRAO[r.id] ?? 0) || 0), 0);
+      const sEl = $('#dist-soma', tela);
+      if (sEl) sEl.textContent = `Soma atual: ${fmtNum(Math.round(soma * 10) / 10)}%${Math.abs(soma - 100) > 0.5 ? ' (o app normaliza proporcionalmente)' : ' · ok'}`;
+      return;
+    }
     if (e.target.dataset.cor) salvarCores({ ...cores(), [e.target.dataset.cor]: e.target.value });
   };
 
@@ -328,6 +346,13 @@ export async function render(tela) {
       await salvarCores({ ...cores(), acento: b.dataset.paleta });
       $$('[data-paleta]', tela).forEach((x) => x.setAttribute('aria-pressed', x === b));
       $('[data-cor=acento]', tela).value = b.dataset.paleta;
+      return;
+    }
+    if ('distPadrao' in b.dataset) {
+      estado.config.distRef = { ...DIST_PADRAO };
+      await salvarConfig();
+      desenharDist(tela);
+      aviso('Distribuição padrão restaurada (25 / 35 / 20 / 20 / 0%).');
       return;
     }
     if ('coresPadrao' in b.dataset) { await salvarCores({}); aviso('Cores padrão restauradas'); return render(tela); }
@@ -427,6 +452,23 @@ function desenharRefs(tela) {
     <button class="ico" data-cima aria-label="Subir ${esc(r.nome)}" ${i === 0 ? 'disabled' : ''}>${ICONES.cima}</button>
     <button class="ico" data-baixo aria-label="Descer ${esc(r.nome)}" ${i === refs.length - 1 ? 'disabled' : ''}>${ICONES.baixo}</button>
     <button class="ico" data-remover aria-label="Remover ${esc(r.nome)}">${ICONES.lixo}</button></li>`).join('');
+  desenharDist(tela);
+}
+
+function desenharDist(tela) {
+  const box = $('#dist-inputs', tela);
+  if (!box) return;
+  const refs = estado.config.refeicoes;
+  const distNorm = distribuicaoRefeicoes(refs, estado.config.distRef || {});
+  const bruto = estado.config.distRef || {};
+  box.innerHTML = `<div class="cfg-dist-grid">${refs.map((r) => {
+    const val = bruto[r.id] != null ? bruto[r.id] : (DIST_PADRAO[r.id] ?? Math.round((distNorm[r.id] || 0) * 100));
+    return `<label class="campo cfg-dist-item"><span>${esc(r.nome)}</span>
+      <input type="text" inputmode="decimal" data-dist-ref="${esc(r.id)}" value="${fmtNum(val)}" aria-label="Percentual de ${esc(r.nome)}"></label>`;
+  }).join('')}</div>`;
+  const soma = refs.reduce((s, r) => s + (Number(bruto[r.id] ?? DIST_PADRAO[r.id] ?? Math.round((distNorm[r.id] || 0) * 100)) || 0), 0);
+  const sEl = $('#dist-soma', tela);
+  if (sEl) sEl.textContent = `Soma atual: ${fmtNum(Math.round(soma * 10) / 10)}%${Math.abs(soma - 100) > 0.5 ? ' (o app normaliza proporcionalmente)' : ' · ok'}`;
 }
 
 /** Lista as cópias automáticas diárias e restaura uma (substitui os dados atuais, com confirmação). */

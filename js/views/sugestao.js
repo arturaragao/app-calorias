@@ -1,12 +1,15 @@
 // views/sugestao.js — "O que comer agora" e contexto do histórico para os avisos de lançamento suspeito.
 // Tudo local (sem IA, sem rede): usa os alimentos frequentes/favoritos e a quantidade típica do usuário.
 
-import { estado, lerDia, gravarDia } from '../state.js';
+import { estado, lerDia, gravarDia, pesoAtual } from '../state.js';
 import { db } from '../db.js';
-import { criarItem, adicionarItem, distribuicaoRefeicoes } from '../diary.js';
+import { criarItem, criarItemRapido, adicionarItem, distribuicaoRefeicoes } from '../diary.js';
 import { catalogo, registrarRecente } from '../custom.js';
 import { candidatosFrequentes, sugerirSaudaveis, fracaoProximaRefeicao, BASICOS, tipoRefeicao } from '../inteligencia.js';
 import { porcoesDe } from '../foods.js';
+import { motorIA, sugerirComerAgoraIA } from '../ia.js';
+import { montarDossieIntegrado } from '../coach-memoria.js';
+import { normalizar } from '../utils.js';
 import { abrirFolha, fecharFolha, aviso, esc, $, vibrar, ic } from '../ui.js';
 import { chaveData, somarDias, fmtKcal, fmtG } from '../utils.js';
 
@@ -107,7 +110,7 @@ export async function folhaOQueComer({ dia, restante, aoLancar }) {
   const refs = estado.config.refeicoes;
   const dist = distribuicaoRefeicoes(refs, estado.config.distRef);
   const alvoInicial = refeicaoAlvo(dia, refs), vazias = alvoInicial.vazias;
-  let refId = alvoInicial.refId, modo = 'ref', combos = [];
+  let refId = alvoInicial.refId, modo = 'ref', combos = [], opcoesIA = null, carregandoIA = false, erroIA = '';
   const p = abrirFolha('O que comer agora', '<div id="oqc"></div>', { foco: false });
   const r0 = (o, k) => Math.max(0, o[k] || 0);
   const desenhar = async () => {
@@ -122,7 +125,34 @@ export async function folhaOQueComer({ dia, restante, aoLancar }) {
         `<option value="${x.id}" ${x.id === refId ? 'selected' : ''}>${esc(x.nome)}</option>`).join('')}</select></label>
       <p class="mudo">Alvo${modo === 'ref' ? ` para ${esc(nomeRef)} (${Math.round(f * 100)}% do que falta hoje)` : ' (tudo o que falta hoje)'}:
         <b class="num">${fmtKcal(alvo.kcal)} kcal</b> · P ${fmtG(alvo.prot)} · C ${fmtG(alvo.carb)} · G ${fmtG(alvo.gord)} g.
-        Prioriza o que faz bem (frutas, verduras, leguminosas, proteínas magras, integrais) entre o que você come e básicos da TACO; no máximo um agrado.</p>
+        Sugestão local sem custo — prioriza comida de verdade entre o que você come e básicos da TACO.</p>
+      <div class="oqc-ia-box">
+        <button type="button" class="btn bloco suave" data-pedir-ia ${carregandoIA ? 'disabled' : ''}>${ic('sparkles', 'p')} ${carregandoIA ? 'Consultando Nutri IA…' : 'Pedir à Nutri IA'}</button>
+        ${erroIA ? `<p class="erro" style="margin:6px 0 0">${esc(erroIA)}</p>` : ''}
+        ${opcoesIA?.length ? `<div class="oqc-ia-res">
+          <p class="mudo" style="margin:8px 0 4px;font-weight:600">Sugestões da Nutri IA</p>
+          ${opcoesIA.map((op, i) => {
+            const totIA = {
+              kcal: op.itens.reduce((s, x) => s + (x.kcal || 0), 0),
+              prot: op.itens.reduce((s, x) => s + (x.prot || 0), 0),
+              carb: op.itens.reduce((s, x) => s + (x.carb || 0), 0),
+              gord: op.itens.reduce((s, x) => s + (x.gord || 0), 0),
+            };
+            return `<div class="card sug-combo oqc-ia-card" style="margin:8px 0;padding:12px">
+              <div class="oqc-ia-topo">
+                <b>${esc(op.titulo)}</b>
+                <span class="chip">${op.soDespensa ? 'só despensa' : 'inclui extra'}</span>
+              </div>
+              <ul class="lista-simples">${op.itens.map((it) => `<li><span>${esc(it.nome)}</span> <b class="num">${fmtG(it.g)} g</b></li>`).join('')}</ul>
+              <p class="num mudo" style="margin:6px 0">${fmtKcal(totIA.kcal)} kcal · P ${fmtG(totIA.prot)} · C ${fmtG(totIA.carb)} · G ${fmtG(totIA.gord)} g</p>
+              ${op.justificativa ? `<p class="mudo" style="margin:0 0 8px;font-size:.82rem">${esc(op.justificativa)}</p>` : ''}
+              ${op.preparo ? `<p class="mudo" style="margin:0 0 8px;font-size:.8rem">Preparo: ${esc(op.preparo)}</p>` : ''}
+              <button type="button" class="btn prim bloco" data-lancar-ia="${i}">Lançar em ${esc(nomeRef)}</button>
+            </div>`;
+          }).join('')}
+        </div>` : ''}
+      </div>
+      <p class="mudo" style="margin:10px 0 4px;font-weight:600">Sugestão local (sem custo)</p>
       ${combos.length ? combos.map((c, i) => `<div class="card sug-combo${c.tipo === 'agrado' ? ' agrado' : ''}" style="margin:10px 0;padding:12px">
         <span class="chip">${c.tipo === 'agrado' ? ic('cake-slice', 'p') + ' um agrado' : ic('leaf', 'p') + ` nutritivo · ${Math.round(c.saude * 100)}`}</span>
         <ul class="lista-simples">${c.itens.map((it) => `<li><span>${esc(it.food.nome)}</span> <b class="num">${fmtG(it.g)} g</b></li>`).join('')}</ul>
@@ -133,10 +163,71 @@ export async function folhaOQueComer({ dia, restante, aoLancar }) {
       ${combos.length ? '<p class="mudo" style="font-size:.78rem">Sugestão aproximada; ajuste as quantidades no diário se quiser.</p>' : ''}`;
   };
   desenhar();
-  p.onchange = (e) => { if (e.target.name === 'ref') { refId = e.target.value; desenhar(); } };
+  p.onchange = (e) => { if (e.target.name === 'ref') { refId = e.target.value; opcoesIA = null; desenhar(); } };
   p.onclick = async (e) => {
     const m = e.target.closest('[data-modo]');
     if (m) { modo = m.dataset.modo; return desenhar(); }
+    if (e.target.closest('[data-pedir-ia]')) {
+      if (!(await motorIA())) {
+        erroIA = 'Configure a chave gratuita do Gemini ou a Ponte Privada em Configurações › IA.';
+        return desenhar();
+      }
+      carregandoIA = true; erroIA = '';
+      await desenhar();
+      try {
+        const [pantryRows, waterRows, weightRows, exames, pAtual] = await Promise.all([
+          db.getAll('pantry').catch(() => []),
+          db.getAll('water').catch(() => []),
+          db.getAll('weights').catch(() => []),
+          db.get('kv', 'exames').catch(() => []),
+          pesoAtual().catch(() => 0),
+        ]);
+        const despensa = pantryRows.map(([, v]) => v).filter(Boolean);
+        const dossie = montarDossieIntegrado({
+          perfil: estado.perfil ? { ...estado.perfil, peso: pAtual || estado.perfil.peso } : null,
+          metas: estado.metas,
+          config: estado.config,
+          dias: recentes,
+          aguas: waterRows,
+          pesos: weightRows,
+          despensa,
+          memoriaLonga: estado.config.iaMemoria?.fatos || [],
+          exames: Array.isArray(exames) ? exames : [],
+        });
+        const nomeRef = refs.find((x) => x.id === refId)?.nome || 'próxima refeição';
+        opcoesIA = await sugerirComerAgoraIA({ dossie, despensa, restante, refeicao: nomeRef, distribuicao: dist });
+      } catch (err) {
+        erroIA = err?.message || 'Não foi possível consultar a Nutri IA agora.';
+      } finally {
+        carregandoIA = false;
+        await desenhar();
+      }
+      return;
+    }
+    const bi = e.target.closest('[data-lancar-ia]');
+    if (bi && opcoesIA) {
+      const op = opcoesIA[Number(bi.dataset.lancarIa)];
+      if (!op?.itens?.length) return;
+      const nomeRef = refs.find((x) => x.id === refId)?.nome || 'Refeição';
+      const antes = await lerDia(dia.data);
+      let d = antes;
+      for (const it of op.itens) {
+        const kNome = normalizar(it.nomeTaco || it.nome);
+        const food = cat.base.foods.find((f) => normalizar(f.nome) === kNome)
+          || cat.base.foods.find((f) => f.fonte !== 'TBCA' && normalizar(f.nome).includes(normalizar(it.nome)));
+        const item = food
+          ? criarItem(food, Math.round(it.g || 100))
+          : { ...criarItemRapido({ nome: `${it.nome} (≈${fmtG(it.g || 100)} g)`, kcal: it.kcal, prot: it.prot, carb: it.carb, gord: it.gord, fibra: it.fibra ?? null, sodio_mg: null }), fonte: 'Nutri IA' };
+        if (food) registrarRecente(food.id);
+        d = adicionarItem(d, refId, nomeRef, item);
+      }
+      await gravarDia(d);
+      vibrar(15);
+      fecharFolha();
+      await aoLancar?.();
+      aviso(`"${op.titulo}" → ${nomeRef}`, { acao: async () => { await gravarDia(antes); aoLancar?.(); } });
+      return;
+    }
     const b = e.target.closest('[data-lancar-combo]');
     if (!b) return;
     fecharFolha();
