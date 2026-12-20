@@ -64,9 +64,13 @@ export async function render(tela) {
         </select></label>
         <label class="campo"><span>Barra olímpica (kg)</span><input type="text" inputmode="decimal" name="tr-barra" value="${fmtNum(tr.barraKg ?? 20)}"></label>
       </div>
-      <label class="campo" style="margin-bottom:0"><span>Meta semanal de volume</span><select name="tr-preset-vol">
+      <label class="campo" style="margin-bottom:10px"><span>Meta semanal de volume</span><select name="tr-preset-vol">
         ${Object.values(METAS_VOLUME_PRESETS).map((pr) => `<option value="${pr.id}" ${(tr.presetVolume || 'superior') === pr.id ? 'selected' : ''}>${esc(pr.nome)}</option>`).join('')}
       </select></label>
+      <div class="linha-chave" style="border-top:1px solid var(--borda);padding-top:10px">
+        <span>Avisar treino esquecido<small id="tr-notif-st">${typeof Notification === 'undefined' ? 'Não suportado neste navegador' : Notification.permission === 'granted' ? 'Ativado neste aparelho' : Notification.permission === 'denied' ? 'Bloqueado nas configurações do navegador' : 'Notifica após 30 min sem atividade'}</small></span>
+        <button type="button" class="btn peq suave" data-notif-treino ${typeof Notification === 'undefined' || Notification.permission === 'denied' ? 'disabled' : ''}>${typeof Notification !== 'undefined' && Notification.permission === 'granted' ? 'Ativado' : 'Avisar treino esquecido'}</button>
+      </div>
     </div>
     <p class="secao">Alimentos</p>
     <div class="card config-lista" style="padding:4px 16px">
@@ -288,6 +292,23 @@ export async function render(tela) {
     const b = e.target.closest('button');
     if (!b || b.closest('#drive')) return;
     if ('tour' in b.dataset) return abrirTour();
+    if ('notifTreino' in b.dataset) {
+      if (typeof Notification === 'undefined') return aviso('Notificações não suportadas neste navegador.');
+      try {
+        const perm = await Notification.requestPermission();
+        const st = $('#tr-notif-st', tela);
+        if (perm === 'granted') {
+          if (st) st.textContent = 'Ativado neste aparelho';
+          b.textContent = 'Ativado';
+          aviso('Aviso de treino esquecido ativado.');
+        } else if (perm === 'denied') {
+          if (st) st.textContent = 'Bloqueado nas configurações do navegador';
+          b.disabled = true;
+          aviso('Permissão de notificação negada.');
+        }
+      } catch { aviso('Não foi possível pedir permissão de notificação.'); }
+      return;
+    }
     if (b.dataset.paleta) {
       await salvarCores({ ...cores(), acento: b.dataset.paleta });
       $$('[data-paleta]', tela).forEach((x) => x.setAttribute('aria-pressed', x === b));

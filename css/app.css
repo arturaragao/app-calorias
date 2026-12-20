@@ -383,7 +383,9 @@ a.nota { display: block; text-decoration: none; }
 .diario-acoes .btn.prim { flex: 1 1 180px; }
 .diario-acoes .btn.suave { flex: 0 0 auto; background-color: var(--sup2); color: var(--txt); }
 .nav a { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: var(--txt2); text-decoration: none; font-size: 11px; font-weight: 500; transition: color var(--dur-c) var(--curva); }
-.nav a .pilula { width: 40px; height: 28px; border-radius: 10px; display: grid; place-items: center; transition: background-color var(--dur-m) var(--curva), color var(--dur-c) var(--curva); }
+.nav a .pilula { position: relative; width: 40px; height: 28px; border-radius: 10px; display: grid; place-items: center; transition: background-color var(--dur-m) var(--curva), color var(--dur-c) var(--curva); }
+.nav-dot-treino { position: absolute; top: 2px; right: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--acento); box-shadow: 0 0 0 2px var(--bg); }
+@media (min-width: 960px) { .nav-dot-treino { top: 0; right: -2px; } }
 .nav a[aria-current=page] { color: var(--acento); font-weight: 600; }
 .nav a[aria-current=page] .pilula { background: transparent; color: var(--acento); }
 .nav a.fab .pilula { width: 56px; height: 56px; border-radius: var(--r-m); background: var(--acento); color: var(--acento-txt); margin-top: -22px; box-shadow: 0 6px 16px color-mix(in srgb, var(--acento) 40%, transparent); }

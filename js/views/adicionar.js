@@ -27,8 +27,12 @@ import { refeicaoPeloHorario as sugerirRefeicao } from './sugestao.js';
 const LOTE = 30;
 const ABAS = [['recentes', 'Recentes'], ['favoritos', 'Favoritos'], ['meus', 'Meus'], ['receitas', 'Receitas']];
 let ultimaBusca = '';
+let obsMais = null;
+let onTrocouRef = null;
 
 export async function render(tela) {
+  if (obsMais) { obsMais.disconnect(); obsMais = null; }
+  if (onTrocouRef) { tela.removeEventListener('trocou-ref', onTrocouRef); onTrocouRef = null; }
   const seqNav = tela?.dataset?.navSeq || '';
   const params = new URLSearchParams(location.hash.split('?')[1] || '');
   const aba = params.get('aba');
@@ -178,7 +182,8 @@ export async function render(tela) {
       buscarOFF();
     }
   });
-  tela.addEventListener('trocou-ref', () => { bonus = pesosBusca(diarios60, { refId: estado.refeicaoAlvo, hoje: chaveData() }); desenharSugestoes(!!q.value.trim()); });
+  onTrocouRef = () => { bonus = pesosBusca(diarios60, { refId: estado.refeicaoAlvo, hoje: chaveData() }); desenharSugestoes(!!q.value.trim()); };
+  tela.addEventListener('trocou-ref', onTrocouRef);
   pesquisar();
 
   if (params.get('q')) {                                   // busca vinda de outra tela (ex.: trecho não reconhecido)
@@ -206,8 +211,14 @@ export async function render(tela) {
     abrirScanner({ aoAlimento: async (f) => { await recarregar(); abrir(f); } });
   }
 
-  new IntersectionObserver((ent) => { if (ent[0].isIntersecting && mostrados < lista.length) desenharLote(); })
-    .observe($('#mais', tela));
+  const sentinela = $('#mais', tela);
+  if (sentinela) {
+    obsMais = new IntersectionObserver((ent) => {
+      if (!sentinela.isConnected) { obsMais?.disconnect(); obsMais = null; return; }
+      if (ent[0].isIntersecting && mostrados < lista.length) desenharLote();
+    });
+    obsMais.observe(sentinela);
+  }
 
   const recarregar = async () => { cat = await catalogo(); pesquisar(); };
   tela.onclick = (e) => {

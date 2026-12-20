@@ -1697,9 +1697,12 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
       throw new Error('graficoExercicioSVG sem pontos/tooltip interativos');
     }
     const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-    if (!sw.includes("const VERSAO = 'v43'")) throw new Error('sw.js não está em v43');
+    if (!sw.includes("const VERSAO = 'v44'")) throw new Error('sw.js não está em v44');
     if (sw.includes("calorias-midia-v1") || sw.includes("resp.type === 'opaque'")) {
       throw new Error('sw.js ainda faz cache opaco pesado!');
+    }
+    if (!sw.includes("CACHE_DADOS = 'calorias-dados-v1'") || !sw.includes('k !== CACHE_DADOS')) {
+      throw new Error('sw.js sem cache de dados separado persistente');
     }
     const appJs = readFileSync(new URL('../js/app.js', import.meta.url), 'utf8');
     if (!appJs.includes('data-rota="adicionar"')) throw new Error('app.js não liga long-press no botão Adicionar');
@@ -1765,6 +1768,145 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
       throw new Error('views/treino.js sem replicação automática ou espelho IndexedDB');
     }
     if (treinoView.includes('id="tr-vol"')) throw new Error('views/treino.js ainda exibe volume na barra limpa');
+  });
+}
+
+// ---------- v44: correções da auditoria e treino esquecido ----------
+{
+  const IA = await import('../js/ia.js');
+  const WC = await import('../js/worker-cli.js');
+  const WK = await import('../worker/src/index.js');
+  const TR = await import('../js/treino.js');
+  const DR = await import('../js/diary.js');
+  const EX = await import('../js/exercicios.js');
+
+  await (async () => {
+    // A2: motorIA reconhece Worker conectado mesmo sem chave local; 401 do Worker dá mensagem de sessão expirada
+    const lsAntes = globalThis.localStorage;
+    const mem = new Map();
+    globalThis.localStorage = {
+      getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+      setItem: (k, v) => { mem.set(k, String(v)); },
+      removeItem: (k) => { mem.delete(k); },
+    };
+    try {
+      WC.salvarWorkerUrl('https://dieta-api.exemplo.workers.dev');
+      WC.salvarSessaoWorker('tok-teste', Date.now() + 60000);
+      const m = await IA.motorIA();
+      if (m !== 'gemini') throw new Error(`A2: esperado 'gemini', obtido ${m}`);
+      ok++;
+    } catch (e) { falhas.push(`A2 motorIA com Worker: ${e.message}`); }
+    finally { globalThis.localStorage = lsAntes; }
+  })();
+
+  t('A2: mensagemErro 401 do Worker orienta reconectar em Configurações › IA', () => {
+    const msg = IA.mensagemErro(401, '', { viaWorker: true });
+    eq(msg, 'Sua sessão da IA expirou: entre de novo em Configurações › IA');
+    if (IA.mensagemErro(401, '', { viaWorker: false }).includes('sessão da IA')) {
+      throw new Error('401 sem Worker não deve falar em sessão do Worker');
+    }
+  });
+
+  t('A3/A4/A5/A8: checagens em views/treino.js e treino.js', () => {
+    const tv = readFileSync(new URL('../js/views/treino.js', import.meta.url), 'utf8');
+    if (tv.includes("maxHalterKg: selecionados.has('halteres') ? 24 : null")) {
+      throw new Error('A3: ainda força maxHalterKg 24');
+    }
+    if (!tv.includes("modSel === 'academia_completa' ? null")) {
+      throw new Error('A3: academia_completa deve zerar maxHalterKg');
+    }
+    if (tv.includes("$('#tr-crono')")) {
+      throw new Error('A4: ainda referencia #tr-crono antigo');
+    }
+    if (!tv.includes('sessoesCache.some((w) => w.id === sessaoAtiva.id)')) {
+      throw new Error('A8: falta proteção contra ressuscitar treino já salvo');
+    }
+    const ocorrenciasSug = (tv.match(/sugerirProximaCarga\([^)]+\)/g) || []);
+    for (const call of ocorrenciasSug) {
+      if (!call.includes('maxHalterKg')) throw new Error(`A5: chamada sem maxHalterKg: ${call}`);
+    }
+    const tm = readFileSync(new URL('../js/treino.js', import.meta.url), 'utf8');
+    if (!tm.includes('sugerirProximaCarga(ex.id, sessoes, ex.faixaReps, { equipamentos:')) {
+      throw new Error('A5: js/treino.js não passa equipamentos/maxHalterKg');
+    }
+    // Verifica que gerarSugestaoTreino respeita o teto do halter na prática
+    const ses = [{
+      id: 'w-sug', data: '2026-12-18', inicioMs: Date.now() - 86400000 * 3,
+      exercicios: [{ id: 'rosca-alternada-halter', series: [{ tipo: 'trabalho', kg: 24, reps: 12, feita: true }, { tipo: 'trabalho', kg: 24, reps: 12, feita: true }] }],
+    }];
+    const sug = TR.gerarSugestaoTreino(ses, ['halteres', 'peso_corporal'], EX.EXERCICIOS, { foco: 'Braços', maxHalterKg: 24, qtdExercicios: 5 });
+    for (const ex of sug) {
+      for (const s of ex.series) if (s.kg > 24) throw new Error(`A5: ${ex.id} sugeriu ${s.kg} kg > 24 kg`);
+    }
+  });
+
+  t('A9: origemPermitida, validarPayloadGemini, workerUrlValida', () => {
+    eq(WK.origemPermitida(''), '');
+    eq(WK.origemPermitida('https://arturaragao.github.io'), 'https://arturaragao.github.io');
+    eq(WK.origemPermitida('https://malicioso.com'), '');
+    eq(WK.validarPayloadGemini({ contents: [{ parts: [{ text: 'oi' }] }], generationConfig: {}, systemInstruction: {} }).ok, true);
+    eq(WK.validarPayloadGemini({ contents: [{ parts: [{ text: 'oi' }] }], tools: [] }).ok, false);
+    eq(WK.validarPayloadGemini({ contents: [{ parts: [{ text: 'oi' }] }], extra: 1 }).ok, false);
+    eq(WK.validarPayloadGemini({ contents: [] }).ok, false);
+    eq(WC.workerUrlValida('https://dieta-api.exemplo.workers.dev'), true);
+    eq(WC.workerUrlValida('http://localhost:8787'), true);
+    eq(WC.workerUrlValida('http://127.0.0.1:8787'), true);
+    eq(WC.workerUrlValida('http://inseguro.com'), false);
+  });
+
+  await (async () => {
+    try {
+      const store = new Map();
+      const kv = {
+        get: async (k) => store.get(k) || null,
+        put: async (k, v, opts) => { store.set(k, v); if (opts?.expirationTtl !== 172800) throw new Error('TTL deve ser 2 dias'); },
+      };
+      const dt = new Date(Date.UTC(2026, 11, 20, 14, 0, 0));
+      eq(WK.chaveCotaDiaria('Artur@Exemplo.com', dt), 'cota:artur@exemplo.com:2026-12-20');
+      eq((await WK.consumirCotaDiaria(kv, 'artur@exemplo.com', 2, dt)).ok, true);
+      eq((await WK.consumirCotaDiaria(kv, 'artur@exemplo.com', 2, dt)).ok, true);
+      eq((await WK.consumirCotaDiaria(kv, 'artur@exemplo.com', 2, dt)).ok, false);
+      ok++;
+    } catch (e) { falhas.push(`A9 cota diária KV: ${e.message}`); }
+  })();
+
+  t('A12: diaTeveTreino compartilhado', () => {
+    eq(DR.diaTeveTreino({ tags: ['treino'] }, '2026-12-20', []), true);
+    eq(DR.diaTeveTreino({ tags: [] }, '2026-12-20', [['w1', { data: '2026-12-20' }]]), true);
+    eq(DR.diaTeveTreino({ tags: [] }, '2026-12-20', [['w1', { data: '2026-12-19' }]]), false);
+  });
+
+  t('B2: calcularFimSugerido antes e depois de 30 min', () => {
+    const ini = Date.UTC(2026, 11, 20, 10, 0, 0);
+    const s1 = { inicioMs: ini, ultimaAtividadeMs: ini + 20 * 60000, exercicios: [{ series: [{ feita: true, feitaEm: ini + 20 * 60000 }] }] };
+    const r1 = TR.calcularFimSugerido(s1, ini + 35 * 60000);
+    eq(r1.esquecido, false);
+    eq(r1.fimMs, ini + 35 * 60000);
+
+    const ultSerie = ini + 40 * 60000;
+    const s2 = { inicioMs: ini, ultimaAtividadeMs: ini + 42 * 60000, exercicios: [{ series: [{ feita: true, feitaEm: ultSerie }] }] };
+    const r2 = TR.calcularFimSugerido(s2, ini + 90 * 60000);
+    eq(r2.esquecido, true);
+    eq(r2.fimMs, ultSerie + 3 * 60000);
+
+    const s3 = { inicioMs: ini, ultimaAtividadeMs: ini + 10 * 60000, exercicios: [{ series: [{ feita: false }] }] };
+    const r3 = TR.calcularFimSugerido(s3, ini + 60 * 60000);
+    eq(r3.esquecido, true);
+    eq(r3.fimMs, ini + 13 * 60000);
+  });
+
+  t('B6: corrigirDuracaoDataAlvo altera só 2026-12-19 > 4h', () => {
+    const ini19 = new Date(2026, 11, 19, 10, 0, 0).getTime();
+    const ini18 = new Date(2026, 11, 18, 10, 0, 0).getTime();
+    const ws = [
+      ['w-longo', { id: 'w-longo', data: '2026-12-19', inicioMs: ini19, fimMs: ini19 + 6 * 3600000 }],
+      ['w-ok', { id: 'w-ok', data: '2026-12-19', inicioMs: ini19, fimMs: ini19 + 50 * 60000 }],
+      ['w-outro-dia', { id: 'w-outro-dia', data: '2026-12-18', inicioMs: ini18, fimMs: ini18 + 6 * 3600000 }],
+    ];
+    const corr = TR.corrigirDuracaoDataAlvo(ws, '2026-12-19');
+    eq(corr.length, 1);
+    eq(corr[0].id, 'w-longo');
+    eq(corr[0].fimMs, ini19 + 45 * 60000);
   });
 }
 

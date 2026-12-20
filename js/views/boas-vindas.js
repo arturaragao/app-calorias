@@ -35,7 +35,7 @@ export function render(tela) {
   topo('<h1>Bem-vindo</h1>');
 
   const corpo = {
-    inicio: () => `<div class="bv-hero">${ic('notebook-text', 'g')}<h2>Calorias e macros, do seu jeito</h2>
+    inicio: () => `<div class="bv-hero">${ic('notebook-text', 'g')}<h2>Dieta, do seu jeito</h2>
       <p class="mudo">Bases TACO e TBCA, tudo no seu celular, sem conta e sem anúncio. São 7 perguntas rápidas para calcular a sua meta.</p></div>
       ${blocoRestaurarInicio()}`,
     sexo: () => `<h2>Sexo</h2><p class="mudo">A fórmula do gasto (Mifflin-St Jeor) muda um pouco entre homens e mulheres.</p>

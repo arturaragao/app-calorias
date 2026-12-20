@@ -363,7 +363,7 @@ export function gerarSugestaoTreino(sessoes = [], equipamentosUsuario, catalogo 
   }
 
   return escolhidos.map((ex) => {
-    const sug = sugerirProximaCarga(ex.id, sessoes, ex.faixaReps);
+    const sug = sugerirProximaCarga(ex.id, sessoes, ex.faixaReps, { equipamentos: ex.equipamentos || [], maxHalterKg: opcoes.maxHalterKg });
     const numSeries = ex.composto ? 4 : 3;
     const limKg = Number(opcoes.maxHalterKg) > 0 && (ex.equipamentos || []).includes('halteres') ? Number(opcoes.maxHalterKg) : null;
     const kgIni = limKg ? Math.min(sug?.kg ?? 0, limKg) : (sug?.kg ?? 0);
@@ -667,4 +667,67 @@ export function extrairRotinasDoHistorico(sessoes = [], catalogo = EXERCICIOS, {
     if (vistas.size >= limite) break;
   }
   return [...vistas.values()];
+}
+
+export const CHAVE_FIX_DURACAO_2026_12_19 = 'fix-duracao-2026-12-19';
+export const LIMITE_INATIVIDADE_MS = 30 * 60000;
+
+/** Retorna o timestamp da última atividade conhecida na sessão (edição, série feita ou início). */
+export function ultimaAtividadeSessao(sessao) {
+  let max = Number(sessao?.ultimaAtividadeMs) || 0;
+  const ini = Number(sessao?.inicioMs) || 0;
+  if (ini > max) max = ini;
+  for (const ex of sessao?.exercicios || []) {
+    for (const s of ex?.series || []) {
+      const f = Number(s?.feitaEm) || 0;
+      if (f > max) max = f;
+    }
+  }
+  return max;
+}
+
+/** Maior timestamp de série concluída (feita && feitaEm), ou 0. */
+export function ultimaSerieFeitaEm(sessao) {
+  let max = 0;
+  for (const ex of sessao?.exercicios || []) {
+    for (const s of ex?.series || []) {
+      if (s?.feita && Number(s?.feitaEm) > max) max = Number(s.feitaEm);
+    }
+  }
+  return max;
+}
+
+/**
+ * Calcula o horário de fim sugerido ao concluir um treino:
+ * - Se passou mais de 30 min da última atividade: usa última série feita + 3 min (ou última atividade + 3 min).
+ * - Caso contrário: agora.
+ */
+export function calcularFimSugerido(sessao, agoraMs = Date.now(), limiteInatividadeMs = LIMITE_INATIVIDADE_MS) {
+  const ini = Number(sessao?.inicioMs) || agoraMs;
+  const ultAtiv = ultimaAtividadeSessao(sessao) || ini;
+  const ociosoMs = Math.max(0, agoraMs - ultAtiv);
+  if (ociosoMs > limiteInatividadeMs) {
+    const ultSer = ultimaSerieFeitaEm(sessao);
+    const base = ultSer > 0 ? ultSer : ultAtiv;
+    const sugerido = Math.min(agoraMs, Math.max(ini + 60000, base + 3 * 60000));
+    return { fimMs: sugerido, esquecido: true, ultimaAtividadeMs: ultAtiv, aviso: true };
+  }
+  return { fimMs: agoraMs, esquecido: false, ultimaAtividadeMs: ultAtiv, aviso: false };
+}
+
+/** Correção única (B6): treinos do dia alvo (hora local) com duração > 4 h viram início + 45 min. */
+export function corrigirDuracaoDataAlvo(workoutsEntries = [], dataAlvo = '2026-12-19', limiteMs = 4 * 3600000, duracaoMs = 45 * 60000) {
+  const corrigidos = [];
+  for (const entry of workoutsEntries) {
+    const w = Array.isArray(entry) ? entry[1] : entry;
+    if (!w || !w.id) continue;
+    const ini = Number(w.inicioMs) || 0;
+    const fim = Number(w.fimMs) || 0;
+    if (!ini || !fim) continue;
+    const dataLocal = w.data || chaveData(new Date(ini));
+    if (dataLocal === dataAlvo && (fim - ini) > limiteMs) {
+      corrigidos.push({ ...w, fimMs: ini + duracaoMs });
+    }
+  }
+  return corrigidos;
 }

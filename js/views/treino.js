@@ -17,6 +17,7 @@ import {
   sugerirProximaCarga, calcularFadigaSubmusculos, detectarNegligenciados,
   gerarSugestaoTreino, resumoSessao, importarHevyCSV, extrairRotinasDoHistorico,
   decodificarCsvBytes, limparTextoCorrompido, contarSeriesPorGrupo,
+  calcularFimSugerido,
 } from '../treino.js';
 import { lerSessaoAuth } from '../auth.js';
 import { renderMapaMuscular, renderMiniMapa, renderAvatarMuscular, resumirPorGrupoMuscular } from '../mapa-muscular.js';
@@ -78,18 +79,46 @@ function ligarFallbackAvatares(raiz) {
 
 const lerAtivo = () => { try { return JSON.parse(localStorage.getItem(CHAVE_ATIVO) || 'null'); } catch { return null; } };
 let saveListenersAtivo = false;
-const gravarAtivo = (s) => {
-  const payload = s ? { ...s, _salvoEm: Date.now() } : null;
+const gravarAtivo = (s, { tocarAtividade = false } = {}) => {
+  const agora = Date.now();
+  const payload = s ? { ...s, ...(tocarAtividade ? { ultimaAtividadeMs: agora } : {}), _salvoEm: agora } : null;
   sessaoAtiva = payload;
   try {
     if (payload) localStorage.setItem(CHAVE_ATIVO, JSON.stringify(payload));
     else localStorage.removeItem(CHAVE_ATIVO);
   } catch {}
-  // Espelho offline no IndexedDB para sobreviver a reload/limpeza de cache do app
+  try { if (typeof window !== 'undefined') window.dispatchEvent(new Event('dieta-treino-ativo')); } catch {}
+  // Espelho offline no IndexedDB para sobreviver a reload/limpeza de cache do app (silenciado em db.js para não disparar Drive)
   try {
     if (payload) db.put('kv', CHAVE_ATIVO, payload).catch(() => {});
     else db.del('kv', CHAVE_ATIVO).catch(() => {});
   } catch {}
+};
+
+const paraDatetimeLocal = (ms) => {
+  const d = new Date(Number(ms) || Date.now());
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+const deDatetimeLocal = (str) => {
+  if (!str) return NaN;
+  const [dt, hr] = str.split('T');
+  if (!dt || !hr) return NaN;
+  const [y, m, d] = dt.split('-').map(Number);
+  const [H, M] = hr.split(':').map(Number);
+  if (![y, m, d, H, M].every(Number.isFinite)) return NaN;
+  return new Date(y, m - 1, d, H, M, 0, 0).getTime();
+};
+const fmtHoraHHMM = (ms) => {
+  const d = new Date(Number(ms) || Date.now());
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+const fmtDuracaoHumana = (ms) => {
+  const min = Math.max(0, Math.round(ms / 60000));
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  const r = min % 60;
+  return r ? `${h}h ${r}min` : `${h}h`;
 };
 
 function garantirListenersSaida() {
@@ -238,8 +267,21 @@ export async function render(tela) {
   }
   await carregarDados();
   if (seqNav && tela.dataset.navSeq !== seqNav) return;
-  if (sessaoAtiva) desenharSessao();
-  else desenharHome();
+  // A8: treino ativo que já existe em workouts (concluído em outro aparelho ou antes) não pode ressuscitar
+  if (sessaoAtiva && sessoesCache.some((w) => w.id === sessaoAtiva.id)) {
+    gravarAtivo(null);
+  }
+  if (sessaoAtiva) {
+    desenharSessao();
+    const qs = new URLSearchParams(location.hash.split('?')[1] || '');
+    if (qs.get('concluir') === '1') {
+      const fimSug = Number(qs.get('fim')) || null;
+      history.replaceState(null, '', '#treino');
+      finalizarSessao({ fimSugeridoMs: fimSug });
+    }
+  } else {
+    desenharHome();
+  }
 }
 
 // ---------- Home do Treino (3 sub-abas: Rotinas | Corpo | Histórico) ----------
@@ -631,9 +673,10 @@ async function iniciarSessao({ nome, exercicios, rotinaId = null }) {
     rotinaId,
     data: chaveData(),
     inicioMs: Date.now(),
+    ultimaAtividadeMs: Date.now(),
     exercicios: exercicios || [],
   };
-  gravarAtivo(nova);
+  gravarAtivo(nova, { tocarAtividade: true });
   desenharSessao();
   return true;
 }
@@ -649,12 +692,13 @@ function desenharSessao() {
 
   topo(`<div class="hv-topo-sessao">
     <button type="button" class="ico" data-voltar-home aria-label="Minimizar treino">${ic('chevron-down')}</button>
-    <span class="hv-topo-timer" id="tr-crono-topo">${fmtDurCurta(Date.now() - sessaoAtiva.inicioMs)}</span>
+    <button type="button" class="hv-topo-timer" id="tr-crono-topo" data-editar-inicio aria-label="Editar horário de início">${fmtDurCurta(Date.now() - sessaoAtiva.inicioMs)}</button>
     <button type="button" class="ico" data-descartar aria-label="Cancelar treino" style="color:var(--perigo)">${ic('trash-2')}</button>
     <button type="button" class="ico" data-abrir-timer aria-label="Iniciar timer de descanso">${ic('timer')}</button>
     <button type="button" class="tr-cel-acao" data-finalizar>Concluir</button>
   </div>`);
   $('#topo').onclick = async (e) => {
+    if (e.target.closest('[data-editar-inicio]')) return folhaEditarInicioSessao();
     if (e.target.closest('[data-voltar-home]')) { fecharFolha(true); return desenharHome(); }
     if (e.target.closest('[data-descartar]')) {
       if (await confirmar('Cancelar este treino em andamento? As séries não salvas serão perdidas.', { titulo: 'Cancelar treino', ok: 'Cancelar treino', perigo: true })) {
@@ -695,7 +739,7 @@ function desenharSessao() {
       const def = buscarExercicio(ex.id, cat);
       const ult = ultimaExecucao(ex.id, sessoesCache);
       const ultTrab = (ult?.exercicio?.series || []).filter((s) => s.tipo !== 'aquec');
-      const sug = sugerirProximaCarga(ex.id, sessoesCache, ex.faixaReps || def?.faixaReps || [8, 12]);
+      const sug = sugerirProximaCarga(ex.id, sessoesCache, ex.faixaReps || def?.faixaReps || [8, 12], { equipamentos: def?.equipamentos || [], maxHalterKg: equipOptsUsuario().maxHalterKg });
       const ss = ['A', 'B', 'C'].includes(ex.superserie) ? ex.superserie : '';
       const notaFixa = notasMap[ex.id] || '';
       const fbAtual = fbMap[ex.id];
@@ -780,12 +824,9 @@ function renderTimerHtml() {
 
 function iniciarRelogios() {
   intervaloRelogio = setInterval(() => {
-    const cr = $('#tr-crono');
     const crt = $('#tr-crono-topo');
-    if (!sessaoAtiva || (!cr && !crt)) return pararRelogios();
-    const txt = fmtDurCurta(Date.now() - sessaoAtiva.inicioMs);
-    if (cr) cr.textContent = txt;
-    if (crt) crt.textContent = txt;
+    if (!sessaoAtiva || !crt) return pararRelogios();
+    crt.textContent = fmtDurCurta(Date.now() - sessaoAtiva.inicioMs);
     if (timerDescanso) {
       const restS = Math.ceil((timerDescanso.fimMs - Date.now()) / 1000);
       const tv = $('#tr-timer-val');
@@ -834,7 +875,7 @@ function ligarEventosSessao() {
     }
     if (si > 0) ser[campo === 'kg' ? '_editKg' : '_editReps'] = true;
     propagarParaProximasSeries(ex, ei, si, campo, ser[campo]);
-    gravarAtivo(sessaoAtiva);
+    gravarAtivo(sessaoAtiva, { tocarAtividade: true });
     atualizarTotaisTopo();
   };
 
@@ -857,7 +898,7 @@ function ligarEventosSessao() {
       ser[campo] = novo;
       if (si > 0) ser[campo === 'kg' ? '_editKg' : '_editReps'] = true;
       propagarParaProximasSeries(ex, ei, si, campo, novo);
-      gravarAtivo(sessaoAtiva);
+      gravarAtivo(sessaoAtiva, { tocarAtividade: true });
       const inp = telaEl.querySelector(`[data-campo="${campo}:${ei}:${si}"]`);
       if (inp) inp.value = campo === 'kg' ? fmtKg(novo) : String(novo);
       atualizarTotaisTopo();
@@ -871,7 +912,7 @@ function ligarEventosSessao() {
       const opcoes = [180, 120, 90, 60, 0];
       const base = ex.descansoS ?? cfgTreino().cicloPadraoS ?? 180;
       ex.descansoS = opcoes[(opcoes.indexOf(base) + 1) % opcoes.length];
-      gravarAtivo(sessaoAtiva);
+      gravarAtivo(sessaoAtiva, { tocarAtividade: true });
       return desenharSessao();
     }
     const chk = e.target.closest('[data-chk]');
@@ -882,6 +923,8 @@ function ligarEventosSessao() {
       if (!ser) return;
       ser.feita = !ser.feita;
       let novoPr = false;
+      if (ser.feita) ser.feitaEm = Date.now();
+      else delete ser.feitaEm;
       if (ser.feita && ser.tipo !== 'aquec') {
         const kg = Number(ser.kg) || 0;
         const reps = Number(ser.reps) || 0;
@@ -898,7 +941,7 @@ function ligarEventosSessao() {
       } else {
         ser.pr = false;
       }
-      gravarAtivo(sessaoAtiva);
+      gravarAtivo(sessaoAtiva, { tocarAtividade: true });
       vibrar(novoPr ? [20, 40, 20] : 12);
       if (novoPr) aviso('Novo recorde pessoal!');
       return desenharSessao();
@@ -909,7 +952,7 @@ function ligarEventosSessao() {
       const ser = sessaoAtiva.exercicios[ei]?.series[si];
       if (!ser) return;
       ser.tipo = TIPOS_SERIE[(TIPOS_SERIE.indexOf(ser.tipo) + 1) % TIPOS_SERIE.length];
-      gravarAtivo(sessaoAtiva);
+      gravarAtivo(sessaoAtiva, { tocarAtividade: true });
       return desenharSessao();
     }
     const addS = e.target.closest('[data-add-ser]');
@@ -917,7 +960,7 @@ function ligarEventosSessao() {
       const ex = sessaoAtiva.exercicios[Number(addS.dataset.addSer)];
       const ult = ex.series.at(-1) || { tipo: 'trabalho', kg: 0, reps: 10, rir: '' };
       ex.series.push({ tipo: 'trabalho', kg: ult.kg, reps: ult.reps, rir: '', feita: false });
-      gravarAtivo(sessaoAtiva);
+      gravarAtivo(sessaoAtiva, { tocarAtividade: true });
       return desenharSessao();
     }
     const ntBtn = e.target.closest('[data-nota-ex]');
@@ -961,13 +1004,13 @@ function ligarEventosSessao() {
       const ex = sessaoAtiva.exercicios[ei];
       if (ex?.series[si]) {
         const [removida] = ex.series.splice(si, 1);
-        gravarAtivo(sessaoAtiva);
+        gravarAtivo(sessaoAtiva, { tocarAtividade: true });
         desenharSessao();
         aviso('Série excluída', {
           acao: () => {
             if (!sessaoAtiva?.exercicios[ei]) return;
             sessaoAtiva.exercicios[ei].series.splice(si, 0, removida);
-            gravarAtivo(sessaoAtiva);
+            gravarAtivo(sessaoAtiva, { tocarAtividade: true });
             desenharSessao();
           },
         });
@@ -1010,35 +1053,98 @@ function ligarEventosSessao() {
   telaEl.onpointercancel = () => finalizarDrag(true);
 }
 
-async function finalizarSessao() {
+function folhaEditarInicioSessao() {
+  if (!sessaoAtiva) return;
+  const p = abrirFolha('Horário de início', `
+    <p class="mudo" style="margin-top:0">Ajuste quando você começou este treino.</p>
+    <div class="tr-campo-linha"><label for="ei-ini">Início</label><input id="ei-ini" type="datetime-local" value="${paraDatetimeLocal(sessaoAtiva.inicioMs)}"></div>
+    <p class="erro" id="ei-erro"></p>
+    <button type="button" class="tr-btn-largo forte" data-salvar-ini>Salvar início</button>`);
+  $('[data-salvar-ini]', p).onclick = () => {
+    const novoIni = deDatetimeLocal($('#ei-ini', p).value);
+    if (!Number.isFinite(novoIni)) { $('#ei-erro', p).textContent = 'Informe uma data e hora válidas.'; return; }
+    if (novoIni > Date.now()) { $('#ei-erro', p).textContent = 'O início não pode estar no futuro.'; return; }
+    sessaoAtiva.inicioMs = novoIni;
+    sessaoAtiva.data = chaveData(new Date(novoIni));
+    gravarAtivo(sessaoAtiva, { tocarAtividade: true });
+    fecharFolha();
+    desenharSessao();
+    aviso(`Início atualizado para ${fmtHoraHHMM(novoIni)}.`);
+  };
+}
+
+async function finalizarSessao({ fimSugeridoMs = null } = {}) {
   const { seriesEfetivas } = volumeSessao(sessaoAtiva);
   if (!seriesEfetivas) {
     aviso('Conclua pelo menos uma série antes de finalizar.');
     return;
   }
-  const final = {
-    ...sessaoAtiva,
-    fimMs: Date.now(),
-    exercicios: sessaoAtiva.exercicios
-      .map((e) => ({ ...e, series: e.series.filter((s) => s.feita).map(({ _editKg, _editReps, ...s }) => s) }))
-      .filter((e) => e.series.length > 0),
-  };
-  const res = resumoSessao(final, sessoesCache, catalogoAtual());
-  await db.put('workouts', final.id, final);
-  try {
-    const dt = final.data || chaveData();
-    const d = await lerDia(dt);
-    const tags = new Set(d.tags || []);
-    if (!tags.has('treino')) {
-      tags.add('treino');
-      await gravarDia({ ...d, tags: [...tags] });
+  const sug = calcularFimSugerido(sessaoAtiva, Date.now());
+  const fimPadrao = fimSugeridoMs && Number.isFinite(fimSugeridoMs) && fimSugeridoMs > sessaoAtiva.inicioMs
+    ? fimSugeridoMs
+    : sug.fimMs;
+  const mostrarAvisoEsquecido = sug.esquecido || (fimSugeridoMs && fimSugeridoMs < Date.now() - 5 * 60000);
+
+  const p = abrirFolha('Concluir treino', `
+    ${mostrarAvisoEsquecido ? `<p class="nota" style="margin:0 0 10px">${ic('clock', 'p')} Parece que você terminou às <b>${fmtHoraHHMM(fimPadrao)}</b>. Confira ou ajuste os horários abaixo.</p>` : ''}
+    <div class="tr-campo-linha"><label for="cf-ini">Início</label><input id="cf-ini" type="datetime-local" value="${paraDatetimeLocal(sessaoAtiva.inicioMs)}"></div>
+    <div class="tr-campo-linha"><label for="cf-fim">Fim</label><input id="cf-fim" type="datetime-local" value="${paraDatetimeLocal(fimPadrao)}"></div>
+    <p class="mudo" id="cf-dur" style="margin:4px 0 6px"></p>
+    <p class="erro" id="cf-erro" style="margin:0 0 8px"></p>
+    <button type="button" class="tr-btn-largo forte" data-confirmar-fim>Concluir</button>`);
+
+  const atualizarDur = () => {
+    const ini = deDatetimeLocal($('#cf-ini', p).value);
+    const fim = deDatetimeLocal($('#cf-fim', p).value);
+    const durEl = $('#cf-dur', p);
+    const errEl = $('#cf-erro', p);
+    const btn = $('[data-confirmar-fim]', p);
+    if (!Number.isFinite(ini) || !Number.isFinite(fim)) {
+      durEl.textContent = ''; errEl.textContent = 'Informe datas e horas válidas.'; btn.disabled = true; return null;
     }
-  } catch (e) { console.warn('Não foi possível marcar dia de treino no diário', e); }
-  timerDescanso = null;
-  gravarAtivo(null);
-  await carregarDados();
-  desenharHome();
-  folhaResumoSessao(final, res);
+    if (fim <= ini) {
+      durEl.textContent = ''; errEl.textContent = 'O fim precisa ser depois do início.'; btn.disabled = true; return null;
+    }
+    const ms = fim - ini;
+    durEl.innerHTML = `Duração: <b>${fmtDuracaoHumana(ms)}</b>`;
+    errEl.textContent = ms > 4 * 3600000 ? 'Atenção: duração acima de 4 horas — confira os horários.' : '';
+    btn.disabled = false;
+    return { ini, fim };
+  };
+  $('#cf-ini', p).oninput = atualizarDur;
+  $('#cf-fim', p).oninput = atualizarDur;
+  atualizarDur();
+
+  $('[data-confirmar-fim]', p).onclick = async () => {
+    const vals = atualizarDur();
+    if (!vals) return;
+    const final = {
+      ...sessaoAtiva,
+      data: chaveData(new Date(vals.ini)),
+      inicioMs: vals.ini,
+      fimMs: vals.fim,
+      exercicios: sessaoAtiva.exercicios
+        .map((e) => ({ ...e, series: e.series.filter((s) => s.feita).map(({ _editKg, _editReps, ...s }) => s) }))
+        .filter((e) => e.series.length > 0),
+    };
+    const res = resumoSessao(final, sessoesCache, catalogoAtual());
+    await db.put('workouts', final.id, final);
+    try {
+      const dt = final.data || chaveData();
+      const d = await lerDia(dt);
+      const tags = new Set(d.tags || []);
+      if (!tags.has('treino')) {
+        tags.add('treino');
+        await gravarDia({ ...d, tags: [...tags] });
+      }
+    } catch (e) { console.warn('Não foi possível marcar dia de treino no diário', e); }
+    timerDescanso = null;
+    gravarAtivo(null);
+    fecharFolha();
+    await carregarDados(true);
+    desenharHome();
+    folhaResumoSessao(final, res);
+  };
 }
 
 // ---------- Folhas Hevy (Distribuição muscular, Menu do exercício, Detalhe 3 abas) ----------
@@ -1654,7 +1760,7 @@ function folhaEquipamentos() {
         ...cfgTreino(),
         modalidade: modSel,
         qtdHalteres: modSel === 'halteres_corpo' ? qtdHalteres : 2,
-        maxHalterKg: selecionados.has('halteres') ? 24 : null,
+        maxHalterKg: modSel === 'academia_completa' ? null : (selecionados.has('halteres') ? (cfgTreino().maxHalterKg ?? null) : null),
       };
       await salvarConfig();
       fecharFolha();
@@ -1728,12 +1834,12 @@ function folhaSeletorExercicio({ modo = 'sessao', aoEscolher = null } = {}) {
     if (!def) return;
     if (aoEscolher) { fecharFolha(); aoEscolher(def); return; }
     if (modo === 'ver') return folhaDetalheExercicio(def.id);
-    const sug = sugerirProximaCarga(def.id, sessoesCache, def.faixaReps);
+    const sug = sugerirProximaCarga(def.id, sessoesCache, def.faixaReps, { equipamentos: def.equipamentos || [], maxHalterKg: equipOptsUsuario().maxHalterKg });
     sessaoAtiva.exercicios.push({
       id: def.id, nome: def.nome, faixaReps: def.faixaReps, descansoS: def.descansoS || 90,
       series: [{ tipo: 'trabalho', kg: sug?.kg ?? 0, reps: sug?.reps ?? def.faixaReps[0], rir: '', feita: false }],
     });
-    gravarAtivo(sessaoAtiva);
+    gravarAtivo(sessaoAtiva, { tocarAtividade: true });
     fecharFolha();
     desenharSessao();
   };
@@ -1822,8 +1928,10 @@ function folhaDetalheSessao(id) {
   const v = volumeSessao(s);
   const cat = catalogoAtual();
   const nomeSes = limparTextoCorrompido(s.nome || 'Treino') || 'Treino';
+  const durTxt = s.inicioMs && s.fimMs && s.fimMs > s.inicioMs ? ` · ${fmtDuracaoHumana(s.fimMs - s.inicioMs)}` : '';
+  const horTxt = s.inicioMs && s.fimMs ? ` (${fmtHoraHHMM(s.inicioMs)}–${fmtHoraHHMM(s.fimMs)})` : '';
   const p = abrirFolha(nomeSes, `
-    <p class="mudo" style="margin-top:0">${fmtData(s.data)} · ${v.seriesEfetivas} séries · ${fmtNum(v.volumeKg)} kg</p>
+    <p class="mudo" style="margin-top:0">${fmtData(s.data)}${durTxt}${horTxt} · ${v.seriesEfetivas} séries · ${fmtNum(v.volumeKg)} kg</p>
     <div class="tr-grupo" style="margin-bottom:14px">
       ${(s.exercicios || []).map((ex) => {
         const def = buscarExercicio(ex.id, cat);
@@ -1835,7 +1943,9 @@ function folhaDetalheSessao(id) {
       }).join('')}
     </div>
     <button type="button" class="tr-btn-largo forte" style="margin-bottom:8px" data-repetir>${ic('rotate-ccw', 'p')} Repetir este treino</button>
+    <button type="button" class="tr-btn-largo" style="margin-bottom:8px" data-editar-horario>${ic('clock', 'p')} Editar horário</button>
     <button type="button" class="tr-btn-largo perigo" data-apagar-ses>Excluir do histórico</button>`);
+  $('[data-editar-horario]', p).onclick = () => folhaEditarHorarioSessaoSalva(s);
   $('[data-repetir]', p).onclick = () => {
     fecharFolha();
     iniciarSessao({
@@ -1849,10 +1959,47 @@ function folhaDetalheSessao(id) {
   };
   $('[data-apagar-ses]', p).onclick = async () => {
     await db.del('workouts', s.id);
-    await carregarDados();
+    await carregarDados(true);
     fecharFolha();
     desenharHome();
-    aviso('Treino excluído', { acao: async () => { await db.put('workouts', s.id, s); await carregarDados(); desenharHome(); } });
+    aviso('Treino excluído', { acao: async () => { await db.put('workouts', s.id, s); await carregarDados(true); desenharHome(); } });
+  };
+}
+
+function folhaEditarHorarioSessaoSalva(s) {
+  const iniBase = Number(s.inicioMs) || Date.now();
+  const fimBase = Number(s.fimMs) || (iniBase + 45 * 60000);
+  const p = abrirFolha('Editar horário', `
+    <div class="tr-campo-linha"><label for="eh-ini">Início</label><input id="eh-ini" type="datetime-local" value="${paraDatetimeLocal(iniBase)}"></div>
+    <div class="tr-campo-linha"><label for="eh-fim">Fim</label><input id="eh-fim" type="datetime-local" value="${paraDatetimeLocal(fimBase)}"></div>
+    <p class="mudo" id="eh-dur" style="margin:4px 0 6px"></p>
+    <p class="erro" id="eh-erro" style="margin:0 0 8px"></p>
+    <button type="button" class="tr-btn-largo forte" data-salvar-eh>Salvar horário</button>`);
+  const validar = () => {
+    const ini = deDatetimeLocal($('#eh-ini', p).value);
+    const fim = deDatetimeLocal($('#eh-fim', p).value);
+    const durEl = $('#eh-dur', p), errEl = $('#eh-erro', p), btn = $('[data-salvar-eh]', p);
+    if (!Number.isFinite(ini) || !Number.isFinite(fim) || fim <= ini) {
+      durEl.textContent = ''; errEl.textContent = 'O fim precisa ser depois do início.'; btn.disabled = true; return null;
+    }
+    const ms = fim - ini;
+    durEl.innerHTML = `Duração: <b>${fmtDuracaoHumana(ms)}</b>`;
+    errEl.textContent = ms > 4 * 3600000 ? 'Atenção: duração acima de 4 horas.' : '';
+    btn.disabled = false;
+    return { ini, fim };
+  };
+  $('#eh-ini', p).oninput = validar;
+  $('#eh-fim', p).oninput = validar;
+  validar();
+  $('[data-salvar-eh]', p).onclick = async () => {
+    const vals = validar();
+    if (!vals) return;
+    const atualizado = { ...s, data: chaveData(new Date(vals.ini)), inicioMs: vals.ini, fimMs: vals.fim };
+    await db.put('workouts', atualizado.id, atualizado);
+    await carregarDados(true);
+    desenharHome();
+    folhaDetalheSessao(atualizado.id);
+    aviso('Horário do treino atualizado.');
   };
 }
 
@@ -1963,7 +2110,7 @@ function folhaNotaExercicio(exId) {
     await salvarConfig();
     fecharFolha();
     aviso('Nota atualizada.');
-    if (sessaoAtiva && $('#tr-crono')) desenharSessao();
+    if (sessaoAtiva && $('#tr-crono-topo')) desenharSessao();
   };
 }
 
@@ -2006,6 +2153,6 @@ function folhaFeedbackRP(exId) {
     await salvarConfig();
     fecharFolha();
     aviso(`Feedback RP salvo (${av.deltaSeries > 0 ? '+1 série' : av.deltaSeries < 0 ? '−1 série' : 'manter'}).`);
-    if (sessaoAtiva && $('#tr-crono')) desenharSessao();
+    if (sessaoAtiva && $('#tr-crono-topo')) desenharSessao();
   };
 }

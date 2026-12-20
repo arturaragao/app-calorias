@@ -167,8 +167,8 @@ export async function renderEspecialista(container, { papel = 'personal', aoInic
       </div>
 
       ${!motor ? `<div class="esp-aviso">
-        <p style="margin:0 0 8px"><b>Configure a IA em 1 minuto:</b> cadastre sua chave gratuita do Gemini ou ligue a Ponte Privada (Antigravity/Helium) em Ajustes.</p>
-        <a class="btn peq prim" href="#config">Ir para Ajustes</a>
+        <p style="margin:0 0 8px"><b>Configure a IA em 1 minuto:</b> cadastre sua chave gratuita do Gemini ou ligue a Ponte Privada (Antigravity/Helium) em Configurações.</p>
+        <a class="btn peq prim" href="#config">Ir para Configurações</a>
       </div>` : ''}
 
       <div class="esp-chat" id="esp-chat" role="log" aria-live="polite">
@@ -226,7 +226,7 @@ export async function renderEspecialista(container, { papel = 'personal', aoInic
   const enviar = async (pergunta) => {
     if (carregando || !pergunta) return;
     if (!motor) {
-      aviso('Configure sua chave Gemini ou Ponte Privada em Ajustes primeiro.');
+      aviso('Configure sua chave Gemini ou Ponte Privada em Configurações primeiro.');
       return;
     }
     carregando = true;

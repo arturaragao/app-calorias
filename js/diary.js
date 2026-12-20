@@ -20,6 +20,11 @@ export const ETIQUETAS = [
   ['doente', 'Doente', 'thermometer'], ['viagem', 'Viagem', 'plane'], ['sono', 'Dormiu mal', 'bed'], ['plantao', 'Plantão', 'hospital'],
 ];
 export const ehTreino = (dia) => !!dia?.tags?.includes('treino');
+export const diaTeveTreino = (dia, data, workouts = []) => ehTreino(dia)
+  || (Array.isArray(workouts) && workouts.some((x) => {
+    const w = Array.isArray(x) ? x[1] : x;
+    return w && w.data === data;
+  }));
 export const temAnotacao = (dia) => !!(dia?.tags?.length || dia?.nota);
 
 export function diaVazio(data) {

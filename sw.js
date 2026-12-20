@@ -1,6 +1,12 @@
 // sw.js — cache versionado leve (offline). Ao mudar arquivos, incremente VERSAO.
-const VERSAO = 'v43';   // manter igual a js/versao.js
+const VERSAO = 'v44';   // manter igual a js/versao.js
 const CACHE = `calorias-${VERSAO}`;
+const CACHE_DADOS = 'calorias-dados-v1';
+const ARQUIVOS_DADOS = new Set(['foods.json', 'porcoes.json']);
+const ehArquivoDados = (u) => {
+  const limpo = String(u || '').split('?')[0].replace(/^\.\//, '');
+  return ARQUIVOS_DADOS.has(limpo) || limpo.endsWith('/foods.json') || limpo.endsWith('/porcoes.json');
+};
 const ARQUIVOS = [
   './', 'index.html', 'css/app.css', 'css/treino.css', 'css/nutri.css', 'manifest.webmanifest', 'foods.json', 'porcoes.json',
   'js/app.js', 'js/auth.js', 'js/worker-cli.js', 'js/db.js', 'js/diary.js', 'js/foods.js', 'js/goals.js', 'js/state.js', 'js/ui.js', 'js/utils.js',
@@ -45,22 +51,24 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((ks) => Promise.all(ks.filter((k) => k.startsWith('calorias-') && k !== CACHE).map((k) => caches.delete(k))))
+      .then((ks) => Promise.all(ks.filter((k) => k.startsWith('calorias-') && k !== CACHE && k !== CACHE_DADOS).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
 
 async function aquecerCache() {
   const c = await caches.open(CACHE);
+  const cDados = await caches.open(CACHE_DADOS);
   const faltam = [];
   for (const u of ARQUIVOS) {
-    if (!(await c.match(u, { ignoreSearch: true }))) faltam.push(u);
+    const dest = ehArquivoDados(u) ? cDados : c;
+    if (!(await dest.match(u, { ignoreSearch: true }))) faltam.push(u);
   }
   for (let i = 0; i < faltam.length; i += 3) {
     await Promise.allSettled(faltam.slice(i, i + 3).map(async (u) => {
       try {
         const r = await fetch(u);
-        if (r && r.ok) await c.put(u, r);
+        if (r && r.ok) await (ehArquivoDados(u) ? cDados : c).put(u, r);
       } catch {}
     }));
     await new Promise((r) => setTimeout(r, 150));
@@ -93,17 +101,33 @@ self.addEventListener('fetch', (e) => {
   }
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   // Respostas opacas cross-origin (ex.: repcountapp.com) sofrem padding de ~7 MB cada no Chromium e inflam o armazenamento.
-  // Cache-first apenas para arquivos da própria origem (caches antigos, incluindo calorias-midia-v1, são limpos no activate).
+  // Cache-first apenas para arquivos da própria origem; dados (foods.json/porcoes.json) ficam em CACHE_DADOS persistente.
+  const nomeCache = ehArquivoDados(url.pathname) ? CACHE_DADOS : CACHE;
   e.respondWith(
     caches.match(e.request, { ignoreSearch: true }).then((r) => {
       if (r) return r;
       return fetch(e.request).then((resp) => {
         if (resp && resp.ok) {
           const copia = resp.clone();
-          caches.open(CACHE).then((c) => c.put(e.request, copia)).catch(() => {});
+          caches.open(nomeCache).then((c) => c.put(e.request, copia)).catch(() => {});
         }
         return resp;
       }).catch(() => (e.request.mode === 'navigate' ? caches.match('index.html') : Response.error()));
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const destino = e.notification.data?.url || './#treino';
+  e.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((lista) => {
+      const cliente = lista.find((c) => c.url.includes(self.location.origin));
+      if (cliente) {
+        cliente.focus?.();
+        return cliente.navigate?.(destino).catch(() => {});
+      }
+      return self.clients.openWindow?.(destino);
     })
   );
 });

@@ -7,7 +7,7 @@ import { totalAgua, AGUA_PADRAO } from './reg-agua.js';
 import { aplicarLayout, botaoOrganizar } from '../layout.js';
 import { metaDoDia } from '../goals.js';
 import { totalDia, totalRefeicao, refeicoesDoDia, removerItem, alterarQuantidade, substituirItem,
-  criarItemRapido, adicionarItem, copiarPara, criarItem, lancarSalva, ETIQUETAS, ehTreino, alvoProteinaRefeicao, linhaDoTempo, confirmarPlanejado } from '../diary.js';
+  criarItemRapido, adicionarItem, copiarPara, criarItem, lancarSalva, ETIQUETAS, ehTreino, diaTeveTreino, alvoProteinaRefeicao, linhaDoTempo, confirmarPlanejado } from '../diary.js';
 import { avisoKcalMacros, registrarRecente } from '../custom.js';
 import { diasSemBackup } from '../backup.js';
 import { contagemDoDia } from '../photos.js';
@@ -213,8 +213,8 @@ async function desenhar() {
   ]);
   if (seqNav && tela.dataset.navSeq !== seqNav) return;
   dia = diaLido;
-  treinouNoDia = workouts.some(([, w]) => w && w.data === estado.dataAtual);
-  meta = metaDoDia(estado.metas, estado.dataAtual, peso, { treino: ehTreino(dia) || treinouNoDia });
+  treinouNoDia = diaTeveTreino(dia, estado.dataAtual, workouts);
+  meta = metaDoDia(estado.metas, estado.dataAtual, peso, { treino: treinouNoDia });
   alvoProtRef = alvoProteinaRefeicao(peso);
   fotosCont = fotosLidas;
   const tot = totalDia(dia);

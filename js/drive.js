@@ -71,7 +71,7 @@ export async function obterToken({ interativo = false, consentir = false } = {})
   }
   if (!interativo) return null;
   const id = clientId();
-  if (!id) throw new Error('Falta o ID do cliente do Google (Ajustes › Backup no Google Drive).');
+  if (!id) throw new Error('Falta o ID do cliente do Google (Configurações › Backup no Google Drive).');
   await carregarGIS();
   const hintEmail = lerSessaoAuth()?.email || '';
   return new Promise((ok, erro) => {
@@ -222,8 +222,10 @@ export function enviarBackup(token) {
 /** Agenda envio automático ~1,5 s após qualquer alteração local (debounce). */
 export function agendarPush(delayMs = 1500) {
   clearTimeout(timerPush);
+  if (!estadoDrive().auto) { notificarStatus(); return; }
   notificarStatus();
   timerPush = setTimeout(async () => {
+    if (!estadoDrive().auto) return;
     const token = tokenValido();
     if (!token || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
       notificarStatus();

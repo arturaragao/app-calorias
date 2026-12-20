@@ -53,7 +53,7 @@ export async function compartilharRelatorio(r) {
   if (r.melhor) linha(`Mais perto da meta: ${fmtData(r.melhor.data).slice(0, 5)} · ${fmtKcal(r.melhor.tot.kcal)} kcal`, 1040);
   if (r.pior) linha(`Mais longe: ${fmtData(r.pior.data).slice(0, 5)} · ${fmtKcal(r.pior.tot.kcal)} kcal (${sinal(r.pior.tot.kcal - r.pior.meta.kcal, fmtKcal)})`, 1100);
   linha(`Fibra ${fmtNum(Math.round(m.consumo.fibra))} g/dia · Sódio ${fmtNum(Math.round(m.consumo.sodio_mg))} mg/dia`, 1160);
-  texto('Calorias e Macros', W - 72, H - 50, { peso: 600, tam: 30, c: C.acento, al: 'right' });
+  texto('Dieta', W - 72, H - 50, { peso: 600, tam: 30, c: C.acento, al: 'right' });
 
   const blob = await new Promise((ok, erro) => cv.toBlob((b) => (b ? ok(b) : erro(new Error('falha no canvas'))), 'image/png'));
   const nome = `semana-${r.inicio}.png`;

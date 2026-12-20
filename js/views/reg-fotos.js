@@ -129,7 +129,7 @@ export async function render(el) {
     }
     if (e.target.closest('[data-avaliar-ia]')) {
       const motor = await motorIA({ comImagem: true, preferirPrivada: true });
-      if (!motor) return aviso('Configure a Ponte Privada (PC) ou uma chave do Gemini em Ajustes › IA.');
+      if (!motor) return aviso('Configure a Ponte Privada (PC) ou uma chave do Gemini em Configurações › IA.');
       let permitirExterno = false;
       if (motor === 'gemini') {
         const ok = await confirmar(

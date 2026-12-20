@@ -1,14 +1,15 @@
 // app.js — inicialização, roteamento por hash, tema e service worker.
 
-import { iniciarDB } from './db.js';
+import { iniciarDB, db } from './db.js';
 import { estado, carregarEstado } from './state.js';
-import { $, $$, aviso, fecharFolha, esqueleto } from './ui.js';
+import { $, $$, aviso, abrirFolha, fecharFolha, esqueleto, esc } from './ui.js';
 import { chaveData } from './utils.js';
 import { clientId, agendarPush, puxarSeMaisNovo, sincronizarAgora, statusSync, horaUltimoSync, renovarNoClique } from './drive.js';
 import { carregarBase } from './foods.js';
 import { exigeLogin, lerSessaoAuth, renderTelaLogin } from './auth.js';
 import { aplicarCores } from './cores.js';
 import { folhaOrganizar } from './layout.js';
+import { calcularFimSugerido, corrigirDuracaoDataAlvo, CHAVE_FIX_DURACAO_2026_12_19 } from './treino.js';
 
 const ROTAS = {
   diario: () => import('./views/diario.js'),
@@ -104,7 +105,7 @@ export async function navegar() {
     pronta = true; if (tEsq) clearTimeout(tEsq);
     if (minha !== navSeq) return;
     console.error(e);
-    tela.innerHTML = `<div class="card"><p>Erro ao abrir a tela.</p><p class="mudo">${String(e.message || e)}</p></div>`;
+    tela.innerHTML = `<div class="card"><p>Erro ao abrir a tela.</p><p class="mudo">${esc(String(e.message || e))}</p></div>`;
   }
 }
 
@@ -247,17 +248,89 @@ function aquecerAppEmOcioso() {
   }, 10000);
 }
 
+const lerTreinoAtivoLS = () => { try { return JSON.parse(localStorage.getItem('treinoAtivo') || 'null'); } catch { return null; } };
+const fmtHHMM = (ms) => {
+  const d = new Date(Number(ms) || Date.now());
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+let ultimoAvisoEsquecidoId = '';
+
+function atualizarIndicadorTreino() {
+  const ativo = lerTreinoAtivoLS();
+  const tem = !!ativo;
+  const dot = $('#nav-dot-treino');
+  if (dot) dot.hidden = !tem;
+  document.title = tem ? '• Treino em andamento' : 'Dieta';
+}
+
+function verificarTreinoEsquecido() {
+  const ativo = lerTreinoAtivoLS();
+  if (!ativo) return;
+  const sug = calcularFimSugerido(ativo, Date.now());
+  if (!sug.esquecido) return;
+  if (!$('#folha')?.hidden) return;
+  const chaveAviso = `${ativo.id}:${sug.ultimaAtividadeMs}`;
+  if (ultimoAvisoEsquecidoId === chaveAviso) return;
+  ultimoAvisoEsquecidoId = chaveAviso;
+  const hora = fmtHHMM(sug.fimMs);
+  const p = abrirFolha('Você terminou o treino?', `
+    <p class="mudo" style="margin-top:0">O treino <b>${esc(ativo.nome || 'Treino')}</b> está aberto há mais de 30 minutos sem atividade.</p>
+    <button type="button" class="tr-btn-largo forte" style="margin-bottom:8px" data-esquecido-concluir>Concluir (terminou às ${hora})</button>
+    <button type="button" class="tr-btn-largo" data-esquecido-continuar>Continuar treino</button>`);
+  $('[data-esquecido-concluir]', p).onclick = () => {
+    fecharFolha();
+    location.hash = `#treino?concluir=1&fim=${sug.fimMs}`;
+  };
+  $('[data-esquecido-continuar]', p).onclick = () => {
+    fecharFolha();
+    if (!location.hash.startsWith('#treino')) location.hash = '#treino';
+  };
+}
+
+function notificarTreinoEsquecidoSePermitido() {
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+  const ativo = lerTreinoAtivoLS();
+  if (!ativo) return;
+  const sug = calcularFimSugerido(ativo, Date.now());
+  if (!sug.esquecido) return;
+  const hora = fmtHHMM(sug.fimMs);
+  navigator.serviceWorker?.ready?.then((reg) => reg.showNotification('Você terminou o treino?', {
+    body: `${ativo.nome || 'Treino'} sem atividade há mais de 30 min. Toque para concluir (≈${hora}).`,
+    tag: 'treino-esquecido',
+    icon: 'icons/icon-192.png',
+    badge: 'icons/icon-192.png',
+    data: { url: `./#treino?concluir=1&fim=${sug.fimMs}` },
+  })).catch(() => {});
+}
+
+async function aplicarFixDuracao20261219() {
+  try {
+    const ja = await db.get('kv', CHAVE_FIX_DURACAO_2026_12_19);
+    if (ja) return;
+    const ws = await db.getAll('workouts');
+    const corrigidos = corrigirDuracaoDataAlvo(ws, '2026-12-19');
+    for (const w of corrigidos) {
+      await db.put('workouts', w.id, w);
+    }
+    await db.put('kv', CHAVE_FIX_DURACAO_2026_12_19, { em: Date.now(), corrigidos: corrigidos.length });
+  } catch (e) { console.warn('fix-duracao-2026-12-19', e); }
+}
+
 async function iniciarAppPosAuth() {
   window.removeEventListener('hashchange', navegar);
   window.addEventListener('hashchange', navegar);
+  await aplicarFixDuracao20261219();
   await navegar();
   registrarSW();
   atualizarIndicadorSync();
+  atualizarIndicadorTreino();
+  setTimeout(verificarTreinoEsquecido, 400);
 
   if (!syncListenersLigados) {
     syncListenersLigados = true;
     window.addEventListener('dieta-mudou', () => agendarPush());
     window.addEventListener('dieta-sync-status', atualizarIndicadorSync);
+    window.addEventListener('dieta-treino-ativo', atualizarIndicadorTreino);
     window.addEventListener('focus', () => puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto }).catch(() => {}));
     window.addEventListener('online', () => {
       atualizarIndicadorSync();
@@ -266,8 +339,11 @@ async function iniciarAppPosAuth() {
     window.addEventListener('offline', atualizarIndicadorSync);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
+        atualizarIndicadorTreino();
+        verificarTreinoEsquecido();
         puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto }).catch(() => {});
       } else {
+        notificarTreinoEsquecidoSePermitido();
         puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto, forcar: true }).catch(() => {});
       }
     });
@@ -299,7 +375,7 @@ async function iniciarAppPosAuth() {
   setTimeout(() => puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto, forcar: true }).catch(() => {}), 1800);
   // Aquecimento em segundo plano (SW + módulos + base TACO) para deixar toda troca de aba instantânea
   aquecerAppEmOcioso();
-  // cópia automática local do dia (Ajustes › Cópias automáticas), quando o celular estiver ocioso
+  // cópia automática local do dia (Configurações › Cópias automáticas), quando o celular estiver ocioso
   (window.requestIdleCallback || ((f) => setTimeout(f, 4000)))(() => import('./instantaneos.js')
     .then((m) => m.talvezCopiaDoDia({ temDados: !!estado.perfil })).catch((e) => console.warn('cópia do dia', e)));
 }

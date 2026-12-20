@@ -13,13 +13,53 @@ const MODELOS_PERMITIDOS = new Set([
   'gemini-3-flash-preview',
 ]);
 const SESSAO_DIAS = 90;
+export const MAX_CORPO_GEMINI_BYTES = 8 * 1024 * 1024;
+export const CHAVES_GEMINI_PERMITIDAS = new Set(['contents', 'generationConfig', 'systemInstruction']);
+const COTA_PADRAO_DIA = 400;
+const COTA_TTL_SEG = 2 * 86400;
 const enc = new TextEncoder();
 
-function origemPermitida(origin) {
-  if (!origin) return ORIGENS_PERMITIDAS[0];
+export function origemPermitida(origin) {
+  if (!origin) return '';
   if (ORIGENS_PERMITIDAS.includes(origin)) return origin;
   if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return origin;
   return '';
+}
+
+export function validarPayloadGemini(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return { ok: false, erro: 'Payload inválido.' };
+  }
+  const chaves = Object.keys(payload);
+  if (!chaves.length) return { ok: false, erro: 'Payload vazio.' };
+  for (const k of chaves) {
+    if (!CHAVES_GEMINI_PERMITIDAS.has(k)) {
+      return { ok: false, erro: `Chave não permitida no payload: ${k}.` };
+    }
+  }
+  if (!Array.isArray(payload.contents) || !payload.contents.length) {
+    return { ok: false, erro: 'Campo contents obrigatório.' };
+  }
+  return { ok: true };
+}
+
+export function chaveCotaDiaria(email, agora = new Date()) {
+  const dt = agora instanceof Date ? agora : new Date(agora);
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  return `cota:${String(email || '').trim().toLowerCase()}:${y}-${m}-${d}`;
+}
+
+export async function consumirCotaDiaria(kv, email, limite = COTA_PADRAO_DIA, agora = new Date()) {
+  const lim = Math.max(1, Number(limite) || COTA_PADRAO_DIA);
+  if (!kv) return { ok: true, usado: 0, limite: lim };
+  const chave = chaveCotaDiaria(email, agora);
+  const atual = Number(await kv.get(chave)) || 0;
+  if (atual >= lim) return { ok: false, usado: atual, limite: lim };
+  const proximo = atual + 1;
+  await kv.put(chave, String(proximo), { expirationTtl: COTA_TTL_SEG });
+  return { ok: true, usado: proximo, limite: lim };
 }
 
 function corsHeaders(request) {
@@ -101,11 +141,23 @@ async function validarGoogleToken({ idToken, accessToken }, env) {
     info = await r.json();
     if (env.GOOGLE_CLIENT_ID && info.aud && info.aud !== env.GOOGLE_CLIENT_ID) return null;
   } else if (accessToken) {
-    const r = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
-    if (!r.ok) return null;
-    info = await r.json();
+    const rt = await fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(accessToken)}`);
+    if (!rt.ok) return null;
+    const tinfo = await rt.json();
+    if (env.GOOGLE_CLIENT_ID) {
+      const clienteOk = tinfo.aud === env.GOOGLE_CLIENT_ID || tinfo.azp === env.GOOGLE_CLIENT_ID;
+      if (!clienteOk) return null;
+    }
+    info = tinfo;
+    if (!info.email || !info.name) {
+      const r = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (r.ok) {
+        const ui = await r.json();
+        info = { ...tinfo, ...ui };
+      }
+    }
   } else {
     return null;
   }
@@ -187,9 +239,18 @@ export default {
       const ses = await exigirSessao(request, env);
       if (!ses) return json({ erro: 'Sessão inválida.' }, 401, request);
       if (!env.GEMINI_API_KEY) return json({ erro: 'Chave GEMINI_API_KEY não configurada no servidor.' }, 503, request);
-      const { modelo = 'gemini-2.5-flash', payload } = await request.json().catch(() => ({}));
+      const cl = Number(request.headers.get('content-length') || 0);
+      if (cl > MAX_CORPO_GEMINI_BYTES) return json({ erro: 'Corpo da requisição excede 8 MB.' }, 413, request);
+      const bruto = await request.text();
+      if (enc.encode(bruto).byteLength > MAX_CORPO_GEMINI_BYTES) return json({ erro: 'Corpo da requisição excede 8 MB.' }, 413, request);
+      let reqBody;
+      try { reqBody = JSON.parse(bruto); } catch { return json({ erro: 'JSON inválido.' }, 400, request); }
+      const { modelo = 'gemini-2.5-flash', payload } = reqBody || {};
       const mod = MODELOS_PERMITIDOS.has(modelo) ? modelo : 'gemini-2.5-flash';
-      if (!payload || typeof payload !== 'object') return json({ erro: 'Payload inválido.' }, 400, request);
+      const val = validarPayloadGemini(payload);
+      if (!val.ok) return json({ erro: val.erro }, 400, request);
+      const cota = await consumirCotaDiaria(env.DIETA_KV, ses.email, env.IA_COTA_DIARIA || COTA_PADRAO_DIA);
+      if (!cota.ok) return json({ erro: `Cota diária da IA atingida (${cota.limite}/dia).` }, 429, request);
       const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${mod}:generateContent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },

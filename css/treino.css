@@ -44,9 +44,11 @@
 .hv-rotina-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .hv-rotina-h b { font-size: 1.08rem; font-weight: 700; color: var(--txt); letter-spacing: -.01em; }
 .hv-rotina-menu {
+  position: relative;
   width: 36px; height: 36px; border: 0; border-radius: 10px; background: none; color: var(--txt2);
   display: grid; place-items: center; cursor: pointer; flex: none;
 }
+.hv-rotina-menu::after { content: ""; position: absolute; inset: -4px; }
 .hv-rotina-menu:active { background: var(--sup2); }
 .hv-rotina-desc {
   margin: 0; font-size: var(--fs-14); line-height: 1.4; color: var(--txt2);
@@ -183,7 +185,10 @@
 .hv-topo-timer {
   font-size: 1.05rem; font-weight: 600; color: var(--acento); font-variant-numeric: tabular-nums;
   flex: 1; text-align: left; white-space: nowrap;
+  background: none; border: 0; padding: 6px 8px; margin: -6px -4px; border-radius: 8px;
+  cursor: pointer; min-height: 44px; display: inline-flex; align-items: center; justify-content: flex-start;
 }
+.hv-topo-timer:active { background: var(--sup2); }
 .hv-metricas {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: 10px 2px 12px; border-bottom: 1px solid var(--borda);
@@ -364,9 +369,11 @@
 }
 .hv-ex-tit:active { opacity: .75; }
 .hv-ex-more {
+  position: relative;
   width: 38px; height: 38px; border: 0; border-radius: 10px; background: none; color: var(--txt2);
   display: grid; place-items: center; cursor: pointer; flex: none;
 }
+.hv-ex-more::after { content: ""; position: absolute; inset: -3px; }
 .hv-ex-more:active { background: var(--sup2); }
 
 .hv-pills { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -399,7 +406,7 @@
 .hv-cab span:nth-child(2) { text-align: left; padding-left: 2px; }
 .hv-row-wrap { position: relative; overflow: hidden; border-radius: 8px; }
 .hv-del-bg {
-  position: absolute; inset: 0; background: var(--perigo); color: #ffffff;
+  position: absolute; inset: 0; background: #b91c1c; color: #ffffff;
   border-radius: 8px;
   display: flex; align-items: center; justify-content: space-between; padding: 0 14px;
   font-size: 12px; font-weight: 700; gap: 4px;
@@ -412,9 +419,11 @@
 .hv-row.arrastando { transition: none; }
 .hv-row.feita { background: var(--ok-suave); }
 .hv-set-btn {
+  position: relative;
   width: 28px; height: 28px; margin: 0 auto; border-radius: 7px; border: 0;
   background: var(--sup2); color: var(--txt); font-weight: 700; font-size: 12px; cursor: pointer;
 }
+.hv-set-btn::after { content: ""; position: absolute; inset: -8px; }
 .hv-set-btn.aquec { color: var(--alerta); }
 .hv-set-btn.falha { background: var(--perigo-suave); color: var(--perigo); }
 .hv-set-btn.drop { color: var(--acento); }
@@ -427,29 +436,33 @@
 .hv-pr-ico svg { width: 13px; height: 13px; }
 .hv-num-wrap {
   display: grid; grid-template-columns: 22px 1fr 22px; align-items: center;
-  border: 1px solid var(--borda); border-radius: 7px; background: var(--sup); overflow: hidden;
+  border: 1px solid var(--borda); border-radius: 7px; background: var(--sup); overflow: visible;
   min-height: 32px; min-width: 0;
 }
 .hv-step-btn {
+  position: relative; z-index: 1;
   height: 30px; border: 0; background: var(--sup2); color: var(--txt);
   font-size: 14px; font-weight: 700; line-height: 1; padding: 0; cursor: pointer;
   display: grid; place-items: center;
 }
+.hv-step-btn::after { content: ""; position: absolute; inset: -7px -11px; }
 .hv-step-btn:active { background: var(--acento-suave); color: var(--acento); }
 .hv-num-wrap .hv-inp {
   width: 100%; min-width: 0; min-height: 30px; height: 30px; border: 0; border-radius: 0;
   background: transparent; color: var(--txt); text-align: center;
-  font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; padding: 0;
+  font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; padding: 0;
   box-shadow: none;
 }
 .hv-num-wrap .hv-inp:focus { outline: none; background: var(--acento-suave); box-shadow: none; }
 .hv-chk {
+  position: relative;
   width: 30px; height: 30px; margin: 0 auto; border-radius: 7px; border: 0;
   background: var(--sup2); color: var(--txt2); display: grid; place-items: center; cursor: pointer;
   transition: background-color var(--dur-c) var(--curva), color var(--dur-c) var(--curva), transform var(--dur-c) var(--curva);
 }
+.hv-chk::after { content: ""; position: absolute; inset: -7px; }
 .hv-chk:active { transform: scale(.92); }
-.hv-chk.on { background: var(--ok); color: #ffffff; }
+.hv-chk.on { background: #15803d; color: #ffffff; }
 
 .hv-add-set {
   display: flex; align-items: center; justify-content: center; gap: 6px;

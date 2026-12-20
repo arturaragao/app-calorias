@@ -18,10 +18,16 @@ export const lerWorkerUrl = () => {
   if (salvo === 'off') return '';
   return (salvo || WORKER_URL_PADRAO).replace(/\/+$/, '');
 };
+export const workerUrlValida = (url) => {
+  const limpa = String(url || '').trim();
+  if (/^https:\/\//i.test(limpa)) return true;
+  return /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(limpa);
+};
+
 export const salvarWorkerUrl = (url) => {
   const limpa = String(url || '').trim().replace(/\/+$/, '');
   if (!limpa) { ls(URL_LS, 'off'); ls(SESSAO_LS, ''); return; }
-  ls(URL_LS, /^https?:\/\//i.test(limpa) ? limpa : '');
+  ls(URL_LS, workerUrlValida(limpa) ? limpa : '');
 };
 
 export function lerSessaoWorker() {

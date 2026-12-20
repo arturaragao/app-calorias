@@ -7,7 +7,7 @@ import { ic } from '../icones.js';
 import { topo, esc, $, aviso, abrirFolha, fecharFolha, vibrar } from '../ui.js';
 import { chaveData, somarDias, fmtKcal, fmtMacro, fmtNum, fmtData, idadeEm, normalizar, uid } from '../utils.js';
 import { carregarBase, buscar } from '../foods.js';
-import { totalDia, ehTreino, criarItem, criarItemRapido, adicionarItem } from '../diary.js';
+import { totalDia, ehTreino, diaTeveTreino, criarItem, criarItemRapido, adicionarItem } from '../diary.js';
 import { metaDoDia } from '../goals.js';
 import { comprimir } from '../photos.js';
 import { motorIA, escanearDespensaFoto, sugerirChefIA, analiseNutricionistaIA } from '../ia.js';
@@ -49,9 +49,9 @@ async function carregarDespensa() {
 async function calcularSaude(dias = periodoSaude) {
   const hoje = chaveData();
   const ini = somarDias(hoje, -(dias - 1));
-  const [dRows, wRows, peso] = await Promise.all([db.getAll('diary'), db.getAll('water'), pesoAtual()]);
+  const [dRows, wRows, peso, ws] = await Promise.all([db.getAll('diary'), db.getAll('water'), pesoAtual(), db.getAll('workouts').catch(() => [])]);
   const diarios = dRows.map(([, d]) => d).filter((d) => d?.data >= ini && d?.data <= hoje);
-  const metaFn = (dt) => metaDoDia(estado.metas, dt, peso, { treino: ehTreino(diarios.find((x) => x.data === dt)) });
+  const metaFn = (dt) => metaDoDia(estado.metas, dt, peso, { treino: diaTeveTreino(diarios.find((x) => x.data === dt), dt, ws) });
   analiseAtual = analisarSaudePeriodo(diarios, wRows, metaFn, {
     sexo: estado.perfil?.sexo || 'M', idade: idadePerfil(estado.perfil), peso,
   });
@@ -174,8 +174,8 @@ function renderDespensa() {
 
 async function renderChef() {
   const hoje = chaveData();
-  const [dia, peso] = await Promise.all([lerDia(hoje), pesoAtual()]);
-  const meta = metaDoDia(estado.metas, hoje, peso, { treino: ehTreino(dia) });
+  const [dia, peso, ws] = await Promise.all([lerDia(hoje), pesoAtual(), db.getAll('workouts').catch(() => [])]);
+  const meta = metaDoDia(estado.metas, hoje, peso, { treino: diaTeveTreino(dia, hoje, ws) });
   const tot = totalDia(dia);
   const rest = {
     kcal: Math.max(0, Math.round(meta.kcal - tot.kcal)),
@@ -432,8 +432,9 @@ function ligarEventos() {
         await db.put('pantry', novo.id, novo);
         aviso(`${novo.nome} adicionado à lista/despensa.`);
       }
+      const seqNav = telaEl?.dataset?.navSeq || '';
       await carregarDespensa();
-  if (seqNav && tela.dataset.navSeq !== seqNav) return;
+      if (seqNav && telaEl?.dataset?.navSeq !== seqNav) return;
       return desenhar();
     }
     const lcO = e.target.closest('[data-lancar-orac]');
@@ -451,7 +452,7 @@ function ligarEventos() {
     }
     if (e.target.closest('[data-copiar-lista]')) {
       const { faltando, sugeridosSaude } = sugerirComprasInteligentes(itensDespensa, analiseAtual?.lacunas || [], baseAlim);
-      const linhas = ['*Lista de compras — Calorias & Saúde*'];
+      const linhas = ['*Lista de compras — Dieta*'];
       if (faltando.length) linhas.push('', '*Repor*', ...faltando.map((i) => `[ ] ${i.nome} (${STATUS_ROTULO[i.status]})`));
       if (sugeridosSaude.length) linhas.push('', '*Recomendados para saúde*', ...sugeridosSaude.map((s) => `[ ] ${s.nome.split(',').slice(0, 2).join(',')} — ${s.motivo}`));
       try { await navigator.clipboard.writeText(linhas.join('\n')); aviso('Lista copiada para colar no WhatsApp.'); }
@@ -492,6 +493,7 @@ function folhaItemDespensa(existente) {
     });
   };
   $('[data-salvar]', p).onclick = async () => {
+    const seqNav = telaEl?.dataset?.navSeq || '';
     it.nome = inpNome.value.trim();
     if (!it.nome) return aviso('Informe o nome do alimento.');
     it.categoria = $('#dp-cat', p).value;
@@ -499,15 +501,16 @@ function folhaItemDespensa(existente) {
     it.validade = $('#dp-val', p).value || '';
     await db.put('pantry', it.id, it);
     await carregarDespensa();
-  if (seqNav && tela.dataset.navSeq !== seqNav) return;
+    if (seqNav && telaEl?.dataset?.navSeq !== seqNav) return;
     fecharFolha();
     desenhar();
   };
   const ap = $('[data-apagar]', p);
   if (ap) ap.onclick = async () => {
+    const seqNav = telaEl?.dataset?.navSeq || '';
     await db.del('pantry', it.id);
     await carregarDespensa();
-  if (seqNav && tela.dataset.navSeq !== seqNav) return;
+    if (seqNav && telaEl?.dataset?.navSeq !== seqNav) return;
     fecharFolha();
     desenhar();
     aviso(`${it.nome} removido`, { acao: async () => { await db.put('pantry', it.id, it); await carregarDespensa(); desenhar(); } });
@@ -516,8 +519,9 @@ function folhaItemDespensa(existente) {
 
 async function folhaFotoDespensa() {
   if (!(await motorIA({ comImagem: true }))) {
-    return aviso('Cadastre uma chave gratuita do Gemini ou configure a Ponte Privada em Ajustes › IA.');
+    return aviso('Cadastre uma chave gratuita do Gemini ou configure a Ponte Privada em Configurações › IA.');
   }
+  const seqNav = telaEl?.dataset?.navSeq || '';
   const p = abrirFolha('Foto da geladeira ou despensa', `
     <p class="mudo" style="margin-top:0">Tire uma foto aberta da geladeira, armário ou compras para cadastrar vários itens de uma vez.</p>
     <div class="grade2"><label class="btn prim">${ic('camera', 'p')} Câmera<input type="file" accept="image/*" capture="environment" hidden></label>
@@ -543,7 +547,7 @@ async function folhaFotoDespensa() {
           adicionados += 1;
         }
         await carregarDespensa();
-  if (seqNav && tela.dataset.navSeq !== seqNav) return;
+        if (seqNav && telaEl?.dataset?.navSeq !== seqNav) return;
         fecharFolha();
         aviso(`${adicionados} ${adicionados === 1 ? 'item adicionado' : 'itens adicionados'} à despensa.`);
         desenhar();
@@ -555,13 +559,13 @@ async function folhaFotoDespensa() {
 }
 
 async function executarChefIA() {
-  if (!(await motorIA())) return aviso('Configure Gemini (grátis) ou Ponte Privada em Ajustes › IA.');
+  if (!(await motorIA())) return aviso('Configure Gemini (grátis) ou Ponte Privada em Configurações › IA.');
   const btn = telaEl.querySelector('[data-chef-ia]');
   if (btn) { btn.disabled = true; btn.textContent = 'Pensando nas melhores opções…'; }
   try {
     const hoje = chaveData();
-    const [dia, peso] = await Promise.all([lerDia(hoje), pesoAtual()]);
-    const meta = metaDoDia(estado.metas, hoje, peso, { treino: ehTreino(dia) });
+    const [dia, peso, ws] = await Promise.all([lerDia(hoje), pesoAtual(), db.getAll('workouts').catch(() => [])]);
+    const meta = metaDoDia(estado.metas, hoje, peso, { treino: diaTeveTreino(dia, hoje, ws) });
     const tot = totalDia(dia);
     const rest = { kcal: Math.max(0, meta.kcal - tot.kcal), prot: Math.max(0, meta.prot - tot.prot), carb: Math.max(0, meta.carb - tot.carb), gord: Math.max(0, meta.gord - tot.gord) };
     const refId = refeicaoPeloHorario();
@@ -575,7 +579,7 @@ async function executarChefIA() {
 }
 
 async function executarNutriIA() {
-  if (!(await motorIA())) return aviso('Configure Gemini (grátis) ou Ponte Privada em Ajustes › IA.');
+  if (!(await motorIA())) return aviso('Configure Gemini (grátis) ou Ponte Privada em Configurações › IA.');
   const btn = telaEl.querySelector('[data-nutri-ia]');
   if (btn) { btn.disabled = true; btn.textContent = 'Analisando seu período…'; }
   try {
@@ -602,8 +606,8 @@ async function lancarSugestao(chave) {
   if (origem === 'ia') sug = iaChefCache?.[idx];
   else {
     const hoje = chaveData();
-    const [dia, peso] = await Promise.all([lerDia(hoje), pesoAtual()]);
-    const meta = metaDoDia(estado.metas, hoje, peso, { treino: ehTreino(dia) });
+    const [dia, peso, ws] = await Promise.all([lerDia(hoje), pesoAtual(), db.getAll('workouts').catch(() => [])]);
+    const meta = metaDoDia(estado.metas, hoje, peso, { treino: diaTeveTreino(dia, hoje, ws) });
     const tot = totalDia(dia);
     const rest = { kcal: Math.max(0, meta.kcal - tot.kcal), prot: Math.max(0, meta.prot - tot.prot), carb: Math.max(0, meta.carb - tot.carb), gord: Math.max(0, meta.gord - tot.gord) };
     sug = sugerirRefeicoesDespensa(rest, itensDespensa, baseAlim, { n: 3 })[idx];

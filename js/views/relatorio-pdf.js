@@ -63,7 +63,7 @@ export async function gerarRelatorioPDF(n) {
   div.id = 'impressao';
   div.innerHTML = `
     <header><h1>Relatório de acompanhamento nutricional</h1>
-      <p>Período: <b>${fmtData(ini)} a ${fmtData(hoje)}</b> (${totalDiasPeriodo} dias) · emitido em ${fmtData(hoje)} · app Calorias e Macros</p></header>
+      <p>Período: <b>${fmtData(ini)} a ${fmtData(hoje)}</b> (${totalDiasPeriodo} dias) · emitido em ${fmtData(hoje)} · app Dieta</p></header>
     <section><h2>Perfil</h2>
       <p>${p.sexo === 'F' ? 'Feminino' : 'Masculino'}, ${idade} anos, ${f1(p.altura)} cm · peso atual ${f1(tend.at(-1)?.y ?? p.peso)} kg (tendência)
       · atividade: ${esc(FATORES_ATIVIDADE[p.atividade]?.nome || p.atividade)} · objetivo: ${p.objetivo === 'perder' ? `perder ${f2(p.ritmo)} kg/sem` : p.objetivo === 'ganhar' ? `ganhar ${f2(p.ritmo)} kg/sem` : 'manter'}</p>

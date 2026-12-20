@@ -153,8 +153,9 @@ function marcarAlteracoes(b) {
     try { if (typeof window !== 'undefined') window.dispatchEvent(new Event('dieta-mudou')); } catch {}
   };
   const { put, del, replaceStore } = b;
-  b.put = async (...a) => { const r = await put(...a); marca(); return r; };
-  b.del = async (...a) => { const r = await del(...a); marca(); return r; };
+  const ehEspelhoAtivo = (s, k) => s === 'kv' && k === 'treinoAtivo';
+  b.put = async (...a) => { const r = await put(...a); if (!ehEspelhoAtivo(a[0], a[1])) marca(); return r; };
+  b.del = async (...a) => { const r = await del(...a); if (!ehEspelhoAtivo(a[0], a[1])) marca(); return r; };
   if (replaceStore) b.replaceStore = async (...a) => { const r = await replaceStore(...a); marca(); return r; };
 }
 

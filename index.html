@@ -16,9 +16,10 @@
   <link rel="modulepreload" href="js/state.js">
   <link rel="modulepreload" href="js/ui.js">
   <link rel="preload" as="image" href="icons/corpo-anatomia.png">
-  <link rel="stylesheet" href="css/app.css?v=43">
-  <link rel="stylesheet" href="css/treino.css?v=43">
-  <link rel="stylesheet" href="css/nutri.css?v=43">
+  <link rel="stylesheet" href="css/app.css?v=44">
+  <link rel="stylesheet" href="css/treino.css?v=44">
+  <link rel="stylesheet" href="css/nutri.css?v=44">
+  <style id="cores-usuario"></style>
   <script>
     // aplica o tema antes de pintar (evita piscar)
     try {
@@ -28,8 +29,12 @@
         document.documentElement.dataset.theme = t === 'escuro' ? 'dark' : 'light';
       }
     } catch {}
-    // cores personalizadas (Ajustes › Aparência), também antes de pintar
-    try { const c = localStorage.getItem('coresCss'); if (c) document.write('<style id="cores-usuario">' + c + '</style>'); } catch {}
+    // cores personalizadas (Configurações › Aparência), também antes de pintar
+    try {
+      const c = localStorage.getItem('coresCss');
+      const el = document.getElementById('cores-usuario');
+      if (c && el) el.textContent = c;
+    } catch {}
     try { const e = localStorage.getItem('escalaFonte'); if (e) document.documentElement.style.setProperty('--escala-fonte', e); } catch {}
   </script>
 </head>
@@ -51,7 +56,7 @@
     <a href="#diario" data-rota="diario"><span class="pilula"><svg class="i" aria-hidden="true"><use href="icons/sprite.svg#notebook-text"/></svg></span><span>Diário</span></a>
     <a href="#adicionar" data-rota="adicionar"><span class="pilula"><svg class="i" aria-hidden="true"><use href="icons/sprite.svg#plus"/></svg></span><span>Adicionar</span></a>
     <a href="#nutri" data-rota="nutri"><span class="pilula"><svg class="i" aria-hidden="true"><use href="icons/sprite.svg#utensils"/></svg></span><span>Nutrição</span></a>
-    <a href="#treino" data-rota="treino"><span class="pilula"><svg class="i" aria-hidden="true"><use href="icons/sprite.svg#dumbbell"/></svg></span><span>Treino</span></a>
+    <a href="#treino" data-rota="treino"><span class="pilula"><svg class="i" aria-hidden="true"><use href="icons/sprite.svg#dumbbell"/></svg><span class="nav-dot-treino" id="nav-dot-treino" hidden aria-hidden="true"></span></span><span>Treino</span></a>
     <a href="#corpo" data-rota="corpo"><span class="pilula"><svg class="i" aria-hidden="true"><use href="icons/sprite.svg#activity"/></svg></span><span>Corpo</span></a>
     <a href="#config" data-rota="config"><span class="pilula"><svg class="i" aria-hidden="true"><use href="icons/sprite.svg#settings"/></svg></span><span class="nav-lbl-desk">Configurações</span><span class="nav-lbl-mob">Config.</span></a>
   </nav>

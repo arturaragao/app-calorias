@@ -171,9 +171,10 @@ export function rotuloParaAlimento(o) {
 }
 
 /** Mensagem clara em português para os erros da API. */
-export function mensagemErro(status, msgApi = '') {
+export function mensagemErro(status, msgApi = '', { viaWorker = false } = {}) {
   if (status === 429) return 'Cota gratuita do Gemini esgotada por agora (limite por minuto ou por dia). Tente mais tarde — nada é cobrado.';
-  if (status === 400 && /api key|API_KEY/i.test(msgApi)) return 'Chave do Gemini inválida. Confira em Ajustes › Estimativa por foto.';
+  if (viaWorker && status === 401) return 'Sua sessão da IA expirou: entre de novo em Configurações › IA';
+  if (status === 400 && /api key|API_KEY/i.test(msgApi)) return 'Chave do Gemini inválida. Confira em Configurações › IA.';
   if (status === 401 || status === 403) return 'Chave do Gemini sem permissão. Gere uma nova em aistudio.google.com/apikey.';
   if (status >= 500) return 'O Gemini está instável agora. Tente de novo em instantes.';
   return `Erro do Gemini (${status}). ${msgApi}`.trim();
@@ -183,11 +184,13 @@ export function mensagemErro(status, msgApi = '') {
 
 const blobBase64 = (b) => new Promise((ok, erro) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = erro; r.readAsDataURL(b); });
 
-/** Motor disponível agora: 'ponte', 'local' (IA do Chrome), 'gemini' (chave cadastrada) ou null. */
+/** Motor disponível agora: 'ponte', 'local' (IA do Chrome), 'gemini' (chave cadastrada ou Worker conectado) ou null. */
 export async function motorIA({ comImagem = false, preferirPrivada = false } = {}) {
   const ponte = lerPonte();
   if (ponte.url && ponte.modo !== 'gemini' && (preferirPrivada || ponte.modo === 'ponte')) return 'ponte';
   if (await localDisponivel(comImagem)) return 'local';
+  const temWorker = !!(lerWorkerUrl() && lerSessaoWorker());
+  if (temWorker) return 'gemini';
   if (ponte.url && ponte.modo === 'auto' && !lerChave()) return 'ponte';
   return lerChave() ? 'gemini' : null;
 }
@@ -203,7 +206,7 @@ export async function rotuloCota({ comImagem = false, preferirPrivada = false } 
 
 async function chamarPonte(partes, esquema, tarefa = '') {
   const { url, token } = lerPonte();
-  if (!url) throw new Error('Ponte Privada não configurada (Ajustes › IA).');
+  if (!url) throw new Error('Ponte Privada não configurada (Configurações › IA).');
   const payloadPartes = await Promise.all(partes.map(async (p) => (
     p.blob ? { tipo: 'imagem', mime: p.blob.type || 'image/jpeg', data: await blobBase64(p.blob) } : { tipo: 'texto', text: p.text }
   )));
@@ -226,7 +229,8 @@ async function chamarPonte(partes, esquema, tarefa = '') {
 async function chamar(partes, esquema, { preferirPrivada = false, permitirExterno = true, tarefa = '' } = {}) {
   const ponte = lerPonte();
   const comImagem = partes.some((p) => p.blob);
-  const tentarPonte = ponte.url && ponte.modo !== 'gemini' && (ponte.modo === 'ponte' || preferirPrivada || !lerChave());
+  const usaWorker = !!(lerWorkerUrl() && lerSessaoWorker());
+  const tentarPonte = ponte.url && ponte.modo !== 'gemini' && (ponte.modo === 'ponte' || preferirPrivada || (!lerChave() && !usaWorker));
   if (tentarPonte) {
     try { return await chamarPonte(partes, esquema, tarefa); }
     catch (e) {
@@ -234,7 +238,7 @@ async function chamar(partes, esquema, { preferirPrivada = false, permitirExtern
       console.warn('Ponte Privada indisponível; tentando fallback', e);
     }
   }
-  if (!permitirExterno) throw new Error('Configure a Ponte Privada (Ajustes › IA) ou autorize o envio ao Gemini.');
+  if (!permitirExterno) throw new Error('Configure a Ponte Privada (Configurações › IA) ou autorize o envio ao Gemini.');
   if (await localDisponivel(comImagem)) {
     try { return await promptLocal(partes, esquema); } catch (e) { console.warn('IA do Chrome falhou; usando o Gemini', e); }
   }
@@ -261,15 +265,15 @@ async function chamarGemini(partes, esquema) {
     ? [lembrado, ...baseOrdem.filter((m) => m !== lembrado)]
     : baseOrdem;
   for (const modelo of ordem) {
-    let status = 0, j = {};
+    let status = 0, j = {}, usouWorker = false;
     if (usaWorker) {
       try {
         const resp = await chamarGeminiPeloWorker(modelo, payloadObj);
         if (!resp) throw new Error('Worker sem sessão.');
-        status = resp.status; j = resp.json || {};
+        status = resp.status; j = resp.json || {}; usouWorker = true;
       } catch (e) {
         if (!chave) throw new Error(e?.message || 'Não foi possível falar com o Worker Cloudflare.');
-        usaWorker && console.warn('Worker falhou; tentando chave local', e);
+        console.warn('Worker falhou; tentando chave local', e);
       }
     }
     if (!status && chave) {
@@ -279,9 +283,10 @@ async function chamarGemini(partes, esquema) {
       } catch { throw new Error('Não foi possível falar com o Gemini (rede).'); }
       status = r.status;
       j = await r.json().catch(() => ({}));
+      usouWorker = false;
     }
     if (status === 404) continue;
-    if (status < 200 || status >= 300) throw new Error(mensagemErro(status, j?.error?.message));
+    if (status < 200 || status >= 300) throw new Error(mensagemErro(status, j?.error?.message, { viaWorker: usouWorker }));
     registrarUso();
     ls(MODELO_LS, modelo);
     const txt = j?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
@@ -453,23 +458,38 @@ export function jsonDoTexto(txt) {
   try { return JSON.parse(txt.slice(i, j + 1)); } catch { return null; }
 }
 
-/** Link de receita → { nome, porcoes, itens (como normalizarEstimativa), obs }. Sem chave: erro pedindo para colar o texto. */
+/** Link de receita → { nome, porcoes, itens (como normalizarEstimativa), obs }. Sem chave nem Worker: erro pedindo para colar o texto. */
 export async function lerReceitaLink(url) {
+  const usaWorker = !!(lerWorkerUrl() && lerSessaoWorker());
   const chave = lerChave();
-  if (!chave) throw new Error('Para ler um link é preciso a chave do Gemini (Ajustes › IA). Sem ela, cole o texto da receita.');
+  if (!usaWorker && !chave) throw new Error('Para ler um link é preciso conectar a IA ou cadastrar a chave do Gemini (Configurações › IA). Sem ela, cole o texto da receita.');
   if (!navigator.onLine) throw new Error('Sem internet: cole o texto da receita.');
   if (restantesHoje() <= 0) throw new Error(`Limite diário do app atingido (${limiteDiario()} chamadas).`);
   const pedido = `${PROMPT_RECEITA.replace('Na foto há uma RECEITA', 'Na página do link há uma RECEITA')}
 Responda SÓ um JSON: {"nome": "...", "porcoes": número, "itens": [{"nome","nome_taco","gramas","kcal","prot","carb","gord"}], "observacao": "..."}.
 Link: ${url}`;
-  const corpo = JSON.stringify({ contents: [{ parts: [{ text: pedido }] }], tools: [{ url_context: {} }], generationConfig: { temperature: 0.2 } });
+  const payloadObj = { contents: [{ parts: [{ text: pedido }] }], tools: [{ url_context: {} }], generationConfig: { temperature: 0.2 } };
+  const corpo = JSON.stringify(payloadObj);
   for (const modelo of MODELOS) {
-    let r;
-    try { r = await fetch(URL_API(modelo), { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': chave }, body: corpo }); }
-    catch { throw new Error('Não foi possível falar com o Gemini (rede).'); }
-    const j = await r.json().catch(() => ({}));
-    if (r.status === 404 || r.status === 400) continue;            // modelo sem a ferramenta de URL: tenta o próximo
-    if (!r.ok) throw new Error(mensagemErro(r.status, j?.error?.message));
+    let status = 0, j = {}, usouWorker = false;
+    if (usaWorker) {
+      try {
+        const resp = await chamarGeminiPeloWorker(modelo, { contents: payloadObj.contents, generationConfig: payloadObj.generationConfig });
+        if (resp) { status = resp.status; j = resp.json || {}; usouWorker = true; }
+      } catch (e) {
+        if (!chave) throw new Error(e?.message || 'Não foi possível falar com o Worker Cloudflare.');
+      }
+    }
+    if (!status && chave) {
+      let r;
+      try { r = await fetch(URL_API(modelo), { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': chave }, body: corpo }); }
+      catch { throw new Error('Não foi possível falar com o Gemini (rede).'); }
+      status = r.status;
+      j = await r.json().catch(() => ({}));
+      usouWorker = false;
+    }
+    if (status === 404 || status === 400) continue;            // modelo sem a ferramenta de URL: tenta o próximo
+    if (status < 200 || status >= 300) throw new Error(mensagemErro(status, j?.error?.message, { viaWorker: usouWorker }));
     registrarUso();
     const o = jsonDoTexto(j?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join(''));
     if (!o) throw new Error('Não consegui ler a receita desse link. Cole o texto da receita.');
