@@ -14,8 +14,10 @@ import {
   LIMITES_ROTULO_100G,
 } from '../ia.js';
 import { catalogo, registrarRecente, salvarReceita, salvarAlimento, avisoKcalMacros, nomesExistentes } from '../custom.js';
-import { correspondencias } from '../foods.js';
+import { correspondencias, carregarBase } from '../foods.js';
 import { MICROS } from '../micros.js';
+import { aplicarEquivalenteNoAlimento, salvarEquivalenteKv } from '../micros.js';
+import { montarSeletorEquivalente } from './micros-ui.js';
 import { folhaAlimento } from './alimento-form.js';
 import { abrirFolha, fecharFolha, aviso, confirmar, esc, $, $$, ICONES, vibrar, registrarReabridor } from '../ui.js';
 import { marcarFolhaAberta, limparFolhaAberta } from '../rascunhos.js';
@@ -329,6 +331,8 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
   let confirmado = false;
   let analisando = false;
   let erroCaptura = '';
+  let ctrlEq = null;
+  let eqSelecionado = null;
 
   const persistirAgora = async () => {
     clearTimeout(timerSave);
@@ -349,6 +353,7 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
     foco: false,
     fechar: () => {
       window.removeEventListener('pagehide', onHide);
+      clearTimeout(timerEq);
       limparFolhaAberta();
       if (timerSave) persistirAgora();
     },
@@ -488,6 +493,8 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
         ${aditivos.length ? `<div class="rot-chips">${aditivos.map((a) => `<span class="rot-chip-aditivo">${esc(a.codigo ? `${a.codigo} · ` : '')}${esc(a.nome)}</span>`).join('')}</div>` : ''}
       </div>
 
+      <div class="rot-sec" id="rot-eq-slot"></div>
+
       ${estEntradas.length ? `<div class="rot-sec rot-micros-est">
         <div class="rot-est-head">
           <span class="micro-est-tag">${ic('sparkles', 'p')} Estimado por IA a partir dos ingredientes</span>
@@ -521,6 +528,30 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
     body.innerHTML = analisando ? htmlCarregando() : rascunho.etapa === 'revisao' ? htmlRevisao() : htmlCaptura();
     if (!analisando && rascunho.etapa === 'captura') mostrarCota(p, true);
     else p.querySelector('.ia-cota')?.remove();
+    if (!analisando && rascunho.etapa === 'revisao') {
+      const slot = body.querySelector('#rot-eq-slot');
+      if (slot) {
+        const c = rascunho.campos || {};
+        const numCampo = (k) => { const t = String(c[k] ?? '').trim(); return t === '' ? null : lerNumero(t); };
+        const prod = {
+          nome: c.nome || '',
+          marca: c.marca || '',
+          ingredientes: String(c.ingredientesTxt || '').split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean),
+          kcal: numCampo('kcal'), prot: numCampo('prot'), carb: numCampo('carb'), gord: numCampo('gord'),
+        };
+        carregarBase().then((base) => {
+          if (!slot.isConnected) return;
+          ctrlEq = montarSeletorEquivalente(slot, {
+            produto: prod,
+            base,
+            eqInicial: eqSelecionado,
+            preselecionar: !eqSelecionado,
+            aoMudar: (reg) => { eqSelecionado = reg; },
+          });
+          eqSelecionado = ctrlEq.getRegistro();
+        }).catch(() => {});
+      }
+    }
   };
 
   const analisar = async () => {
@@ -556,6 +587,22 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
     return campos;
   };
 
+  let timerEq = null;
+  const atualizarEqDeCampos = (c) => {
+    if (!ctrlEq) return;
+    clearTimeout(timerEq);
+    timerEq = setTimeout(() => {
+      const n = (k) => { const t = String(c[k] ?? '').trim(); return t === '' ? null : lerNumero(t); };
+      ctrlEq?.atualizarProduto({
+        nome: c.nome || '',
+        marca: c.marca || '',
+        ingredientes: String(c.ingredientesTxt || '').split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean),
+        kcal: n('kcal'), prot: n('prot'), carb: n('carb'), gord: n('gord'),
+      });
+      eqSelecionado = ctrlEq?.getRegistro() || null;
+    }, 350);
+  };
+
   p.addEventListener('change', (e) => {
     const inp = e.target.closest('input[data-arq-slot]');
     if (inp) {
@@ -579,10 +626,11 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
       return;
     }
     const form = e.target.closest('#form-rotulo-rev');
-    if (form) {
+    if (form && !e.target.closest('[data-eq-busca]')) {
       confirmado = false;
       p.querySelector('#rot-av')?.setAttribute('hidden', '');
-      lerFormRevisao(form);
+      const c = lerFormRevisao(form);
+      atualizarEqDeCampos(c);
       agendarPersistencia();
     }
   });
@@ -686,7 +734,8 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
     const microsEst = rascunho.incluirMicrosEst && res.microsEstimados && Object.keys(res.microsEstimados).length
       ? res.microsEstimados : undefined;
 
-    const novo = await salvarAlimento({
+    const eqReg = ctrlEq ? ctrlEq.getRegistro() : eqSelecionado;
+    const baseAlim = {
       nome,
       marca: c.marca.trim().slice(0, 50) || undefined,
       fonte: 'rotulo',
@@ -701,7 +750,9 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
       alertas: res.alertas?.length ? res.alertas : undefined,
       avaliacao: res.avaliacao || undefined,
       microsEstimados: microsEst,
-    });
+    };
+    const novo = await salvarAlimento(eqReg ? aplicarEquivalenteNoAlimento(baseAlim, eqReg) : baseAlim);
+    if (eqReg) await salvarEquivalenteKv(db, novo.id, eqReg).catch(() => {});
     clearTimeout(timerSave);
     timerSave = null;
     await limparRascunhoRotulo(db).catch(() => {});

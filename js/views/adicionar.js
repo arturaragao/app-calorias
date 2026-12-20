@@ -18,6 +18,8 @@ import { folhaQuantidade } from './quantidade.js';
 import { folhaAlimento } from './alimento-form.js';
 import { abrirScanner } from './scanner.js';
 import { folhaFotoIA, folhaRotulo, folhaCardapioIA, seloNovaHtml, badgeAlertasHtml, bannerRascunhoRotuloHtml } from './foto-ia.js';
+import { folhaCompletarMicros, montarSeletorEquivalente } from './micros-ui.js';
+import { precisaEquivalente, lerEquivalentesKv, salvarEquivalenteKv, chaveEquivalenteItem } from '../micros.js';
 import { motorIA, CHAVE_RASCUNHO_ROTULO } from '../ia.js';
 import { estadoVazio } from '../vazio.js';
 import { folhaSalvas } from './salvas.js';
@@ -124,7 +126,12 @@ export async function render(tela) {
   aplicarLayout(tela, 'adicionar');
 
   const ini30 = somarDias(chaveData(), -30), ini60 = somarDias(chaveData(), -60);
-  let [cat, diaryRows, rascRotulo] = await Promise.all([catalogo(), db.getAll('diary'), db.get('kv', CHAVE_RASCUNHO_ROTULO).catch(() => null)]);
+  let [cat, diaryRows, rascRotulo, eqMapaCache] = await Promise.all([
+    catalogo(),
+    db.getAll('diary'),
+    db.get('kv', CHAVE_RASCUNHO_ROTULO).catch(() => null),
+    lerEquivalentesKv(db).catch(() => ({})),
+  ]);
   if (seqNav && tela.dataset.navSeq !== seqNav) return;
   const rascBox = $('#add-rasc-rotulo', tela);
   if (rascBox) rascBox.innerHTML = bannerRascunhoRotuloHtml(rascRotulo);
@@ -316,17 +323,38 @@ export async function render(tela) {
           <label class="campo"><span>Carboidrato (g)</span><input type="text" inputmode="decimal" name="carb" placeholder="0"></label>
           <label class="campo"><span>Gordura (g)</span><input type="text" inputmode="decimal" name="gord" placeholder="0"></label>
         </div>
+        <details class="rot-detalhe" id="rap-eq-det"><summary>Equivalente TBCA/TACO para micronutrientes (opcional)</summary>
+          <div id="rap-eq-slot" style="padding-top:4px"></div>
+        </details>
         <p class="mudo" id="rap-aviso" style="margin:0"></p>
         <p class="erro" id="rap-erro" style="margin:0"></p>
         <button class="btn prim bloco">Registrar agora</button>
       </form>`;
       const form = $('#form-rapido', box);
-      const conferir = () => {
-        const av = avisoKcalMacros({
-          kcal: lerNumero(form.kcal.value), prot: lerNumero(form.prot.value) || 0,
-          carb: lerNumero(form.carb.value) || 0, gord: lerNumero(form.gord.value) || 0,
+      let ctrlRapEq = null;
+      const eqDet = $('#rap-eq-det', box);
+      const eqSlot = $('#rap-eq-slot', box);
+      const lerProdRap = () => ({
+        nome: form.nome.value.trim(),
+        kcal: lerNumero(form.kcal.value),
+        prot: lerNumero(form.prot.value) || 0,
+        carb: lerNumero(form.carb.value) || 0,
+        gord: lerNumero(form.gord.value) || 0,
+      });
+      eqDet?.addEventListener('toggle', () => {
+        if (!eqDet.open || ctrlRapEq) return;
+        ctrlRapEq = montarSeletorEquivalente(eqSlot, {
+          produto: lerProdRap(),
+          base: cat.base,
+          preselecionar: false,
         });
+      });
+      const conferir = (e) => {
+        if (e?.target?.closest('[data-eq-busca]')) return;
+        const p = lerProdRap();
+        const av = avisoKcalMacros(p);
         $('#rap-aviso', box).textContent = av || '';
+        if (ctrlRapEq) ctrlRapEq.atualizarProduto(p);
       };
       form.oninput = conferir;
       form.onsubmit = async (e) => {
@@ -338,6 +366,18 @@ export async function render(tela) {
           kcal, prot: lerNumero(form.prot.value) || 0,
           carb: lerNumero(form.carb.value) || 0, gord: lerNumero(form.gord.value) || 0,
         });
+        const eqReg = ctrlRapEq ? ctrlRapEq.getRegistro() : null;
+        if (eqReg) {
+          item.g = 100;
+          item.por100 = {
+            kcal: item.n.kcal, prot: item.n.prot, carb: item.n.carb, gord: item.n.gord,
+            fibra: item.n.fibra, sodio_mg: item.n.sodio_mg,
+            micEq: eqReg.micEq,
+            equivalenteRef: { id: eqReg.id, nome: eqReg.nome, fonte: eqReg.fonte, escolhidoPor: eqReg.escolhidoPor, resumoEscala: eqReg.resumoEscala },
+          };
+          const chEq = chaveEquivalenteItem(item);
+          if (chEq) await salvarEquivalenteKv(db, chEq, eqReg).catch(() => {});
+        }
         const antes = await lerDia(estado.dataAtual);
         const ref = refs.find((r) => r.id === estado.refeicaoAlvo);
         const depois = adicionarItem(antes, ref.id, ref.nome, item);
@@ -345,6 +385,9 @@ export async function render(tela) {
         const sodioAl = verificarSodioAlto(antes, depois, { adicionados: [item] });
         vibrar(12);
         form.reset();
+        if (eqDet) eqDet.open = false;
+        ctrlRapEq = null;
+        if (eqSlot) eqSlot.innerHTML = '';
         $('#rap-aviso', box).textContent = '';
         $('#rap-erro', box).textContent = '';
         aviso(`${item.nome} (${fmtKcal(item.n.kcal)} kcal) → ${ref.nome}`, {
@@ -358,10 +401,12 @@ export async function render(tela) {
     if (modo === 'biblioteca') {
       const sub = estado.abaBiblioteca || 'meus';
       const itens = [...(sub === 'meus' ? cat.meus : cat.recFoods)].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+      const semEq = sub === 'meus' ? cat.meus.filter((f) => precisaEquivalente(f, eqMapaCache)).length : 0;
       box.innerHTML = `<div class="acoes-rolar" style="margin:2px 0 8px">
           <button type="button" class="btn peq suave" data-novo-alim>+ Novo alimento</button>
           <a class="btn peq suave" href="#receita">+ Nova receita</a>
           <button type="button" class="btn peq suave" data-salvas>${ic('star')} Refeições salvas</button>
+          ${sub === 'meus' && cat.meus.length ? `<button type="button" class="btn peq suave" data-completar-micros>${ic('layers', 'p')} Completar micronutrientes${semEq ? ` (${semEq})` : ''}</button>` : ''}
         </div>
         <div class="seg" style="margin-bottom:8px">
           <button type="button" data-bib-sub="meus" aria-pressed="${sub === 'meus'}">Meus alimentos (${cat.meus.length})</button>
@@ -440,7 +485,11 @@ export async function render(tela) {
     });
   }
 
-  const recarregar = async () => { cat = await catalogo(); pesquisar(); if (estado.modoAdicionar === 'biblioteca') desenharAlt(); };
+  const recarregar = async () => {
+    [cat, eqMapaCache] = await Promise.all([catalogo(), lerEquivalentesKv(db).catch(() => ({}))]);
+    pesquisar();
+    if (estado.modoAdicionar === 'biblioteca') desenharAlt();
+  };
 
   q.addEventListener('input', pesquisar);
   q.addEventListener('keydown', (e) => {
@@ -482,6 +531,7 @@ export async function render(tela) {
     if (e.target.closest('[data-rotulo]')) return folhaRotulo({ aoSalvar: async (f) => { await recarregar(); abrir(f); } });
     if (e.target.closest('[data-continuar-rotulo]')) return folhaRotulo({ continuar: true, aoSalvar: async (f) => { if (rascBox) rascBox.innerHTML = ''; await recarregar(); abrir(f); } });
     if (e.target.closest('[data-novo-alim]')) return folhaAlimento(null, { aoSalvar: recarregar });
+    if (e.target.closest('[data-completar-micros]')) return folhaCompletarMicros({ aoSalvar: recarregar });
     if (e.target.closest('[data-scan]')) return abrirScanner({ aoAlimento: async (f) => { await recarregar(); abrir(f); } });
     if (e.target.closest('[data-off-buscar]')) return buscarOFF();
 

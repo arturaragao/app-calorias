@@ -2648,6 +2648,144 @@ await Promise.all(pendentes);
       throw new Error('foto-ia.js não registra reabridor ou não marca folha aberta');
     }
   });
+
+  // ---------- v48-agy: micronutrientes via equivalente TBCA/TACO ----------
+  t('v48-agy (tbca 1): escolha de candidatos (Pão de forma integral Marca X, sinônimos e ingredientes)', async () => {
+    const EQ = await import('../js/micros.js');
+    const foodsReal = JSON.parse(readFileSync(new URL('../foods.json', import.meta.url), 'utf8'));
+    const porcoesReal = JSON.parse(readFileSync(new URL('../porcoes.json', import.meta.url), 'utf8'));
+    const base = { foods: foodsReal, porcoes: porcoesReal, indice: criarIndice(foodsReal), porId: new Map(foodsReal.map((f) => [f.id, f])) };
+
+    const pao = EQ.sugerirEquivalentes({ nome: 'Pão de forma integral Marca X', kcal: 250, prot: 9, carb: 43, gord: 3 }, base);
+    eq(pao.length, 3, '3 candidatos para pão integral');
+    if (!/p[aã]o.*integral/i.test(pao[0].food.nome) || /sandu[ií]che/i.test(pao[0].food.nome)) {
+      throw new Error('1º candidato inesperado para pão integral: ' + pao[0].food.nome);
+    }
+
+    const aipim = EQ.sugerirEquivalentes({ nome: 'Aipim cozido', kcal: 125, prot: 0.6, carb: 30, gord: 0.3 }, base);
+    if (!/mandioca/i.test(aipim[0].food.nome)) {
+      throw new Error('sinônimo aipim → mandioca falhou: ' + aipim[0].food.nome);
+    }
+
+    const ing = EQ.sugerirEquivalentes({ nome: 'Snack proteico X', ingredientes: ['pasta de amendoim', 'cacau em pó'], kcal: 380, prot: 28, carb: 30, gord: 15 }, base);
+    if (!ing.length) throw new Error('busca por ingredientes deveria retornar candidatos');
+  });
+
+  t('v48-agy (tbca 2): escala por macros (gordura → lipossolúveis, proteína preserva cálcio em laticínio, ±5% = 1)', async () => {
+    const EQ = await import('../js/micros.js');
+    const eqLeite = {
+      id: 'tbca-leite-int', fonte: 'TBCA', nome: 'Leite, integral',
+      kcal: 60, prot: 3.2, carb: 4.8, gord: 3.2,
+      mic: { vita_ug: 40, colest_mg: 10, calcio_mg: 120, fosforo_mg: 90, potassio_mg: 150, vitc_mg: 1 },
+    };
+    // Metade da gordura, mesma proteína, ~75% da kcal
+    const prod = { kcal: 45, prot: 3.2, carb: 4.8, gord: 1.6 };
+    const esc = EQ.escalarMicrosPorMacros(eqLeite, prod);
+    aprox(esc.mic.vita_ug, 20, 1e-6, 'vit A proporcional à gordura (0,5×)');
+    aprox(esc.mic.colest_mg, 5, 1e-6, 'colesterol proporcional à gordura (0,5×)');
+    aprox(esc.mic.calcio_mg, 120, 1e-6, 'cálcio preservado pela proteína (1×)');
+    aprox(esc.mic.fosforo_mg, 90, 1e-6, 'fósforo preservado pela proteína (1×)');
+    aprox(esc.mic.potassio_mg, 150 * 0.75, 1e-6, 'potássio escalado pela energia (0,75×)');
+    eq(esc.fatores.calcio_mg, 1);
+    if (!esc.resumoEscala.some((s) => s.includes('gordura'))) throw new Error('resumoEscala deveria citar gordura');
+
+    // Diferença pequena (< 5%): não escala
+    const escPerto = EQ.escalarMicrosPorMacros(eqLeite, { kcal: 61, prot: 3.3, gord: 3.1 });
+    eq(escPerto.fatores.vita_ug, 1);
+    eq(escPerto.fatores.potassio_mg, 1);
+    eq(EQ.rotuloOrigemEq(eqLeite), 'da TBCA: Leite, integral');
+    eq(EQ.rotuloOrigemEq({ fonte: 'TACO', nome: 'Arroz, integral' }), 'da TACO: Arroz, integral');
+  });
+
+  t('v48-agy (tbca 3): prioridade de origem (impresso > equivalente TBCA/TACO > estimado por IA)', async () => {
+    const EQ = await import('../js/micros.js');
+    const M = await import('../js/micros.js');
+    const D = await import('../js/diary.js');
+    const food = {
+      id: 'c-teste-prio', nome: 'Pão integral X', fonte: 'rotulo', kcal: 250, prot: 9, carb: 43, gord: 3,
+      mic: { calcio_mg: 80 }, // impresso vence tudo
+      micEq: { calcio_mg: 200, ferro_mg: 2.5, magnesio_mg: 60 }, // equivalente vence IA
+      equivalenteRef: { id: 'tbca-C0155A', nome: 'Pão, trigo, integral, forma', fonte: 'TBCA' },
+      microsEstimados: { calcio_mg: 500, ferro_mg: 9, zinco_mg: 1.8 }, // IA só preenche o vazio
+    };
+    const res = EQ.resolverMicrosComOrigem(food);
+    eq(res.valores.calcio_mg, 80, 'impresso vence equivalente e IA');
+    eq(res.origens.calcio_mg, 'impresso');
+    eq(res.valores.ferro_mg, 2.5, 'equivalente vence IA');
+    eq(res.origens.ferro_mg, 'equivalente');
+    eq(res.valores.zinco_mg, 1.8, 'IA entra quando impresso e eq estão ausentes');
+    eq(res.origens.zinco_mg, 'estimado');
+
+    const item = D.criarItem(food, 100);
+    const s = M.somarMicros([item]);
+    aprox(s.tot.calcio_mg, 80, 1e-6, 'total cálcio impresso');
+    aprox(s.equivalentes.calcio_mg, 0, 1e-6, 'cálcio não vem de eq');
+    aprox(s.tot.ferro_mg, 2.5, 1e-6, 'total ferro eq');
+    aprox(s.equivalentes.ferro_mg, 2.5, 1e-6, 'ferro registrado em equivalentes');
+    aprox(s.estimados.ferro_mg, 0, 1e-6, 'ferro não vem de IA');
+    aprox(s.tot.zinco_mg, 1.8, 1e-6, 'total zinco IA');
+    aprox(s.estimados.zinco_mg, 1.8, 1e-6, 'zinco registrado em estimados');
+    eq(s.temEquivalente, true);
+    eq(s.temEstimativa, true);
+    eq(s.fontesEq.length, 1);
+
+    const dist = M.microsMaisDistantes([item], 'M', 30, 13);
+    const dFerro = dist.find((x) => x.campo === 'ferro_mg');
+    const dZinco = dist.find((x) => x.campo === 'zinco_mg');
+    const dCalcio = dist.find((x) => x.campo === 'calcio_mg');
+    eq(dCalcio.origem, 'impresso');
+    eq(dFerro.origem, 'equivalente');
+    eq(dZinco.origem, 'estimado');
+  });
+
+  t('v48-agy (tbca 4): totais com marcação e escolha por IA validada nos candidatos', async () => {
+    const MUI = await import('../js/views/micros-ui.js');
+    const IA = await import('../js/ia.js');
+    eq(MUI.textoTagOrigensMicros(false, false), '');
+    eq(MUI.textoTagOrigensMicros(true, false), 'inclui equivalentes');
+    eq(MUI.textoTagOrigensMicros(false, true), 'inclui estimativas');
+    eq(MUI.textoTagOrigensMicros(true, true), 'inclui equivalentes/estimativas');
+
+    const cands = [
+      { food: { id: 'tbca-1', fonte: 'TBCA', nome: 'Pão integral', kcal: 250 } },
+      { food: { id: 'taco-2', fonte: 'TACO', nome: 'Pão francês', kcal: 300 } },
+    ];
+    eq(IA.validarEscolhaEquivalente({ id: 'tbca-1', motivo: 'mesmo tipo' }, cands).id, 'tbca-1');
+    eq(IA.validarEscolhaEquivalente({ id: 'inventado-999' }, cands), null, 'rejeita id fora dos candidatos');
+
+    const escIA = await IA.escolherEquivalenteIA(
+      { nome: 'Pão de forma integral Marca X' },
+      cands,
+      { chamarFn: async () => ({ id: 'tbca-1', motivo: 'Ambos são pães integrais.' }) },
+    );
+    eq(escIA.id, 'tbca-1');
+    let falhou = false;
+    try {
+      await IA.escolherEquivalenteIA({ nome: 'X' }, cands, { chamarFn: async () => ({ id: 'fora-da-lista' }) });
+    } catch { falhou = true; }
+    eq(falhou, true, 'lança erro se IA devolver fora dos candidatos');
+  });
+
+  t('v48-agy (tbca 5): persistência no store kv (equivalentesMicros) e integração nas views', async () => {
+    const EQ = await import('../js/micros.js');
+    const mem = new Map();
+    const fakeStore = {
+      get: async (s, k) => mem.get(`${s}:${k}`) ?? null,
+      put: async (s, k, v) => { mem.set(`${s}:${k}`, v); },
+    };
+    EQ.limparEquivalentesCache();
+    await EQ.salvarEquivalenteKv(fakeStore, 'c-abc', { id: 'tbca-1', nome: 'Pão integral', fonte: 'TBCA', micEq: { ferro_mg: 2 } });
+    EQ.limparEquivalentesCache();
+    const lido = await EQ.lerEquivalentesKv(fakeStore);
+    eq(lido['c-abc'].id, 'tbca-1');
+    eq(lido['c-abc'].micEq.ferro_mg, 2);
+    eq(mem.has(`kv:${EQ.CHAVE_KV_EQUIVALENTES}`), true);
+
+    const addSrc = readFileSync(new URL('../js/views/adicionar.js', import.meta.url), 'utf8');
+    if (!addSrc.includes('Completar micronutrientes')) throw new Error('adicionar.js sem ação Completar micronutrientes');
+    const rotSrc = readFileSync(new URL('../js/views/foto-ia.js', import.meta.url), 'utf8');
+    if (!rotSrc.includes('rot-eq-slot')) throw new Error('foto-ia.js sem sugestão de equivalente no Ler rótulo');
+  });
 }
 
 // ---------- Resultado ----------

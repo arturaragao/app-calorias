@@ -1,6 +1,10 @@
 // views/alimento-form.js — criar/editar alimento personalizado (ou duplicar um da base).
 
 import { salvarAlimento, apagarAlimento, paraPor100, avisoKcalMacros, nomesExistentes } from '../custom.js';
+import { carregarBase } from '../foods.js';
+import { aplicarEquivalenteNoAlimento, salvarEquivalenteKv, lerEquivalentesKv } from '../micros.js';
+import { montarSeletorEquivalente } from './micros-ui.js';
+import { db } from '../db.js';
 import { abrirFolha, fecharFolha, esc, aviso, confirmar } from '../ui.js';
 import { fmtNum, lerNumero, normalizar } from '../utils.js';
 import { limparCodigo } from '../off.js';
@@ -38,6 +42,7 @@ export function folhaAlimento(food, opcoes = {}) {
         <label class="campo"><span>Porção (g)</span><input type="text" inputmode="decimal" name="pG" value="${fmtNum(porcao?.g)}"></label>
       </div>
       <label class="campo"><span>Código de barras (opcional)</span><input type="text" inputmode="numeric" name="codigo" value="${esc(origem.codigo || '')}"></label>
+      ${origem.mic && Object.values(origem.mic).some((v) => v != null) ? '' : '<div class="rot-sec" id="fa-eq-slot"></div>'}
       <p class="nota alerta" id="av" hidden></p>
       <p class="erro" id="erro"></p>
       <div class="linha">${editando ? '<button type="button" class="btn perigo" data-apagar>Excluir</button>' : ''}
@@ -45,6 +50,32 @@ export function folhaAlimento(food, opcoes = {}) {
     </form>`);
   const f = painel.querySelector('#fa');
   let confirmado = false;
+  let ctrlEq = null;
+  let eqEscolhido = origem.equivalenteRef || null;
+
+  const eqSlot = painel.querySelector('#fa-eq-slot');
+  if (eqSlot) {
+    Promise.all([carregarBase(), editando ? lerEquivalentesKv(db) : Promise.resolve({})]).then(([base, eqMapa]) => {
+      if (!eqSlot.isConnected) return;
+      const eqIni = origem.equivalenteRef || (editando && eqMapa[food.id]) || null;
+      const d0 = ler();
+      const por100Ini = d0.baseG > 0 ? paraPor100(d0.v, d0.baseG) : {};
+      const ehOFF = String(origem.fonte || '').toLowerCase().includes('open food');
+      ctrlEq = montarSeletorEquivalente(eqSlot, {
+        produto: {
+          nome: d0.nome || origem.nome || '',
+          marca: origem.marca || '',
+          ingredientes: origem.ingredientes || [],
+          ...por100Ini,
+        },
+        base,
+        eqInicial: eqIni,
+        preselecionar: !eqIni && (ehOFF || !!origem.nome),
+        aoMudar: (reg) => { eqEscolhido = reg; },
+      });
+      eqEscolhido = ctrlEq.getRegistro();
+    }).catch(() => {});
+  }
 
   const ler = () => {
     const v = {};
@@ -52,7 +83,23 @@ export function folhaAlimento(food, opcoes = {}) {
     return { nome: f.nome.value.trim(), fonte: f.fonte.value.trim(), baseG: lerNumero(f.baseG.value), v,
       pNome: f.pNome.value.trim(), pG: lerNumero(f.pG.value), codigo: f.codigo.value.replace(/\D/g, '') };
   };
-  f.addEventListener('input', () => { confirmado = false; painel.querySelector('#av').hidden = true; });
+  let timerEq = null;
+  f.addEventListener('input', (e) => {
+    if (e.target.closest('[data-eq-busca]')) return;
+    confirmado = false;
+    painel.querySelector('#av').hidden = true;
+    if (ctrlEq) {
+      clearTimeout(timerEq);
+      timerEq = setTimeout(() => {
+        const d = ler();
+        const p100 = d.baseG > 0 ? paraPor100(d.v, d.baseG) : {};
+        ctrlEq?.atualizarProduto({
+          nome: d.nome, marca: origem.marca || '', ingredientes: origem.ingredientes || [], ...p100,
+        });
+        eqEscolhido = ctrlEq?.getRegistro() || null;
+      }, 350);
+    }
+  });
 
   f.onclick = async (e) => {
     if (!e.target.closest('[data-apagar]')) return;
@@ -90,7 +137,8 @@ export function folhaAlimento(food, opcoes = {}) {
     if (d.pG > 0) porcoes.push({ nome: d.pNome || 'porção', g: d.pG });
     else if (d.baseG !== 100) porcoes.push({ nome: 'porção', g: d.baseG });
     const falta = Object.keys(por100).filter((k) => por100[k] == null);
-    const novo = await salvarAlimento({
+    const eqReg = ctrlEq ? ctrlEq.getRegistro() : eqEscolhido;
+    const payload = {
       ...(editando ? food : {}), nome: d.nome, fonte: d.fonte, origem: food?.origem || opcoes.prefill?.origem || 'manual',
       ...por100, porcoes, codigo: d.codigo || undefined, falta: falta.length ? falta : undefined,
       ...(origem.marca ? { marca: origem.marca } : {}),
@@ -100,7 +148,9 @@ export function folhaAlimento(food, opcoes = {}) {
       ...(origem.alertas?.length ? { alertas: origem.alertas } : {}),
       ...(origem.avaliacao ? { avaliacao: origem.avaliacao } : {}),
       ...(origem.microsEstimados && Object.keys(origem.microsEstimados).length ? { microsEstimados: origem.microsEstimados } : {}),
-    });
+    };
+    const novo = await salvarAlimento(eqSlot ? aplicarEquivalenteNoAlimento(payload, eqReg) : payload);
+    if (eqSlot) await salvarEquivalenteKv(db, novo.id, eqReg).catch(() => {});
     fecharFolha();
     aviso(editando ? 'Alimento atualizado' : 'Alimento salvo em Meus alimentos');
     opcoes.aoSalvar?.(novo);

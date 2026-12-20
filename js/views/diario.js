@@ -15,6 +15,8 @@ import { contagemDoDia } from '../photos.js';
 import { topo, esc, ICONES, iconeRef, $, aviso, abrirFolha, fecharFolha, vibrar, esqueleto, talvezDica } from '../ui.js';
 import { situacaoDia } from '../progress.js';
 import { microsMaisDistantes } from '../micros.js';
+import { lerEquivalentesKv, obterRegistroEquivalente } from '../micros.js';
+import { textoTagOrigensMicros } from './micros-ui.js';
 import { qualidadeDia } from '../nutricao.js';
 import { plantasDaSemana } from '../nutri-plus.js';
 import { carregarBase } from '../foods.js';
@@ -159,7 +161,13 @@ function paginasHeroi({ tot, restante, frac, C }, so1 = false) {
       <div><b>${fmtKcal(tot.kcal)} <small>kcal</small></b><span>Consumido</span></div>
       <div><b style="${restante < 0 ? 'color:var(--alerta)' : ''}">${restante < 0 ? '+' + fmtKcal(-restante) : fmtKcal(restante)} <small>kcal</small></b><span>${restante < 0 ? 'Acima' : 'Restante'}</span></div></div>`;
   if (so1) return [pag1, '', ''];
-  const micros = microsMaisDistantes(Object.values(dia.refeicoes).flat(), p.sexo, idadePerfil(p) || 30, 3);
+  const itensDia = Object.values(dia.refeicoes).flat();
+  const micDe = (it) => it.por100?.mic || (it.foodId && baseCache?.porId.get(it.foodId)?.mic) || null;
+  const micEstDe = (it) => it.por100?.micEstimado || (it.foodId && baseCache?.porId.get(it.foodId)?.microsEstimados) || null;
+  const eqRegDe = (it) => obterRegistroEquivalente(it, eqMapaCache, baseCache);
+  const micEqDe = (it) => eqRegDe(it)?.micEq || null;
+  const micros = microsMaisDistantes(itensDia, p.sexo, idadePerfil(p) || 30, 3, micDe, micEstDe, micEqDe, eqRegDe);
+  const tagMicros = micros.length ? textoTagOrigensMicros(micros[0].temEquivalente, micros[0].temEstimativa) : '';
   const pag2 = `<div class="macros-grandes">${anelMacro('prot', 'Proteína', tot.prot, meta.prot, 112)}
       <div class="macros-dir">${anelMacro('carb', 'Carboidrato', tot.carb, meta.carb, 76)}${anelMacro('gord', 'Gordura', tot.gord, meta.gord, 76)}</div></div>`;
   const foodById = baseCache?.porId || null;
@@ -173,8 +181,8 @@ function paginasHeroi({ tot, restante, frac, C }, so1 = false) {
       ${q ? `<span class="q-chip${ultraCls}">Ultraprocessados: <b>${ultraTxt}</b>${q.ultra?.pct != null ? ' kcal' : ''}</span>` : ''}
       ${pl ? `<span class="q-chip${plCls}">Plantas na semana: <b>${pl.plantasUnicas} / 30</b></span>` : ''}
     </div>` : ''}${barra('fibra', 'Fibra', tot.fibra, meta.fibra)}${barra('sodio', 'Sódio (limite)', tot.sodio_mg, meta.sodio, 'mg', fmtKcal)}
-    ${micros.length ? `<p class="secao" style="margin:12px 0 6px">Mais longe da referência hoje${micros[0].temEstimativa ? ` <span class="micro-est-tag">${ic('sparkles', 'p')} inclui estimativas</span>` : ''}</p>
-      ${micros.map((m) => barra(m.estimado ? 'micro est' : 'micro', m.nome, m.val, m.ref, m.un, (x) => fmtMicro(x))).join('')}
+    ${micros.length ? `<p class="secao" style="margin:12px 0 6px">Mais longe da referência hoje${tagMicros ? ` <span class="${micros[0].temEquivalente ? 'micro-eq-tag' : 'micro-est-tag'}">${ic(micros[0].temEquivalente ? 'layers' : 'sparkles', 'p')} ${tagMicros}</span>` : ''}</p>
+      ${micros.map((m) => barra(m.origem === 'estimado' ? 'micro est' : m.origem === 'equivalente' ? 'micro eq' : 'micro', m.nome, m.val, m.ref, m.un, (x) => fmtMicro(x))).join('')}
       ${micros[0].cobertura < 0.8 ? '<p class="mudo" style="margin:4px 0 0;font-size:var(--fs-12)">Parcial: há itens sem micronutrientes (adição rápida, rótulo).</p>' : ''}`
       : '<p class="mudo" style="margin:12px 0 0">Micronutrientes aparecem quando houver alimentos da TACO/TBCA no dia.</p>'}`;
   return [pag1, pag2, pag3];
@@ -223,7 +231,7 @@ async function mudarDia(chave) {
 
 // v47: o que não aparece no 1º quadro (fotos, chips "Ontem/De sempre", pontos de aderência da semana, avisos de backup/dobras,
 // páginas 2 e 3 do resumo) é lido e desenhado depois da pintura; a última leitura do mesmo dia é reaproveitada para não piscar.
-let secundario = null, usado = null, gerDiario = 0, baseCache = null;
+let secundario = null, usado = null, gerDiario = 0, baseCache = null, eqMapaCache = null;
 const aposPintar = (f) => requestAnimationFrame(() => setTimeout(f, 0));
 
 function htmlNotas(bk, dias, ehHoje) {
@@ -354,7 +362,7 @@ async function desenhar() {
 async function completarDiario(vivo, { ativos, peso, ehHoje, restMacros }) {
   if (!vivo()) return;
   const data = estado.dataAtual;
-  const [fotosLidas, dias, bk, ontem, recentes, sits, baseLida] = await Promise.all([
+  const [fotosLidas, dias, bk, ontem, recentes, sits, baseLida, eqLido] = await Promise.all([
     contagemDoDia(data).catch(() => ({})),
     estado.config.dobras?.lembrete !== false ? diasDesdeUltima().catch(() => null) : null,
     diasSemBackup().catch(() => ({ dias: 0 })),
@@ -362,8 +370,10 @@ async function completarDiario(vivo, { ativos, peso, ehHoje, restMacros }) {
     diariosRecentes(30).catch(() => []),
     situacoesSemana(somarDias(data, -diaSemana(data)), ativos, peso),
     baseCache ? Promise.resolve(baseCache) : carregarBase().catch(() => null),
+    lerEquivalentesKv(db).catch(() => ({})),
   ]);
   if (baseLida && !baseCache) baseCache = baseLida;
+  eqMapaCache = eqLido;
   if (!vivo() || estado.dataAtual !== data) return;
   const refs = refeicoesDoDia(dia, estado.config.refeicoes);
   const novoChips = calcularChips(refs, ontem, recentes);

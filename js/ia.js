@@ -1170,3 +1170,71 @@ Responda só o JSON.`;
     recomendacaoFase: String(o?.recomendacaoFase || '').trim().slice(0, 280),
   };
 }
+
+// ---------- Escolher equivalente TBCA/TACO entre candidatos pré-selecionados ----------
+
+const ESQUEMA_EQUIVALENTE = {
+  type: 'OBJECT',
+  properties: {
+    id: S,
+    motivo: S,
+  },
+  required: ['id'],
+};
+
+/** Valida estritamente que a resposta da IA escolheu um dos IDs da lista de candidatos. */
+export function validarEscolhaEquivalente(resp, candidatos = []) {
+  const lista = Array.isArray(candidatos) ? candidatos : [];
+  const idsValidos = new Set(lista.map((c) => c?.food?.id || c?.id).filter(Boolean));
+  const id = String(resp?.id || '').trim();
+  if (!id || !idsValidos.has(id)) return null;
+  return {
+    id,
+    motivo: String(resp?.motivo || '').trim().slice(0, 140),
+  };
+}
+
+/**
+ * Pede à IA para escolher o melhor equivalente de referência SOMENTE entre os candidatos fornecidos
+ * (normalmente os 3 melhores encontrados localmente em foods.json TACO/TBCA).
+ * Nunca inventa um alimento fora da lista.
+ */
+export async function escolherEquivalenteIA(produto, candidatos = [], { chamarFn = chamar } = {}) {
+  const lista = (Array.isArray(candidatos) ? candidatos : []).slice(0, 3);
+  if (!lista.length) throw new Error('Nenhum candidato local disponível para escolher.');
+  const resumoCand = lista.map((c) => {
+    const f = c.food || c;
+    return {
+      id: f.id,
+      fonte: f.fonte,
+      nome: f.nome,
+      grupo: f.grupo || '',
+      kcal: f.kcal ?? null,
+      prot: f.prot ?? null,
+      carb: f.carb ?? null,
+      gord: f.gord ?? null,
+    };
+  });
+  const resumoProd = {
+    nome: String(produto?.nome || '').slice(0, 80),
+    marca: String(produto?.marca || '').slice(0, 50),
+    categoria: String(produto?.categoria || produto?.grupo || '').slice(0, 50),
+    ingredientes: Array.isArray(produto?.ingredientes) ? produto.ingredientes.slice(0, 10) : [],
+    kcal: produto?.kcal ?? null,
+    prot: produto?.prot ?? null,
+    carb: produto?.carb ?? null,
+    gord: produto?.gord ?? null,
+  };
+  const prompt = `Você é um nutricionista brasileiro. Escolha qual candidato da tabela TACO/TBCA é o MELHOR equivalente de referência para estimar micronutrientes do produto abaixo.
+REGRAS:
+- Devolva APENAS um "id" que exista exatamente na lista CANDIDATOS.
+- Priorize semelhança de ingrediente principal, tipo (ex.: integral vs branco, desnatado vs integral) e perfil de macros.
+- "motivo": 1 frase curta em português do Brasil (até 18 palavras).
+
+PRODUTO: ${JSON.stringify(resumoProd)}
+CANDIDATOS: ${JSON.stringify(resumoCand)}`;
+  const o = await chamarFn([{ text: prompt }], ESQUEMA_EQUIVALENTE, { tarefa: 'escolher-equivalente' });
+  const validado = validarEscolhaEquivalente(o, lista);
+  if (!validado) throw new Error('A IA não escolheu um dos candidatos válidos.');
+  return validado;
+}

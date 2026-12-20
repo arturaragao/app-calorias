@@ -8,6 +8,8 @@ import { ic } from '../icones.js';
 import { totalDia, totalRefeicao, refeicoesDoDia, camposFaltando, distribuicaoRefeicoes } from '../diary.js';
 import { carregarBase } from '../foods.js';
 import { tabelaMicros } from './micros-ui.js';
+import { lerEquivalentesKv } from '../micros.js';
+import { db } from '../db.js';
 import { abrirFolha, esc, iconeRef, aviso } from '../ui.js';
 import { fmtKcal, fmtG, fmtMg, fmtNum, lerNumero } from '../utils.js';
 
@@ -58,7 +60,10 @@ const kcalMacros = (t) => MACROS.map((m) => ({ v: (t[m.k] || 0) * m.kcalG, cor: 
 // ---------- Detalhes do dia ----------
 
 export async function detalheDia(dia, meta, { rotulo, alvoProt }) {
-  const base = await carregarBase().catch(() => null);
+  const [base, eqMapa] = await Promise.all([
+    carregarBase().catch(() => null),
+    lerEquivalentesKv(db).catch(() => ({})),
+  ]);
   const refs = refeicoesDoDia(dia, estado.config.refeicoes).filter((r) => (dia.refeicoes[r.id] || []).length);
   const tot = totalDia(dia), restante = meta.kcal - tot.kcal;
   const falta = camposFaltando(Object.values(dia.refeicoes).flat());
@@ -97,7 +102,7 @@ export async function detalheDia(dia, meta, { rotulo, alvoProt }) {
     }).join('')}
       <div class="legenda-m">${MACROS.map((m) => `<span><i style="background:${m.cor}"></i>${m.nome}</span>`).join('')}</div></div>` : ''}
     ${falta.length ? `<p class="nota alerta">Alguns itens não têm todos os nutrientes na fonte (${falta.map((k) => ({ fibra: 'fibra', sodio_mg: 'sódio', kcal: 'kcal', prot: 'proteína', carb: 'carboidrato', gord: 'gordura' }[k])).join(', ')}); os totais podem estar subestimados.</p>` : ''}
-    ${tabelaMicros(Object.values(dia.refeicoes).flat(), 1, base)}
+    ${tabelaMicros(Object.values(dia.refeicoes).flat(), 1, base, eqMapa)}
     ${alvoProt ? `<p class="mudo">Proteína por refeição: alvo ≈ ${alvoProt} g (0,4 g/kg; Schoenfeld & Aragon, 2018), em 4 ou mais refeições.</p>` : ''}
     ${meta.treinoExtra ? `<p class="nota">${ic('dumbbell', 'p')} Dia de treino: meta +${fmtKcal(meta.treinoExtra)} kcal (em carboidratos).</p>` : ''}
     ${dia.nota ? `<p class="nota">${ic('notebook-pen', 'p')} ${esc(dia.nota)}</p>` : ''}

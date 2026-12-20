@@ -53,6 +53,8 @@ export function criarItem(food, gramas, porcao = null) {
     por100: {
       ...Object.fromEntries(NUTRIENTES.map((k) => [k, food[k] ?? null])),
       ...(food.mic ? { mic: food.mic } : {}),
+      ...(food.micEq && Object.keys(food.micEq).length ? { micEq: food.micEq } : {}),
+      ...(food.equivalenteRef?.id ? { equivalenteRef: food.equivalenteRef } : {}),
       ...(food.microsEstimados && Object.keys(food.microsEstimados).length ? { micEstimado: food.microsEstimados } : {}),
       ...(food.nova != null ? { nova: food.nova } : {}),
       ...(food.grupo ? { grupo: food.grupo } : {}),

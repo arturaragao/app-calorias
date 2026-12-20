@@ -12,6 +12,9 @@ import { salvarRascunho, lerRascunho, apagarRascunho } from '../rascunhos.js';
 import { ehFavorito, alternarFavorito, catalogo, registrarRecente } from '../custom.js';
 import { folhaAlimento } from './alimento-form.js';
 import { seloNovaHtml, badgeAlertasHtml, blocoRotuloHtml } from './foto-ia.js';
+import { blocoOrigemMicrosHtml, folhaLigarEquivalente } from './micros-ui.js';
+import { lerEquivalentesKv } from '../micros.js';
+import { db } from '../db.js';
 import { avaliarSuspeito } from '../inteligencia.js';
 import { contextoSuspeito } from './sugestao.js';
 import { chaveData, fmtKcal, fmtMacro, fmtNum, fmtG, lerNumero } from '../utils.js';
@@ -33,7 +36,11 @@ async function restanteAntes(data, descontar) {
  * opcoes: { titulo, g, porcao, refId, botao, data, planejado, descontar, aoConfirmar({g, porcao, refId, planejado}), aoApagar }
  */
 export async function folhaQuantidade(food, opcoes) {
-  const { porcoes: tabela } = await carregarBase();
+  const [baseObj, eqMapa] = await Promise.all([
+    carregarBase().catch(() => ({ porcoes: {} })),
+    lerEquivalentesKv(db).catch(() => ({})),
+  ]);
+  const tabela = baseObj?.porcoes || {};
   const porcoes = porcoesDe(food, tabela, estado.config.porcoesUsuario);
   // "1 grama" sempre disponível como porção: quantidade conta gramas, de 1 em 1
   const lista = [...porcoes, { nome: 'grama', g: 1, umG: true }];
@@ -57,7 +64,8 @@ export async function folhaQuantidade(food, opcoes) {
   const futuro = data > chaveData();
   const iSel = Math.max(0, porcaoIni ? lista.findIndex((p) => p.nome === porcaoIni.nome) : 0);
   const antes = await restanteAntes(data, opcoes.descontar).catch(() => null);
-  const detRotulo = blocoRotuloHtml(food);
+  const detRotulo = blocoRotuloHtml(food, { mostrarMicrosEst: false });
+  const detMicrosOrigem = blocoOrigemMicrosHtml(food, { eqMapa, base: baseObj, podeLigar: true });
   const selosRot = `${seloNovaHtml(food.nova, { compacto: true })}${badgeAlertasHtml(food.alertas)}`;
 
   let limparRascAoFechar = true;
@@ -78,6 +86,7 @@ export async function folhaQuantidade(food, opcoes) {
       ${selosRot ? `<div class="qtd-selos">${selosRot}</div>` : ''}
       ${detRotulo ? `<details class="rot-detalhe"><summary>Qualidade, ingredientes e alertas</summary>${detRotulo}</details>` : ''}
     </div>` : ''}
+    <details class="rot-detalhe" style="margin:4px 0"><summary>Micronutrientes e origem</summary>${detMicrosOrigem}</details>
     ${falta.includes('kcal') ? `<div class="nota alerta" style="margin:4px 0"><p style="margin:0 0 6px"><b>Sem dados na ${esc(food.fonte || 'fonte')}</b>: use o rótulo ou busque no Open Food Facts.</p>
       <button type="button" class="btn peq" data-criar-rotulo>Criar pelo rótulo</button></div>`
       : falta.length ? '<p class="nota alerta" style="margin:4px 0;padding:6px 10px;font-size:var(--fs-12)">Alguns nutrientes não constam na fonte (contam como 0).</p>' : ''}
@@ -214,6 +223,17 @@ export async function folhaQuantidade(food, opcoes) {
       return 'duplicar' in t.dataset
         ? folhaAlimento(null, { duplicarDe: atual, aoSalvar: reabrir })
         : folhaAlimento(atual, { aoSalvar: reabrir, aoApagar: opcoes.aoMudarCatalogo });
+    } else if ('ligarEq' in t.dataset) {
+      limparRascAoFechar = false;
+      return folhaLigarEquivalente(food, {
+        aoSalvar: async (reg) => {
+          const atualizado = reg
+            ? { ...food, equivalenteRef: { id: reg.id, nome: reg.nome, fonte: reg.fonte, escolhidoPor: reg.escolhidoPor, resumoEscala: reg.resumoEscala }, micEq: reg.micEq }
+            : { ...food, equivalenteRef: undefined, micEq: undefined };
+          opcoes.aoMudarCatalogo?.();
+          folhaQuantidade(atualizado, opcoes);
+        },
+      });
     } else if ('criarRotulo' in t.dataset) {
       // só o nome vem da base; os valores são digitados do rótulo (nada é inventado)
       return folhaAlimento(null, { prefill: { nome: food.nome, fonte: 'rótulo' },
