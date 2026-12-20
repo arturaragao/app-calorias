@@ -9,8 +9,15 @@ import { migrar, SCHEMA_VERSION } from '../js/db.js';
 
 let ok = 0, falhas = [];
 const perto = (a, b, tol = 1e-6) => Math.abs(a - b) <= tol;
+const pendentes = [];
 function t(nome, fn) {
-  try { fn(); ok++; } catch (e) { falhas.push(`${nome}: ${e.message}`); }
+  try {
+    const r = fn();
+    if (r && typeof r.then === 'function') {
+      // testes assíncronos: só contam depois de terminar (antes a falha escapava sem aparecer)
+      pendentes.push(r.then(() => { ok++; }, (e) => { falhas.push(`${nome}: ${e?.message || e}`); }));
+    } else ok++;
+  } catch (e) { falhas.push(`${nome}: ${e.message}`); }
 }
 function eq(a, b, msg = '') { if (a !== b) throw new Error(`${msg} esperado ${JSON.stringify(b)}, obtido ${JSON.stringify(a)}`); }
 function aprox(a, b, tol = 1e-6, msg = '') { if (!perto(a, b, tol)) throw new Error(`${msg} esperado ≈${b}, obtido ${a}`); }
@@ -1471,9 +1478,11 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
     const ses = [
       { id: '1', nome: 'Costas e Bíceps', data: '2026-12-01', inicioMs: 1000, fimMs: 2000, exercicios: [
         { id: 'barra-fixa-pronada', nome: 'Barra Fixa Pronada', series: [{ tipo: 'trabalho', kg: 6, reps: 8 }] },
+        { id: 'rosca-direta-barra', nome: 'Rosca Direta', series: [{ tipo: 'trabalho', kg: 20, reps: 10 }] },
       ] },
       { id: '2', nome: 'Costas e Bíceps', data: '2026-12-10', inicioMs: 5000, fimMs: 6000, exercicios: [
         { id: 'barra-fixa-peso', nome: 'Barra Fixa com Peso', series: [{ tipo: 'trabalho', kg: 10, reps: 8 }, { tipo: 'trabalho', kg: 10, reps: 7 }] },
+        { id: 'rosca-direta-barra', nome: 'Rosca Direta', series: [{ tipo: 'trabalho', kg: 22, reps: 10 }] },
       ] },
     ];
     const rots = TR.extrairRotinasDoHistorico(ses, EX.EXERCICIOS);
@@ -1912,6 +1921,7 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
 }
 
 // ---------- Resultado ----------
+await Promise.all(pendentes);
 console.log(`\n${ok} aprovados, ${falhas.length} reprovados`);
 falhas.forEach((f) => console.log('  ✗ ' + f));
 process.exit(falhas.length ? 1 : 0);

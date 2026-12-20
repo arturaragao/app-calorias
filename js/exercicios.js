@@ -731,7 +731,7 @@ export function limparNomeExercicio(str) {
     .replace(/Franc[\uFFFD\u4E00-\u9FFF?]+s/gi, 'Francês')
     .replace(/P[\uFFFD\u4E00-\u9FFF?]+lvica/gi, 'Pélvica')
     .replace(/Abd[\uFFFD\u4E00-\u9FFF?]+men/gi, 'Abdômen')
-    .replace(/Eleva[\uFFFD\u4E00-\u9FFF?]+o/gi, 'Elevação')
+    .replace(/Eleva[\uFFFD\u4E00-\u9FFF?]+a?o/gi, 'Elevação')
     .replace(/Flex[\uFFFD\u4E00-\u9FFF?]+o/gi, 'Flexão')
     .replace(/Extens[\uFFFD\u4E00-\u9FFF?]+o/gi, 'Extensão')
     .replace(/Adu[\uFFFD\u4E00-\u9FFF?]+o/gi, 'Adução')
