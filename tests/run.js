@@ -2818,6 +2818,113 @@ t('v50: service worker procura só no cache do Dieta, sem varrer os caches do R�
   eq(A.donoDoNome('calorias-v50'), 'Dieta'); eq(A.donoDoNome('bcbr-img'), 'Rádio'); eq(A.donoDoNome('pato-v3'), 'Pato'); eq(A.donoDoNome('xyz'), 'Outros sites');
 });
 
+// ---------- v50-b: Treino de hoje, mapa muscular sem tela preta, ordem das abas/cartões ----------
+{
+  const TH = await import('../js/treino-hoje.js');
+  const AR = await import('../js/arrastar.js');
+  const MM = await import('../js/mapa-muscular.js');
+
+  t('v50-b: escolha do próximo treino (rotação, wrap-around, esquecido e sem rotina)', () => {
+    const rotinas = [
+      { id: 'r-a', nome: 'Treino A - Peito', exercicios: [] },
+      { id: 'r-b', nome: 'Treino B - Costas', exercicios: [] },
+      { id: 'r-c', nome: 'Treino C - Pernas', exercicios: [] },
+    ];
+    const r0 = TH.escolherProximoTreino([], [], { hoje: '2026-12-20' });
+    eq(r0.rotina, null);
+    eq(r0.motivo, 'sem_rotina');
+
+    const r1 = TH.escolherProximoTreino(rotinas, [], { hoje: '2026-12-20' });
+    eq(r1.rotina.id, 'r-a');
+    eq(r1.motivo, 'inicio');
+
+    const sessA = [{ id: 'w1', rotinaId: 'r-a', nome: 'Treino A - Peito', data: '2026-12-19', fimMs: Date.parse('2026-12-19T18:00:00Z') }];
+    const r2 = TH.escolherProximoTreino(rotinas, sessA, { hoje: '2026-12-20' });
+    eq(r2.rotina.id, 'r-b');
+    eq(r2.motivo, 'sequencia');
+    eq(r2.diasSemTreinar, 1);
+
+    // Wrap-around após o último treino + correspondência por nome sem rotinaId
+    const sessC = [
+      { id: 'w0', rotinaId: 'r-a', nome: 'Treino A - Peito', data: '2026-12-05', fimMs: Date.parse('2026-12-05T18:00:00Z') },
+      { id: 'w2', nome: 'treino c - pernas', data: '2026-12-18', fimMs: Date.parse('2026-12-18T18:00:00Z') },
+    ];
+    const r3 = TH.escolherProximoTreino(rotinas, sessC, { hoje: '2026-12-20' });
+    eq(r3.rotina.id, 'r-a');
+    eq(r3.esquecidas.length, 1);
+    eq(r3.esquecidas[0].id, 'r-a');
+    eq(r3.esquecidas[0].dias, 15);
+  });
+
+  t('v50-b: ranking dos músculos para focar (descansados + abaixo do MEV + prioridades, separa fadigados)', () => {
+    const fadiga = {
+      peito_med: { id: 'peito_med', curto: 'Peito', nome: 'Peitoral médio', recuperacao: 35, fadiga: 65, status: 'fadigado', series7d: 1, mev: 6 },
+      latissimo: { id: 'latissimo', curto: 'Dorsal', nome: 'Latíssimo', recuperacao: 98, fadiga: 2, status: 'fresco', series7d: 0, mev: 8 },
+      delt_lat: { id: 'delt_lat', curto: 'Ombro lat.', nome: 'Deltoide lateral', recuperacao: 95, fadiga: 5, status: 'fresco', series7d: 2, mev: 8 },
+      quad_reto: { id: 'quad_reto', curto: 'Quad.', nome: 'Reto femoral', recuperacao: 92, fadiga: 8, status: 'fresco', series7d: 10, mev: 6 },
+    };
+    const r = TH.ranquearMusculosFoco(fadiga, { limite: 2, prioridades: ['delt_lat'] });
+    eq(r.evitar.length, 1);
+    eq(r.evitar[0].id, 'peito_med');
+    eq(r.focar.length, 2);
+    if (r.focar.some((m) => m.id === 'peito_med')) throw new Error('não deveria sugerir músculo fadigado');
+    eq(r.focar[0].id, 'delt_lat');
+    eq(r.focar[1].id, 'latissimo');
+    eq(r.totalAbaixoMev, 3);
+  });
+
+  t('v50-b: recomendação local (sem IA) e chips de problemas atuais', () => {
+    const res = TH.calcularTreinoHoje({
+      rotinas: [
+        { id: 'r-a', nome: 'Peito', exercicios: [] },
+        { id: 'r-b', nome: 'Costas', exercicios: [] },
+      ],
+      sessoes: [
+        { id: 'w1', rotinaId: 'r-a', nome: 'Peito', data: '2026-12-14', fimMs: Date.parse('2026-12-14T18:00:00Z') },
+        { id: 'w0', rotinaId: 'r-b', nome: 'Costas', data: '2026-12-08', fimMs: Date.parse('2026-12-08T18:00:00Z') },
+      ],
+      estadoFadiga: {
+        peito_med: { id: 'peito_med', curto: 'Peito', recuperacao: 40, fadiga: 60, status: 'fadigado', series7d: 2, mev: 6 },
+        latissimo: { id: 'latissimo', curto: 'Dorsal', recuperacao: 96, fadiga: 4, status: 'fresco', series7d: 0, mev: 8 },
+        delt_lat: { id: 'delt_lat', curto: 'Ombro lat.', recuperacao: 95, fadiga: 5, status: 'fresco', series7d: 0, mev: 6 },
+      },
+      feedbacksRP: { 'supino-reto-barra': { dorArticular: 3 } },
+      memoriaFatos: ['Desconforto no ombro direito'],
+      hoje: '2026-12-20',
+      agoraMs: Date.parse('2026-12-20T18:00:00Z'),
+    });
+    if (!/Evite repetir Peito/i.test(res.recomendacao)) throw new Error('faltou aviso de fadiga: ' + res.recomendacao);
+    if (!/6 dias/i.test(res.recomendacao)) throw new Error('faltou aviso de dias sem treinar: ' + res.recomendacao);
+    if (res.recomendacao.length > 320) throw new Error('recomendação longa demais: ' + res.recomendacao.length);
+    const tipos = res.problemas.map((p) => p.tipo);
+    for (const tp of ['articulacao', 'fadiga', 'pausa', 'volume']) {
+      if (!tipos.includes(tp)) throw new Error('faltou chip ' + tp + ' em ' + tipos.join(','));
+    }
+    const sig1 = TH.assinaturaTreinoHoje({ rotinas: [{ id: 'r-a', nome: 'A' }], sessoes: [], hoje: '2026-12-20' });
+    const sig2 = TH.assinaturaTreinoHoje({ rotinas: [{ id: 'r-a', nome: 'A' }], sessoes: [{ id: 'w1', fimMs: 1 }], hoje: '2026-12-20' });
+    if (sig1 === sig2) throw new Error('assinatura deveria mudar quando entra treino novo');
+  });
+
+  t('v50-b: ordem das abas/cartões do Treino e moverIndice do arrastar.js', () => {
+    eq(TH.mesclarOrdemTreino(TH.ABAS_TREINO_PADRAO, ['corpo', 'rotinas', 'corpo', 'invalida']).join(','), 'corpo,rotinas,personal,historico');
+    eq(TH.mesclarOrdemTreino(TH.CARTOES_TREINOS_PADRAO, ['rotinas', 'hoje']).join(','), 'rotinas,acoes,hoje');
+    eq(AR.moverIndice(['rotinas', 'corpo', 'personal', 'historico'], 3, 0).join(','), 'historico,rotinas,corpo,personal');
+    eq(AR.moverIndice(['a', 'b', 'c'], 1, 99).join(','), 'a,b,c');
+    eq(AR.moverIndice(['a', 'b', 'c'], 1, 1).join(','), 'a,b,c');
+  });
+
+  t('v50-b: mapa muscular sem feGaussianBlur em multiply e com silhueta fallback', () => {
+    const html = MM.renderMapaMuscular({
+      peito_med: { status: 'fadigado', recuperacao: 40, series7d: 3 },
+    }, { compacto: true, semLegenda: true, interativo: false });
+    if (/feGaussianBlur|<filter/i.test(html)) throw new Error('mapa não pode ter <filter>/feGaussianBlur dentro de multiply');
+    if (!html.includes('mm-silhueta')) throw new Error('faltou silhueta fallback');
+    if (!html.includes('mm-overlay')) throw new Error('faltou camada de cor');
+    const htmlInt = MM.renderMapaMuscular({ latissimo: { status: 'fresco', recuperacao: 95, series7d: 4 } });
+    if (!htmlInt.includes('mm-hits') || !htmlInt.includes('data-sub="latissimo"')) throw new Error('faltou camada interativa separada');
+  });
+}
+
 // ---------- Resultado ----------
 await Promise.all(pendentes);
 console.log(`\n${ok} aprovados, ${falhas.length} reprovados`);

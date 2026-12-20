@@ -20,7 +20,12 @@ import {
   calcularFimSugerido,
 } from '../treino.js';
 import { lerSessaoAuth } from '../auth.js';
-import { renderMapaMuscular, renderMiniMapa, renderAvatarMuscular, resumirPorGrupoMuscular } from '../mapa-muscular.js';
+import { renderMapaMuscular, renderMiniMapa, renderAvatarMuscular, resumirPorGrupoMuscular, ligarFallbackMapa } from '../mapa-muscular.js';
+import {
+  ABAS_TREINO_PADRAO, CARTOES_TREINOS_PADRAO, mesclarOrdemTreino,
+  calcularTreinoHoje, assinaturaTreinoHoje,
+} from '../treino-hoje.js';
+import { ligarArrastar } from '../arrastar.js';
 import {
   criarMesociclo, mesocicloStatus, avaliarFeedbackRP, historicoExercicio,
   recordesPorRepeticao, historicoDetalhadoExercicio,
@@ -46,6 +51,22 @@ let selecionadosMapa = new Set();
 let timerDescanso = null;   // { fimMs, totalS }
 let intervaloRelogio = null;
 let intervaloDemo = null;
+let cacheTreinoHoje = { sig: '', dados: null };
+let perguntaPersonalPendente = null;
+let hojeRenderSeq = 0;
+
+const ABAS_TREINO_ROTULO = {
+  rotinas: 'Treinos',
+  corpo: 'Corpo',
+  personal: 'Personal',
+  historico: 'Histórico',
+};
+const ordemAbasAtual = () => mesclarOrdemTreino(ABAS_TREINO_PADRAO, cfgTreino().ordemAbas);
+const ordemCartoesTreinosAtual = () => mesclarOrdemTreino(CARTOES_TREINOS_PADRAO, cfgTreino().ordemCartoes);
+const salvarOrdemTreino = (campo, novaOrdem) => {
+  estado.config.treino = { ...(estado.config.treino || {}), [campo]: novaOrdem };
+  salvarConfig().catch(() => {});
+};
 
 function pararDemo() {
   if (intervaloDemo) { clearInterval(intervaloDemo); intervaloDemo = null; }
@@ -288,16 +309,16 @@ export async function render(tela) {
 
 function desenharHome() {
   pararRelogios();
+  hojeRenderSeq += 1;
+  const seqAtual = hojeRenderSeq;
   const topoEl = $('#topo');
   if (topoEl) topoEl.onclick = null;
   telaEl.oninput = null;
   topo('<h1 class="esq">Treino</h1>');
 
-  const tabsHtml = `<div class="subtabs" role="tablist" aria-label="Seções de Treino">
-    <button type="button" role="tab" data-tr-aba="rotinas" aria-selected="${subAbaHome === 'rotinas'}">Treinos</button>
-    <button type="button" role="tab" data-tr-aba="corpo" aria-selected="${subAbaHome === 'corpo'}">Corpo</button>
-    <button type="button" role="tab" data-tr-aba="personal" aria-selected="${subAbaHome === 'personal'}">Personal</button>
-    <button type="button" role="tab" data-tr-aba="historico" aria-selected="${subAbaHome === 'historico'}">Histórico</button>
+  const abasOrd = ordemAbasAtual();
+  const tabsHtml = `<div class="subtabs" id="tr-subtabs" role="tablist" aria-label="Seções de Treino">
+    ${abasOrd.map((id) => `<button type="button" role="tab" data-tr-aba="${id}" aria-selected="${subAbaHome === id}">${ABAS_TREINO_ROTULO[id] || id}</button>`).join('')}
   </div>`;
 
   let corpoHtml = '';
@@ -307,12 +328,19 @@ function desenharHome() {
   else corpoHtml = htmlAbaHistorico();
 
   telaEl.innerHTML = `<div class="tr-wrap">${tabsHtml}${corpoHtml}</div>`;
+  ligarFallbackMapa(telaEl);
   ligarEventosHome();
+  ligarArrastarTreino();
+
+  if (subAbaHome === 'rotinas') agendarTreinoHoje(seqAtual);
   if (subAbaHome === 'personal') {
     const cat = catalogoAtual();
+    const pIni = perguntaPersonalPendente;
+    perguntaPersonalPendente = null;
     renderEspecialista($('#tr-personal-box', telaEl), {
       papel: 'personal',
       catalogo: cat,
+      perguntaInicial: pIni,
       aoIniciarTreino: async (ts) => {
         const exs = (ts.exercicios || []).map((it) => {
           const def = buscarExercicio(it.id, cat);
@@ -332,45 +360,238 @@ function desenharHome() {
   }
 }
 
+function assinaturaHojeAtual() {
+  return assinaturaTreinoHoje({
+    rotinas: rotinasCache,
+    sessoes: sessoesCache,
+    prioridades: estado.config.projeto?.prioridades || [],
+    feedbacksRP: cfgTreino().feedbacksRP || {},
+    memoriaFatos: estado.config.iaMemoria?.fatos || [],
+    hoje: chaveData(),
+  });
+}
+
+function htmlCartaoTreinoHojeSkeleton() {
+  return `<article class="th-card" aria-busy="true" aria-label="Carregando treino de hoje">
+    <div class="th-head">
+      <h2>Treino de hoje</h2>
+      <span class="th-esq-linha" style="width:92px;height:20px;border-radius:999px"></span>
+    </div>
+    <div class="th-grid">
+      <div class="th-esq-box"></div>
+      <div class="th-info">
+        <div class="th-esq-linha curta"></div>
+        <div class="th-esq-linha"></div>
+        <div class="th-esq-linha btn"></div>
+        <div class="th-esq-linha curta"></div>
+      </div>
+    </div>
+    <div class="th-esq-linha" style="height:40px;border-radius:12px"></div>
+  </article>`;
+}
+
+function htmlCartaoTreinoHoje(dados) {
+  if (!dados) return htmlCartaoTreinoHojeSkeleton();
+  const prox = dados.proximo?.rotina || null;
+  const cat = catalogoAtual();
+  const nomeProx = prox ? limparTextoCorrompido(prox.nome) : 'Treino inteligente';
+  const qtdEx = prox?.exercicios?.length || 0;
+  const metaProx = prox
+    ? [
+      qtdEx ? `${qtdEx} ${qtdEx === 1 ? 'exercício' : 'exercícios'}` : '',
+      dados.proximo.diasDesdeProxima === 0
+        ? 'feito hoje'
+        : dados.proximo.diasDesdeProxima > 0
+          ? `há ${dados.proximo.diasDesdeProxima}d`
+          : (sessoesCache.length ? 'ainda não feito' : 'pronto para estrear'),
+    ].filter(Boolean).join(' · ')
+    : `${equipsUsuario().length} equipamentos disponíveis`;
+
+  const badgeCls = dados.diasSemTreinar !== null && dados.diasSemTreinar >= 4
+    ? 'alerta'
+    : dados.evitar?.length
+      ? ''
+      : 'ok';
+  const badgeTxt = dados.diasSemTreinar !== null && dados.diasSemTreinar >= 4
+    ? `${dados.diasSemTreinar}d sem treinar`
+    : dados.evitar?.length
+      ? `${dados.evitar.length} em recuperação`
+      : 'Pronto para treinar';
+
+  const rotuloAcao = sessaoAtiva ? 'Continuar' : 'Começar';
+  const focoChips = (dados.foco || []).map((m) => `
+    <button type="button" class="th-chip-foco" data-sub="${esc(m.id)}" title="${esc(m.nome)}: ${m.recuperacao}% recuperado">
+      <i class="${m.status}" aria-hidden="true"></i>
+      <span>${esc(m.curto)}</span>
+    </button>`).join('');
+
+  const probsHtml = (dados.problemas || []).length
+    ? `<div class="th-probs" aria-label="Alertas atuais">
+        ${dados.problemas.map((p) => {
+          const attr = p.acao === 'sub' && p.subId
+            ? `data-sub="${esc(p.subId)}"`
+            : p.acao === 'rotina' && p.rotinaId
+              ? `data-ver-rotina="${esc(p.rotinaId)}"`
+              : `data-tr-aba="${esc(p.acao === 'personal' ? 'personal' : p.acao === 'historico' ? 'historico' : 'corpo')}"`;
+          return `<button type="button" class="th-prob-chip ${p.tom}" ${attr}>${esc(p.rotulo)}</button>`;
+        }).join('')}
+      </div>`
+    : '';
+
+  const previewEx = prox?.exercicios?.slice(0, 2).map((it) => formatarNomeExercicio(buscarExercicio(it.id, cat)?.nome || limparTextoCorrompido(it.nome) || it.id)).join(', ');
+
+  return `<article class="th-card" aria-label="Treino de hoje">
+    <div class="th-head">
+      <h2>Treino de hoje</h2>
+      <span class="th-status-badge ${badgeCls}">${esc(badgeTxt)}</span>
+    </div>
+    <div class="th-grid">
+      <button type="button" class="th-mapa" data-tr-aba="corpo" aria-label="Abrir mapa muscular completo">
+        ${renderMapaMuscular(fadigaAtual, { compacto: true, semLegenda: true, interativo: false })}
+        <div class="th-mapa-leg" aria-hidden="true">
+          <span><i class="ativo"></i>Ativo</span>
+          <span><i class="rec"></i>Rec.</span>
+          <span><i class="fad"></i>Fad.</span>
+          <span><i class="desc"></i>Desc.</span>
+        </div>
+      </button>
+      <div class="th-info">
+        <div>
+          <div class="th-rotulo">${prox ? 'Próximo da rotina' : 'Sugestão de hoje'}</div>
+          <div class="th-nome">${esc(nomeProx)}</div>
+          <div class="th-meta">${esc(metaProx || previewEx || 'Monte sua rotina')}</div>
+        </div>
+        <button type="button" class="hv-btn-azul th-btn-start" ${sessaoAtiva ? 'data-iniciar-vazio' : prox ? `data-iniciar-rotina="${esc(prox.id)}"` : 'data-gerar-auto'}>
+          ${ic('play', 'p')} <span>${rotuloAcao}</span>
+        </button>
+        ${focoChips ? `<div class="th-foco-bloco">
+          <span class="th-foco-tit">Focar hoje</span>
+          <div class="th-chips">${focoChips}</div>
+        </div>` : ''}
+      </div>
+    </div>
+    <div class="th-rec">
+      <p>${esc(dados.recomendacao)}</p>
+      <div class="th-rec-rodape">
+        <span class="th-rec-tag">Análise local · sem IA</span>
+        <button type="button" class="th-ask-btn" data-perguntar-personal>${ic('sparkles', 'p')} Perguntar ao personal</button>
+      </div>
+    </div>
+    ${probsHtml}
+  </article>`;
+}
+
+function agendarTreinoHoje(seqAtual) {
+  const sig = assinaturaHojeAtual();
+  if (cacheTreinoHoje.sig === sig && cacheTreinoHoje.dados) return;
+  const calcular = () => {
+    if (seqAtual !== hojeRenderSeq || subAbaHome !== 'rotinas') return;
+    const slot = telaEl?.querySelector('#tr-hoje-slot');
+    if (!slot) return;
+    const dados = calcularTreinoHoje({
+      rotinas: rotinasCache,
+      sessoes: sessoesCache,
+      estadoFadiga: fadigaAtual,
+      prioridades: estado.config.projeto?.prioridades || [],
+      feedbacksRP: cfgTreino().feedbacksRP || {},
+      memoriaFatos: estado.config.iaMemoria?.fatos || [],
+      hoje: chaveData(),
+      agoraMs: Date.now(),
+    });
+    cacheTreinoHoje = { sig, dados };
+    slot.innerHTML = htmlCartaoTreinoHoje(dados);
+    ligarFallbackMapa(slot);
+  };
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => setTimeout(calcular, 0));
+  } else {
+    setTimeout(calcular, 0);
+  }
+}
+
+function ligarArrastarTreino() {
+  const tabsEl = telaEl?.querySelector('#tr-subtabs');
+  if (tabsEl) {
+    ligarArrastar(tabsEl, {
+      seletor: '[data-tr-aba]',
+      idDe: (el) => el.dataset.trAba || '',
+      eixo: 'x',
+      atrasoMs: 400,
+      ignorarBotoesInternos: false,
+      aoReordenar: (novaOrdem) => {
+        if (novaOrdem.length === ABAS_TREINO_PADRAO.length) {
+          salvarOrdemTreino('ordemAbas', novaOrdem);
+          aviso('Ordem das abas salva.');
+        }
+      },
+    });
+  }
+  const cardsEl = telaEl?.querySelector('#tr-treinos-cards');
+  if (cardsEl) {
+    ligarArrastar(cardsEl, {
+      seletor: '[data-tr-card]',
+      idDe: (el) => el.dataset.trCard || '',
+      eixo: 'y',
+      atrasoMs: 400,
+      aoReordenar: (novaOrdem) => {
+        if (novaOrdem.length === CARTOES_TREINOS_PADRAO.length) {
+          salvarOrdemTreino('ordemCartoes', novaOrdem);
+          aviso('Ordem dos cartões salva.');
+        }
+      },
+    });
+  }
+}
+
 function htmlAbaRotinas() {
   const cat = catalogoAtual();
   const temAtivo = !!sessaoAtiva;
-  return `
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin:-4px 0 -2px">
-      <button type="button" class="hv-pill" data-equipamentos aria-label="Alterar modalidade e equipamentos de treino">
-        ${ic('sliders-horizontal', 'p')} <span>${esc(rotuloModalidadeAtual())}</span>
-      </button>
-    </div>
+  const sig = assinaturaHojeAtual();
+  const dadosHoje = cacheTreinoHoje.sig === sig ? cacheTreinoHoje.dados : null;
 
-    <div class="hv-start-row">
-      <button type="button" class="hv-start-empty${temAtivo ? ' ativo' : ''}" data-iniciar-vazio>
-        ${temAtivo
-          ? `<span>Continuar: ${esc(sessaoAtiva.nome)}</span>${ic('play', 'p')}`
-          : `${ic('plus', 'p')}<span>Iniciar treino vazio</span>`}
-      </button>
-      ${temAtivo ? `<button type="button" class="hv-cancel-btn" data-descartar-home aria-label="Cancelar treino em andamento" title="Cancelar treino">${ic('x', 'p')}</button>` : ''}
-    </div>
+  const blocos = {
+    hoje: `<section class="tr-bloco-card" data-tr-card="hoje">
+      <div id="tr-hoje-slot">${dadosHoje ? htmlCartaoTreinoHoje(dadosHoje) : htmlCartaoTreinoHojeSkeleton()}</div>
+    </section>`,
+    acoes: `<section class="tr-bloco-card" data-tr-card="acoes">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <button type="button" class="hv-pill" data-equipamentos aria-label="Alterar modalidade e equipamentos de treino">
+          ${ic('sliders-horizontal', 'p')} <span>${esc(rotuloModalidadeAtual())}</span>
+        </button>
+      </div>
+      <div class="hv-start-row">
+        <button type="button" class="hv-start-empty${temAtivo ? ' ativo' : ''}" data-iniciar-vazio>
+          ${temAtivo
+            ? `<span>Continuar: ${esc(sessaoAtiva.nome)}</span>${ic('play', 'p')}`
+            : `${ic('plus', 'p')}<span>Iniciar treino vazio</span>`}
+        </button>
+        ${temAtivo ? `<button type="button" class="hv-cancel-btn" data-descartar-home aria-label="Cancelar treino em andamento" title="Cancelar treino">${ic('x', 'p')}</button>` : ''}
+      </div>
+      <div class="hv-duo">
+        <button type="button" class="hv-duo-btn" data-nova-rotina>${ic('notebook-pen', 'p')} Novo treino</button>
+        <button type="button" class="hv-duo-btn" data-gerar-auto>${ic('sparkles', 'p')} Montar treino</button>
+      </div>
+    </section>`,
+    rotinas: `<section class="tr-bloco-card" data-tr-card="rotinas">
+      <div class="tr-sec-h"><h2>Meus treinos (${rotinasCache.length})</h2>${sessoesCache.length ? `<button type="button" class="tr-link" data-sinc-hevy>${ic('rotate-ccw', 'p')} Enxugar do histórico</button>` : ''}</div>
+      <div class="hv-treinos-grid">
+      ${rotinasCache.length ? rotinasCache.map((r) => {
+        const listaTxt = (r.exercicios || []).map((item) => formatarNomeExercicio(buscarExercicio(item.id, cat)?.nome || limparTextoCorrompido(item.nome) || item.id)).join(', ');
+        return `<article class="hv-rotina">
+          <div class="hv-rotina-h" data-ver-rotina="${esc(r.id)}" role="button" tabindex="0">
+            <b>${esc(limparTextoCorrompido(r.nome))}</b>
+            <button type="button" class="hv-rotina-menu" data-editar-rotina="${esc(r.id)}" aria-label="Editar treino ${esc(limparTextoCorrompido(r.nome))}">${ic('ellipsis', 'p')}</button>
+          </div>
+          <p class="hv-rotina-desc" data-ver-rotina="${esc(r.id)}" role="button" tabindex="0">${esc(listaTxt || r.descricao || 'Sem exercícios ainda')}</p>
+          <button type="button" class="hv-btn-azul" data-iniciar-rotina="${esc(r.id)}">Começar treino</button>
+        </article>`;
+      }).join('') : `<div class="tr-vazio">Nenhum treino salvo ainda. Toque em "Novo treino" acima.</div>`}
+      </div>
+    </section>`,
+  };
 
-    <div class="tr-sec-h"><h2>Treinos</h2>${sessoesCache.length ? `<button type="button" class="tr-link" data-sinc-hevy>${ic('rotate-ccw', 'p')} Enxugar do histórico</button>` : ''}</div>
-    <div class="hv-duo">
-      <button type="button" class="hv-duo-btn" data-nova-rotina>${ic('notebook-pen', 'p')} Novo treino</button>
-      <button type="button" class="hv-duo-btn" data-gerar-auto>${ic('sparkles', 'p')} Montar treino</button>
-    </div>
-
-    <p class="mudo" style="margin:2px 2px -4px;font-size:var(--fs-13)">Meus treinos (${rotinasCache.length})</p>
-    <div class="hv-treinos-grid">
-    ${rotinasCache.length ? rotinasCache.map((r) => {
-      const listaTxt = (r.exercicios || []).map((item) => formatarNomeExercicio(buscarExercicio(item.id, cat)?.nome || limparTextoCorrompido(item.nome) || item.id)).join(', ');
-      return `<article class="hv-rotina">
-        <div class="hv-rotina-h" data-ver-rotina="${esc(r.id)}" role="button" tabindex="0">
-          <b>${esc(limparTextoCorrompido(r.nome))}</b>
-          <button type="button" class="hv-rotina-menu" data-editar-rotina="${esc(r.id)}" aria-label="Editar treino ${esc(limparTextoCorrompido(r.nome))}">${ic('ellipsis', 'p')}</button>
-        </div>
-        <p class="hv-rotina-desc" data-ver-rotina="${esc(r.id)}" role="button" tabindex="0">${esc(listaTxt || r.descricao || 'Sem exercícios ainda')}</p>
-        <button type="button" class="hv-btn-azul" data-iniciar-rotina="${esc(r.id)}">Começar treino</button>
-      </article>`;
-    }).join('') : `<div class="tr-vazio">Nenhum treino salvo ainda. Toque em "Novo treino" acima.</div>`}
-    </div>`;
+  const ordem = ordemCartoesTreinosAtual();
+  return `<div class="tr-treinos-cards" id="tr-treinos-cards">${ordem.map((id) => blocos[id] || '').join('')}</div>`;
 }
 
 function htmlAbaCorpo() {
@@ -542,6 +763,12 @@ function htmlAbaHistorico() {
 
 function ligarEventosHome() {
   telaEl.onclick = async (e) => {
+    if (e.target.closest('[data-perguntar-personal]')) {
+      perguntaPersonalPendente = cacheTreinoHoje.dados?.perguntaPersonal
+        || 'O que você recomenda focar no meu treino de hoje?';
+      subAbaHome = 'personal';
+      return desenharHome();
+    }
     const aba = e.target.closest('[data-tr-aba]');
     if (aba) { subAbaHome = aba.dataset.trAba; return desenharHome(); }
     if (e.target.closest('[data-toggle-multi]')) {
@@ -805,6 +1032,7 @@ function desenharSessao() {
   </div>
   ${timerDescanso ? renderTimerHtml() : ''}`;
 
+  ligarFallbackMapa(telaEl);
   ligarFallbackAvatares(telaEl);
   ligarEventosSessao();
   iniciarRelogios();
@@ -1165,6 +1393,7 @@ function folhaDistribuicaoMuscular() {
         <span class="hv-musc-val" style="color:${g.seriesSessao > 0 ? 'var(--acento)' : 'var(--txt2)'};font-weight:${g.seriesSessao > 0 ? '700' : '500'}">${fmtKg(g.seriesSessao)}</span>
       </div>`).join('')}
     </div>`);
+  ligarFallbackMapa(p);
   p.onclick = (e) => {
     const sub = e.target.closest('[data-sub]');
     if (sub) folhaSubmusculo(sub.dataset.sub);
@@ -1436,6 +1665,7 @@ function folhaDetalheExercicio(exId) {
     <div id="ex-det-corpo"></div>`);
 
   const ligarPalco = (box) => {
+    ligarFallbackMapa(box);
     box.querySelectorAll('[data-mv]').forEach((b) => {
       b.onclick = () => { modoVisual = b.dataset.mv; pintar(); };
     });

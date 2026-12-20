@@ -10,7 +10,7 @@ const ehArquivoDados = (u) => {
 const ARQUIVOS = [
   './', 'index.html', 'css/app.css', 'css/treino.css', 'css/nutri.css', 'manifest.webmanifest', 'foods.json', 'porcoes.json',
   'js/app.js', 'js/auth.js', 'js/worker-cli.js', 'js/db.js', 'js/diary.js', 'js/foods.js', 'js/goals.js', 'js/state.js', 'js/ui.js', 'js/rascunhos.js', 'js/utils.js',
-  'js/exercicios.js', 'js/exercicios-midia.js', 'exercicios-repcount.json', 'js/treino.js', 'js/treino-pro.js', 'js/mapa-muscular.js', 'js/views/treino.js', 'js/views/corpo.js',
+  'js/exercicios.js', 'js/exercicios-midia.js', 'exercicios-repcount.json', 'js/treino.js', 'js/treino-pro.js', 'js/treino-hoje.js', 'js/arrastar.js', 'js/mapa-muscular.js', 'js/views/treino.js', 'js/views/corpo.js',
   'icons/corpo-anatomia.png',
   'js/nutri-plus.js', 'js/projetos.js', 'js/views/nutri.js', 'js/views/projeto-ui.js',
   'js/custom.js', 'js/csv.js', 'js/photos.js', 'js/off.js', 'js/views/scanner.js',
