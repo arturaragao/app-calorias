@@ -1,10 +1,17 @@
 // db.js — armazenamento: IndexedDB com fallback para localStorage e migração de esquema.
 // API mínima: get/put/del/getAll por "store". As stores já existem para as próximas etapas.
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 const DB_NOME = 'app-calorias';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 export const STORES = ['kv', 'diary', 'customFoods', 'recipes', 'weights', 'water', 'circumferences', 'skinfolds', 'photos', 'workouts', 'routines', 'pantry', 'evaluations'];
+// Stores só deste aparelho (fila de saída e metadados da sincronização): nunca entram em backup nem no sync.
+export const STORES_LOCAIS = ['outbox', 'syncMeta'];
+const TODAS = [...STORES, ...STORES_LOCAIS];
+// Chaves de kv que NÃO sincronizam (estado só deste aparelho). `treinoAtivo` sincroniza de propósito.
+export const KV_LOCAIS = ['meta', 'syncMeta', 'drive', 'fileId', 'driveToken', 'driveFalhouEm', 'dietaWorkerSessao', 'dietaWorkerUrl', 'dietaAparelho', 'dietaAuth', 'escalaFonte', 'dicasVistas', 'tema', 'vibrar'];
+/** Esta (store, chave) entra na sincronização? Fotos, stores locais e chaves locais de kv ficam fora. */
+export const sincronizavel = (store, chave) => STORES.includes(store) && store !== 'photos' && !(store === 'kv' && KV_LOCAIS.includes(chave));
 
 // ---------- Migração (pura, testável) ----------
 // Cada função recebe o "estado" { kv: {chave: valor}, ... } e devolve o estado na versão seguinte.
@@ -33,6 +40,8 @@ export const MIGRACOES = {
     kv.meta = { ...(kv.meta || {}), schemaVersion: 3 };
     return { ...estado, kv };
   },
+  // 3 -> 4: stores locais outbox e syncMeta (criadas ao abrir o banco); não mexe nos dados.
+  4: (estado) => ({ ...estado, kv: { ...(estado.kv || {}), meta: { ...(estado.kv?.meta || {}), schemaVersion: 4 } } }),
 };
 
 export function migrar(estado, de, ate = SCHEMA_VERSION) {
@@ -54,7 +63,7 @@ function abrirIDB() {
     }, 3500);
     const req = indexedDB.open(DB_NOME, DB_VERSION);
     req.onupgradeneeded = () => {
-      for (const s of STORES) if (!req.result.objectStoreNames.contains(s)) req.result.createObjectStore(s);
+      for (const s of TODAS) if (!req.result.objectStoreNames.contains(s)) req.result.createObjectStore(s);
     };
     req.onsuccess = () => {
       if (finalizado) { try { req.result.close(); } catch {} return; }
@@ -122,7 +131,7 @@ function lsBackend() {
 }
 
 function memoriaBackend() {
-  const m = Object.fromEntries(STORES.map((s) => [s, new Map()]));
+  const m = Object.fromEntries(TODAS.map((s) => [s, new Map()]));
   return {
     tipo: 'memoria',
     get: async (s, k) => m[s].get(k),
@@ -146,18 +155,43 @@ export async function pausarEventosAlteracao(fn) {
 }
 
 /** Grava em localStorage a hora da última alteração e avisa a sincronização em tempo real. */
-function marcarAlteracoes(b) {
+// Também registra cada chave alterada na fila de saída (outbox) da sincronização: `store|chave` → {store, chave, ts, excluido}.
+// A fila é gravada com o backend CRU (b.cru), então não gera outra entrada. `b.cru` também serve ao próprio sync
+// para aplicar mudanças remotas sem voltar para a fila. `b.aoOutbox` (opcional) é chamado após cada registro.
+export function marcarAlteracoes(b, { agora = () => Date.now() } = {}) {
+  const cru = { get: b.get, put: b.put, del: b.del, getAll: b.getAll, replaceStore: b.replaceStore };
+  b.cru = cru;
   const marca = () => {
     if (eventosPausados > 0) return;
     try { localStorage.setItem('alteradoEm', String(Date.now())); } catch {}
     try { if (typeof window !== 'undefined') window.dispatchEvent(new Event('dieta-mudou')); } catch {}
   };
-  const { put, del, replaceStore } = b;
   const ehEspelhoAtivo = (s, k) => s === 'kv' && k === 'treinoAtivo';
-  b.put = async (...a) => { const r = await put(...a); if (!ehEspelhoAtivo(a[0], a[1])) marca(); return r; };
-  b.del = async (...a) => { const r = await del(...a); if (!ehEspelhoAtivo(a[0], a[1])) marca(); return r; };
-  if (replaceStore) b.replaceStore = async (...a) => { const r = await replaceStore(...a); marca(); return r; };
+  const registrar = async (store, chaves) => {   // chaves: [[chave, excluido]]
+    if (eventosPausados > 0) return;
+    let algum = false;
+    for (const [chave, excluido] of chaves) {
+      if (!sincronizavel(store, chave)) continue;
+      await cru.put('outbox', `${store}|${chave}`, { store, chave, ts: agora(), excluido: !!excluido });
+      algum = true;
+    }
+    if (algum) { try { b.aoOutbox?.(); } catch {} }
+  };
+  b.put = async (s, k, v) => { const r = await cru.put(s, k, v); await registrar(s, [[k, false]]); if (!ehEspelhoAtivo(s, k)) marca(); return r; };
+  b.del = async (s, k) => { const r = await cru.del(s, k); await registrar(s, [[k, true]]); if (!ehEspelhoAtivo(s, k)) marca(); return r; };
+  if (cru.replaceStore) b.replaceStore = async (s, entries) => {
+    const antes = sincronizavel(s, '') || s === 'kv' ? (await cru.getAll(s)).map(([k]) => k) : [];
+    const r = await cru.replaceStore(s, entries);
+    const novas = new Set(entries.map(([k]) => k));
+    await registrar(s, [...entries.map(([k]) => [k, false]), ...antes.filter((k) => !novas.has(k)).map((k) => [k, true])]);
+    marca();
+    return r;
+  };
+  return b;
 }
+
+/** Backend em memória já instrumentado (usado por iniciarDB sem armazenamento e pelos testes de sincronização). */
+export const criarBackendMemoria = (opcoes) => marcarAlteracoes(memoriaBackend(), opcoes);
 
 export async function iniciarDB() {
   try {

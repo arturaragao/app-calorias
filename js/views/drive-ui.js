@@ -3,6 +3,7 @@
 import { validarBackup, importar } from '../backup.js';
 import { estadoDrive, salvarEstadoDrive, clientId, obterToken, enviarBackup, baixarBackup, desconectar, sincronizarAgora, horaUltimoSync, statusSync } from '../drive.js';
 import { lerSessaoAuth, sairConta } from '../auth.js';
+import { syncInstancia } from '../sync-rede.js';
 import { $, esc, aviso, confirmar } from '../ui.js';
 
 const kb = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
@@ -19,7 +20,10 @@ export async function confirmarEImportar(obj, origem = '') {
     'Isso SUBSTITUI os dados atuais deste aparelho. Continuar?';
   if (!(await confirmar(resumo, { titulo: 'Restaurar backup', ok: 'Restaurar' }))) return;
   try {
+    const sy = syncInstancia();
+    const antes = sy ? await sy.chavesSincronizaveis().catch(() => []) : [];   // para marcar como excluído o que o backup não tem
     await importar(obj);
+    try { await sy?.reenviarTudo(antes); } catch {}   // o backup restaurado entra na fila de saída (não passa pelo gancho)
     try { sessionStorage.setItem('importado', '1'); } catch {}
     location.hash = '#diario';
     location.reload();
@@ -94,6 +98,13 @@ export function ligarCartaoDrive(tela, aoMudar) {
     const op = b.dataset.dr;
     if (op === 'restaurar') return restaurarDoDrive();
     if (op === 'sair') {
+      // alterações ainda não confirmadas pelo servidor: tenta enviar e, se sobrar, pede confirmação (a fila nunca é apagada)
+      const sy = syncInstancia();
+      if (sy) {
+        if (sy.estado().pendentes) await sy.sincronizarAgora().catch(() => {});
+        const n = sy.estado().pendentes;
+        if (n && !(await confirmar(`Há ${n} alteração(ões) que ainda não chegaram ao servidor. Elas ficam salvas neste aparelho, mas não aparecem nos outros até você entrar de novo e sincronizar. Sair mesmo assim?`, { titulo: 'Alterações não enviadas', ok: 'Sair mesmo assim', perigo: true }))) return;
+      }
       if (!(await confirmar('Sair da conta Google neste aparelho? Será preciso entrar novamente com uma conta autorizada.', { titulo: 'Sair da conta', ok: 'Sair' }))) return;
       sairConta(); location.reload(); return;
     }

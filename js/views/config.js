@@ -12,6 +12,7 @@ import { aplicarTema } from '../app.js';
 import { uid, chaveData, fmtNum, fmtKcal, lerNumero, fmtData } from '../utils.js';
 import { exportar, apagarTudo } from '../backup.js';
 import { cartaoDrive, ligarCartaoDrive, confirmarEImportar } from './drive-ui.js';
+import { cartaoSync, ligarCartaoSync } from './sync-ui.js';
 import { lerChave, salvarChave, chaveValida, rotuloCota, lerPonte, salvarPonte, testarPonte, lerPerfilModelo, salvarPerfilModelo } from '../ia.js';
 import { lerWorkerUrl, salvarWorkerUrl, testarWorker } from '../worker-cli.js';
 import { limiteDiario, definirLimite, LIMITE_PADRAO } from '../ia-cota.js';
@@ -103,6 +104,7 @@ export async function render(tela) {
       <ul class="lista" id="refs"></ul>
       <p class="mudo">Renomear, reordenar ou remover. Itens já lançados em dias anteriores são mantidos.</p></div>
     <p class="secao">Dados</p>
+    ${cartaoSync()}
     ${cartaoDrive()}
     <div class="card" id="backup"><h2 style="margin-bottom:6px">Backup em arquivo</h2>
       <p class="mudo" id="bk-info" style="margin-top:0"></p>
@@ -185,6 +187,7 @@ export async function render(tela) {
     try { obj = JSON.parse(await arq.text()); } catch { return aviso('Arquivo não é um JSON válido.'); }
     await confirmarEImportar(obj);
   };
+  ligarCartaoSync(tela);
   ligarCartaoDrive(tela, () => infoBackup(tela));
   $('#f-ia', tela).onsubmit = (e) => {
     e.preventDefault();

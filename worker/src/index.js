@@ -18,6 +18,8 @@ export const CHAVES_GEMINI_PERMITIDAS = new Set(['contents', 'generationConfig',
 export const TOOLS_GEMINI_PERMITIDAS = new Set(['url_context', 'google_search']);
 const COTA_PADRAO_DIA = 400;
 const COTA_TTL_SEG = 2 * 86400;
+const LIMITE_ENVIO = 6 * 1024 * 1024; // /sync/enviar
+export { ContaSync } from './conta-sync.js';
 const enc = new TextEncoder();
 
 export function origemPermitida(origin) {
@@ -130,9 +132,9 @@ async function verificarSessao(token, secret) {
   } catch { return null; }
 }
 
-async function exigirSessao(request, env) {
+async function exigirSessao(request, env, tokenQuery = '') {
   const auth = request.headers.get('Authorization') || '';
-  const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+  const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : tokenQuery;
   const s = await verificarSessao(token, env.SESSION_SECRET);
   if (!s) return null;
   if (!listaPermitidos(env).includes(s.email)) return null;
@@ -184,7 +186,45 @@ export default {
         ok: true,
         ia: !!env.GEMINI_API_KEY,
         drive: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.DIETA_KV),
+        sync: !!env.CONTA_SYNC,
       }, 200, request);
+    }
+
+    // ---- Sincronização v45 (Durable Object por conta) ----
+    if (rota.startsWith('/sync/')) {
+      const ehWs = rota === '/sync/ws';
+      const ses = await exigirSessao(request, env, ehWs ? (url.searchParams.get('token') || '') : '');
+      if (!ses) return json({ erro: 'Sessão inválida.' }, 401, request);
+      if (!env.CONTA_SYNC) return json({ erro: 'sync indisponível' }, 503, request);
+      const conta = env.CONTA_SYNC.get(env.CONTA_SYNC.idFromName(ses.email));
+      const interno = (caminho, init) => conta.fetch(`https://conta${caminho}`, init);
+      const repassar = async (r) => new Response(r.body, {
+        status: r.status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...corsHeaders(request) },
+      });
+
+      if (ehWs && request.method === 'GET') {
+        if (request.headers.get('Upgrade') !== 'websocket') return json({ erro: 'Esperado WebSocket.' }, 426, request);
+        return conta.fetch(new Request(`https://conta/ws?aparelho=${encodeURIComponent(url.searchParams.get('aparelho') || '')}`, request));
+      }
+      if (rota === '/sync/enviar' && request.method === 'POST') {
+        const texto = await request.text();
+        if (enc.encode(texto).length > LIMITE_ENVIO) return json({ erro: 'Envio grande demais (máx. 6 MB).' }, 413, request);
+        return repassar(await interno('/enviar', { method: 'POST', body: texto }));
+      }
+      if (rota === '/sync/puxar' && request.method === 'GET') {
+        const desde = Math.max(Number(url.searchParams.get('desde')) || 0, 0);
+        const limite = Math.min(Math.max(parseInt(url.searchParams.get('limite'), 10) || 500, 1), 1000);
+        return repassar(await interno(`/puxar?desde=${desde}&limite=${limite}`));
+      }
+      if (rota === '/sync/historico' && request.method === 'GET') {
+        const q = new URLSearchParams({ store: url.searchParams.get('store') || '', chave: url.searchParams.get('chave') || '' });
+        return repassar(await interno(`/historico?${q}`));
+      }
+      if (rota === '/sync/historico/recentes' && request.method === 'GET') {
+        const limite = Math.min(Math.max(parseInt(url.searchParams.get('limite'), 10) || 50, 1), 200);
+        return repassar(await interno(`/historico/recentes?limite=${limite}`));
+      }
+      if (rota === '/sync/estado' && request.method === 'GET') return repassar(await interno('/estado'));
     }
 
     if (rota === '/auth/google' && request.method === 'POST') {

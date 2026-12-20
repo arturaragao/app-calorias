@@ -8,6 +8,15 @@ compatibility_date = "2025-10-01"
 binding = "DIETA_KV"
 id = "f30263f46b034151a3eadf824ad3e94b"
 
+# Sincronização v45: um Durable Object (SQLite) por conta.
+[[durable_objects.bindings]]
+name = "CONTA_SYNC"
+class_name = "ContaSync"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ContaSync"]
+
 # Configure todos os segredos via Cloudflare (NUNCA coloque neste arquivo):
 # npx wrangler secret put ALLOWED_EMAILS
 # npx wrangler secret put SESSION_SECRET

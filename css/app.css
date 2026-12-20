@@ -1023,7 +1023,7 @@ label.linha:has(> input[type=checkbox]) { min-height: 48px; }
 .nav-sync[data-status="sincronizando"] .nav-sync-dot { background: var(--acento); }
 .nav-sync[data-status="pendente"] .nav-sync-dot,
 .nav-sync[data-status="expirado"] .nav-sync-dot { background: var(--alerta); }
-.nav-sync[data-status="offline"] .nav-sync-dot { background: var(--perigo); }
+.nav-sync[data-status="offline"] .nav-sync-dot { background: var(--txt2); }
 
 /* ---------- Layout adaptativo para computador (>= 960 px) ---------- */
 @media (min-width: 960px) {

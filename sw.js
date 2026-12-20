@@ -1,5 +1,5 @@
 // sw.js — cache versionado leve (offline). Ao mudar arquivos, incremente VERSAO.
-const VERSAO = 'v44';   // manter igual a js/versao.js
+const VERSAO = 'v45';   // manter igual a js/versao.js
 const CACHE = `calorias-${VERSAO}`;
 const CACHE_DADOS = 'calorias-dados-v1';
 const ARQUIVOS_DADOS = new Set(['foods.json', 'porcoes.json']);
@@ -20,7 +20,7 @@ const ARQUIVOS = [
   'js/views/onboarding.js', 'js/views/config.js', 'js/views/progresso.js',
   'js/progress.js', 'js/backup.js', 'js/versao.js',
   'js/views/alimento-form.js', 'js/views/receita.js', 'js/views/fotos.js', 'js/views/importar.js',
-  'js/ia.js', 'js/coach-memoria.js', 'js/views/especialista-ui.js', 'js/drive.js', 'js/views/foto-ia.js', 'js/views/drive-ui.js',
+  'js/ia.js', 'js/coach-memoria.js', 'js/views/especialista-ui.js', 'js/drive.js', 'js/views/foto-ia.js', 'js/views/drive-ui.js', 'js/sync.js', 'js/sync-rede.js', 'js/views/sync-ui.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
   'icons/atalho-adicionar.png', 'icons/atalho-codigo.png', 'icons/atalho-peso.png', 'icons/atalho-foto.png', 'icons/atalho-falar.png', 'icons/atalho-agua.png',
   'js/views/relatorio-img.js', 'js/views/salvas.js',

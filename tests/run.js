@@ -1272,13 +1272,13 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
 
   t('Migração v1 -> v3 e v2 -> v3 preservam dados e criam stores pantry/evaluations', () => {
     const v1 = { kv: { meta: { schemaVersion: 1 }, perfil: { peso: 80 }, config: { tema: 'escuro' } } };
-    const v3 = DB.migrar(v1, 1);
+    const v3 = DB.migrar(v1, 1, 3);
     if (v3.kv.meta.schemaVersion !== 3) throw new Error('esperava v3');
     if (v3.kv.config.tema !== 'escuro' || !v3.kv.config.equipamentosCasa?.length) throw new Error('perdeu config v2');
     if (typeof v3.kv.config.porcoesAprendidas !== 'object') throw new Error('porcoesAprendidas ausente');
     if (!DB.STORES.includes('pantry') || !DB.STORES.includes('evaluations')) throw new Error('stores v3 ausentes');
     const bkV2 = { app: 'app-calorias', schemaVersion: 2, exportadoEm: '2026-12-19T00:00:00Z', comFotos: false, stores: { kv: [['perfil', { peso: 80 }]] } };
-    if (!BK.validarBackup(bkV2).ok || BK.migrarBackup(bkV2).schemaVersion !== 3) throw new Error('backup v2 falhou');
+    if (!BK.validarBackup(bkV2).ok || BK.migrarBackup(bkV2).schemaVersion !== DB.SCHEMA_VERSION) throw new Error('backup v2 falhou');
   });
 
   t('Memória de porções: média móvel exponencial 0,7/0,3', () => {
@@ -1706,8 +1706,8 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
       throw new Error('graficoExercicioSVG sem pontos/tooltip interativos');
     }
     const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-    if (!sw.includes("const VERSAO = 'v44'")) throw new Error('sw.js não está em v44');
-    if (sw.includes("calorias-midia-v1") || sw.includes("resp.type === 'opaque'")) {
+    if (!sw.includes("const VERSAO = 'v45'")) throw new Error('sw.js não está em v45');
+    if (/caches\.open\([^)]*midia/.test(sw) || sw.includes("resp.type === 'opaque'")) {
       throw new Error('sw.js ainda faz cache opaco pesado!');
     }
     if (!sw.includes("CACHE_DADOS = 'calorias-dados-v1'") || !sw.includes('k !== CACHE_DADOS')) {
@@ -1918,6 +1918,26 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
     eq(corr[0].id, 'w-longo');
     eq(corr[0].fimMs, ini19 + 45 * 60000);
   });
+}
+
+// ---------- Sincronização v45 (servidor + cliente, testes assíncronos) ----------
+await Promise.all(pendentes);
+{
+  const pend = [];
+  const ta = (nome, fn) => pend.push([nome, fn]);
+  const { testes: testesServidor } = await import('./sync-servidor.test.js');
+  const { testes: testesCliente } = await import('./sync-cliente.test.js');
+  // comparação profunda (objetos/listas por JSON) para os testes de sync
+  const eqProfundo = (a, b, msg = '') => {
+    if (a && typeof a === 'object' || b && typeof b === 'object') {
+      if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${msg} esperado ${JSON.stringify(b)}, obtido ${JSON.stringify(a)}`);
+    } else eq(a, b, msg);
+  };
+  await testesServidor(ta, eqProfundo);
+  await testesCliente(ta, eqProfundo);
+  for (const [nome, fn] of pend) {
+    try { await fn(); ok++; } catch (e) { falhas.push(`sync: ${nome}: ${e.message}`); }
+  }
 }
 
 // ---------- Resultado ----------

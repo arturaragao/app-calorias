@@ -1,10 +1,13 @@
 // app.js — inicialização, roteamento por hash, tema e service worker.
 
-import { iniciarDB, db } from './db.js';
+import { iniciarDB, db, db as bancoDados } from './db.js';
 import { estado, carregarEstado } from './state.js';
 import { $, $$, aviso, abrirFolha, fecharFolha, esqueleto, esc } from './ui.js';
 import { chaveData } from './utils.js';
-import { clientId, agendarPush, puxarSeMaisNovo, sincronizarAgora, statusSync, horaUltimoSync, renovarNoClique } from './drive.js';
+import { clientId, agendarPush, puxarSeMaisNovo, sincronizarAgora, statusSync, horaUltimoSync, renovarNoClique, estadoDrive, backupDevido, obterToken, enviarBackup, baixarBackup } from './drive.js';
+import { montarBackup, importar, mesclarBackup } from './backup.js';
+import { syncNovoDisponivel, iniciarSyncReal, syncInstancia } from './sync-rede.js';
+import { abrirDetalhesSync, rotuloSync } from './views/sync-ui.js';
 import { carregarBase } from './foods.js';
 import { exigeLogin, lerSessaoAuth, renderTelaLogin } from './auth.js';
 import { aplicarCores } from './cores.js';
@@ -215,9 +218,20 @@ const SYNC_ROTULO = {
   offline: 'Offline',
 };
 
+// Com Worker + sessão, o sync novo (WebSocket, js/sync.js) é o meio de sincronizar e o Drive vira só backup diário.
+// Sem Worker/sessão, ou se o servidor responder 503, vale o comportamento antigo do Drive.
+let modoNovo = false;
+
 function atualizarIndicadorSync() {
   const btn = $('#btn-sync-nav');
   if (!btn) return;
+  if (modoNovo && syncInstancia()) {
+    const r = rotuloSync(syncInstancia().estado());
+    btn.dataset.status = r.status;
+    const t = $('#nav-sync-txt');
+    if (t) t.textContent = r.txt;
+    return;
+  }
   const st = statusSync();
   btn.dataset.status = st;
   const txt = $('#nav-sync-txt');
@@ -226,11 +240,53 @@ function atualizarIndicadorSync() {
   txt.textContent = st === 'ok' && h ? `Sync · ${h}` : (SYNC_ROTULO[st] || 'Sync');
 }
 
+let redesenhoPendente = false;
+const campoComFoco = () => { const a = document.activeElement; return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
+document.addEventListener('focusout', () => setTimeout(() => {
+  if (redesenhoPendente && !campoComFoco() && $('#folha')?.hidden) { redesenhoPendente = false; navegar(); }
+}, 300));
+
 async function aoAtualizarRemoto() {
   await carregarEstado();
+  if (modoNovo) { try { localStorage.setItem('alteradoEm', String(Date.now())); } catch {} }   // o backup diário do Drive enxerga a novidade
   const temTreino = (() => { try { return !!localStorage.getItem('treinoAtivo'); } catch { return false; } })();
-  if ($('#folha')?.hidden && !temTreino) await navegar();
-  aviso('Sincronizado com o Google Drive.');
+  if (temTreino) return;                                   // nunca atrapalha o treino em andamento
+  if (!$('#folha')?.hidden || campoComFoco()) { redesenhoPendente = true; return; }   // redesenha depois de fechar a folha / sair do campo
+  await navegar();
+  if (!modoNovo) aviso('Sincronizado com o Google Drive.');
+}
+
+// ---------- Sync novo: ligação com o Drive (migração e backup diário) ----------
+/** Uma mesclagem com o backup do Drive antes da primeira subida (nada que só estava lá se perde). */
+async function mesclarComDrive() {
+  if (!estadoDrive().conectado) return;
+  const token = await obterToken();
+  if (!token) return;
+  const { obj } = await baixarBackup(token);
+  await importar(mesclarBackup(await montarBackup(false), obj), { preservarTreinoAtivo: true });
+}
+
+/** No modo novo o Drive guarda só uma cópia por dia (arquivo inteiro). */
+async function backupDiarioDrive() {
+  try {
+    const alterado = Number(localStorage.getItem('alteradoEm')) || 0;
+    if (!backupDevido(estadoDrive(), alterado, Date.now())) return;
+    const token = await obterToken();
+    if (token) await enviarBackup(token);
+  } catch (e) { console.warn('Backup diário no Drive:', e?.message || e); }
+}
+
+function ligarSyncNovo() {
+  modoNovo = true;
+  iniciarSyncReal({
+    db: bancoDados, aoAtualizar: aoAtualizarRemoto, aoEstado: atualizarIndicadorSync, mesclarDrive: mesclarComDrive,
+    aoIndisponivel: () => {                                // 503: volta para o sync antigo do Drive
+      modoNovo = false; atualizarIndicadorSync();
+      puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto, forcar: true }).catch(() => {});
+    },
+  });
+  setTimeout(backupDiarioDrive, 20000);
+  setInterval(() => { if (document.visibilityState === 'visible') backupDiarioDrive(); }, 30 * 60000);
 }
 
 function aquecerAppEmOcioso() {
@@ -328,16 +384,17 @@ async function iniciarAppPosAuth() {
 
   if (!syncListenersLigados) {
     syncListenersLigados = true;
-    window.addEventListener('dieta-mudou', () => agendarPush());
+    window.addEventListener('dieta-mudou', () => { if (!modoNovo) agendarPush(); });
     window.addEventListener('dieta-sync-status', atualizarIndicadorSync);
     window.addEventListener('dieta-treino-ativo', atualizarIndicadorTreino);
-    window.addEventListener('focus', () => puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto }).catch(() => {}));
+    window.addEventListener('focus', () => { if (!modoNovo) puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto }).catch(() => {}); });
     window.addEventListener('online', () => {
       atualizarIndicadorSync();
-      puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto, forcar: true }).catch(() => {});
+      if (!modoNovo) puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto, forcar: true }).catch(() => {});
     });
     window.addEventListener('offline', atualizarIndicadorSync);
     document.addEventListener('visibilitychange', () => {
+      if (modoNovo) return;                                  // o sync novo cuida da visibilidade sozinho
       if (document.visibilityState === 'visible') {
         atualizarIndicadorTreino();
         verificarTreinoEsquecido();
@@ -349,11 +406,13 @@ async function iniciarAppPosAuth() {
     });
     // Renovação silenciosa no próximo toque caso o token OAuth tenha expirado (padrão Rádio)
     document.addEventListener('click', () => {
+      if (modoNovo) return;
       renovarNoClique({ aoAtualizar: aoAtualizarRemoto }).catch(() => {});
     }, { passive: true });
     const btnSync = $('#btn-sync-nav');
     if (btnSync) {
       btnSync.onclick = async () => {
+        if (modoNovo) { abrirDetalhesSync(); return; }
         try {
           const r = await sincronizarAgora({ interativo: true, aoAtualizar: aoAtualizarRemoto });
           if (!r?.atualizado && !r?.semToken) aviso('Tudo sincronizado.');
@@ -364,7 +423,7 @@ async function iniciarAppPosAuth() {
     }
     if (!timerIntervaloSync) {
       timerIntervaloSync = setInterval(() => {
-        if (document.visibilityState === 'visible' && navigator.onLine !== false) {
+        if (!modoNovo && document.visibilityState === 'visible' && navigator.onLine !== false) {
           puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto }).catch(() => {});
         }
       }, 25000);
@@ -372,7 +431,8 @@ async function iniciarAppPosAuth() {
   }
 
   // Checa novidades do outro aparelho logo após abrir (sem disputar CPU com a primeira pintura)
-  setTimeout(() => puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto, forcar: true }).catch(() => {}), 1800);
+  if (syncNovoDisponivel()) ligarSyncNovo();
+  else setTimeout(() => puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto, forcar: true }).catch(() => {}), 1800);
   // Aquecimento em segundo plano (SW + módulos + base TACO) para deixar toda troca de aba instantânea
   aquecerAppEmOcioso();
   // cópia automática local do dia (Configurações › Cópias automáticas), quando o celular estiver ocioso
