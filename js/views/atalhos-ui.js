@@ -2,7 +2,7 @@
 // etiqueta NFC (Web NFC, opcional) e o bloco de jejum intermitente (escondido por padrão).
 
 import { estado, salvarConfig } from '../state.js';
-import { esc, ic, aviso } from '../ui.js';
+import { esc, ic, aviso, blocoRetratil } from '../ui.js';
 
 export const ATALHOS_URL = [
   ['Falar o que comeu', '#adicionar?falar=1'], ['Água +250 mL', '#diario?acao=agua&ml=250'], ['Água +500 mL', '#diario?acao=agua&ml=500'],
@@ -12,10 +12,18 @@ export const ATALHOS_URL = [
 const base = () => location.origin + location.pathname;
 const temNFC = () => 'NDEFReader' in window;
 
-export function cardAtalhos() {
+export function cardAtalhos(aberto = false) {
   const j = estado.config.jejum || {};
-  return `<details class="card cfg-det" id="c-atalhos"><summary>${ic('zap', 'p')} Atalhos, rotinas e jejum</summary>
-    <div class="cfg-det-corpo"><p class="mudo" style="margin-top:0">Segure o ícone do app para os atalhos (o Android mostra cerca de 4). Para Modos e Rotinas da Samsung,
+  const resumo = j.ativo ? `Jejum ${j.meta || 16} h · atalhos e NFC` : 'Atalhos, NFC e jejum';
+  return blocoRetratil({
+    id: 'c-atalhos',
+    chave: 'atalhos',
+    icone: ic('zap'),
+    titulo: 'Atalhos, rotinas e jejum',
+    resumo,
+    idResumo: 'cfg-sum-atalhos',
+    aberto,
+    corpo: `<p class="mudo" style="margin-top:0">Segure o ícone do app para os atalhos (o Android mostra cerca de 4). Para Modos e Rotinas da Samsung,
       use a ação de abrir site (se o seu aparelho tiver) com um destes endereços:</p>
     <ul class="lista atalhos-url">${ATALHOS_URL.map(([n, h]) => `<li><button type="button" data-copiar-url="${esc(h)}"><span><span class="nome">${esc(n)}</span>
       <span class="mudo url">${esc(base() + h)}</span></span>${ic('copy')}</button></li>`).join('')}</ul>
@@ -26,7 +34,8 @@ export function cardAtalhos() {
     <p class="secao" style="margin:14px 0 6px">Jejum intermitente</p>
     <label class="linha-chave"><span>Mostrar no Diário<small>Tempo desde o último lançamento, meta e últimas noites. Sem notificações.</small></span>
       <span class="chave"><input type="checkbox" name="jejum-ativo" ${j.ativo ? 'checked' : ''}><i></i></span></label>
-    <label class="campo"><span>Meta de jejum</span><select name="jejum-meta">${[12, 13, 14, 16, 18, 20].map((h) => `<option value="${h}" ${(j.meta || 16) === h ? 'selected' : ''}>${h} horas</option>`).join('')}</select></label></div></details>`;
+    <label class="campo"><span>Meta de jejum</span><select name="jejum-meta">${[12, 13, 14, 16, 18, 20].map((h) => `<option value="${h}" ${(j.meta || 16) === h ? 'selected' : ''}>${h} horas</option>`).join('')}</select></label>`,
+  });
 }
 
 export function ligarAtalhos(el) {
@@ -49,6 +58,8 @@ export function ligarAtalhos(el) {
   el.addEventListener('change', async (e) => {
     if (!e.target.name?.startsWith('jejum-')) return;
     estado.config.jejum = { ativo: el.querySelector('[name=jejum-ativo]').checked, meta: Number(el.querySelector('[name=jejum-meta]').value) };
+    const sum = el.querySelector('#cfg-sum-atalhos');
+    if (sum) sum.textContent = estado.config.jejum.ativo ? `Jejum ${estado.config.jejum.meta} h · atalhos e NFC` : 'Atalhos, NFC e jejum';
     await salvarConfig();
     aviso(estado.config.jejum.ativo ? 'Jejum aparece no Diário' : 'Jejum escondido');
   });

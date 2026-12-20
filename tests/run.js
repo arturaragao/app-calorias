@@ -2352,6 +2352,71 @@ await Promise.all(pendentes);
   });
 }
 
+// ---------- v47-agy: teclado no celular, aviso no topo com X/swipe e Configurações retráteis ----------
+{
+  t('v47-agy: tecladoAberto, swipe do aviso e blocos retráteis de Configurações', async () => {
+    const UI = await import('../js/ui.js');
+
+    // Detecção de teclado (Android resizes-content, iOS resizes-visual, limiar ~75%)
+    eq(UI.tecladoAberto({ vvHeight: 480, innerHeight: 480, alturaBase: 844, focoEditavel: true }), true, 'Android resizes-content');
+    eq(UI.tecladoAberto({ vvHeight: 500, innerHeight: 844, alturaBase: 844, focoEditavel: true }), true, 'iOS resizes-visual');
+    eq(UI.tecladoAberto({ vvHeight: 620, innerHeight: 844, alturaBase: 844, focoEditavel: true }), true, '73,5% < 75%');
+    eq(UI.tecladoAberto({ vvHeight: 650, innerHeight: 844, alturaBase: 844, focoEditavel: true }), false, '77% >= 75%');
+    eq(UI.tecladoAberto({ vvHeight: 480, innerHeight: 844, alturaBase: 844, focoEditavel: false }), false, 'sem foco editável');
+    eq(UI.tecladoAberto({ vvHeight: 0, innerHeight: 0, alturaBase: 0, focoEditavel: true }), false, 'altura zero');
+
+    // Swipe para dispensar aviso
+    eq(UI.deveDispensarSwipe(30, 0.1, 360), false, 'arrasto curto e lento');
+    eq(UI.deveDispensarSwipe(95, 0.1, 360), true, 'arrasto direita acima do limiar');
+    eq(UI.deveDispensarSwipe(-95, 0.1, 360), true, 'arrasto esquerda acima do limiar');
+    eq(UI.deveDispensarSwipe(40, -0.6, 360), true, 'gesto rápido esquerda');
+    eq(UI.deveDispensarSwipe(-35, 0.5, 360), true, 'gesto rápido direita');
+
+    // Persistência das seções retráteis em storage compatível com localStorage
+    const mem = new Map();
+    const fakeStorage = {
+      getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+      setItem: (k, v) => mem.set(k, String(v)),
+    };
+    eq(Object.keys(UI.lerSecoesAbertas(fakeStorage)).length, 0, 'padrão tudo fechado');
+    UI.definirSecaoAberta('ia', true, fakeStorage);
+    UI.definirSecaoAberta('treino', true, fakeStorage);
+    eq(UI.lerSecoesAbertas(fakeStorage).ia, true);
+    eq(UI.lerSecoesAbertas(fakeStorage).treino, true);
+    UI.definirSecaoAberta('ia', false, fakeStorage);
+    eq(Boolean(UI.lerSecoesAbertas(fakeStorage).ia), false);
+    eq(UI.lerSecoesAbertas(fakeStorage).treino, true);
+    mem.set(UI.CHAVE_SECOES_ABERTAS, '{json invalido');
+    eq(Object.keys(UI.lerSecoesAbertas(fakeStorage)).length, 0, 'JSON inválido cai para {}');
+
+    // HTML do bloco retrátil
+    const fechado = UI.blocoRetratil({ chave: 'ia', icone: '<svg></svg>', titulo: 'IA', resumo: 'Gemini via Worker', idResumo: 'cfg-sum-ia', corpo: '<p>ok</p>' });
+    if (/\bopen\b/.test(fechado.split('>')[0])) throw new Error('bloco deveria iniciar fechado');
+    if (!fechado.includes('data-cfg-det="ia"') || !fechado.includes('Gemini via Worker') || !fechado.includes('cfg-det-seta')) {
+      throw new Error('bloco retrátil sem atributos esperados');
+    }
+    const aberto = UI.blocoRetratil({ chave: 'sobre', icone: '<svg></svg>', titulo: 'Sobre', resumo: 'v46', aberto: true, inner: true, corpo: '<p>x</p>' });
+    if (!aberto.includes(' open>') || !aberto.includes('cfg-det inner')) throw new Error('bloco aberto/inner incorreto');
+
+    // Invariantes de CSS/JS para teclado, aviso no topo e Configurações
+    const css = readFileSync(new URL('../css/app.css', import.meta.url), 'utf8');
+    if (!css.includes(':root.teclado-aberto .nav { display: none !important; }')) throw new Error('CSS não esconde .nav com teclado aberto');
+    if (!css.includes(':root.teclado-aberto .add-dock { bottom: var(--kb-offset, 0px);')) throw new Error('CSS não posiciona .add-dock acima do teclado');
+    const blocoAviso = css.slice(css.indexOf('.aviso {'), css.indexOf('.aviso-msg'));
+    if (!blocoAviso.includes('top:') || !blocoAviso.includes('env(safe-area-inset-top)') || !blocoAviso.includes('bottom: auto')) {
+      throw new Error('.aviso não está fixado no topo abaixo da área segura');
+    }
+    const uiSrc = readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8');
+    if (!uiSrc.includes('ms = 3000') || !uiSrc.includes('data-aviso-fechar') || !uiSrc.includes('pointerdown') || !uiSrc.includes('pointermove')) {
+      throw new Error('ui.js sem duração 3s, botão X ou pointer events no aviso');
+    }
+    const cfgSrc = readFileSync(new URL('../js/views/config.js', import.meta.url), 'utf8');
+    for (const ch of ['treino', 'aparencia', 'organizar', 'refeicoes', 'dist', 'sync', 'drive', 'ia', 'ponte', 'worker', 'bkArq', 'copias', 'csv', 'arm', 'ajuda', 'sobre']) {
+      if (!cfgSrc.includes(`chave: '${ch}'`)) throw new Error(`config.js sem bloco retrátil '${ch}'`);
+    }
+  });
+}
+
 // ---------- Resultado ----------
 await Promise.all(pendentes);
 console.log(`\n${ok} aprovados, ${falhas.length} reprovados`);
