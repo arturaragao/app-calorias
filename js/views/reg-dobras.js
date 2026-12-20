@@ -5,6 +5,7 @@ import { estado, salvarConfig, pesoAtual } from '../state.js';
 import { PROTOCOLOS, SITIOS, calcularDobras, foraDaFaixa } from '../body.js';
 import { graficoLinha } from '../chart.js';
 import { idadePerfil } from './onboarding.js';
+import { abrirImportar } from './importar-medidas.js';
 import { $, esc, aviso, abrirFolha, fecharFolha, ICONES, confirmar } from '../ui.js';
 import { chaveData, fmtData, fmtNum, lerNumero, uid, dataDeChave } from '../utils.js';
 
@@ -54,7 +55,7 @@ export async function render(el) {
     <div class="card"><h2 style="margin-bottom:4px">${prot === 'personalizado' ? 'Soma das dobras' : '% de gordura'} — ${esc(PROTOCOLOS[prot].nome)}</h2>
       ${regs.some((r) => r.protocolo !== prot) ? '<p class="mudo" style="margin:0 0 6px">O gráfico mostra só este protocolo (protocolos diferentes não são comparáveis).</p>' : ''}
       <div id="graf"></div></div>
-    <div class="card"><h2 style="margin-bottom:6px">Histórico</h2><div style="overflow-x:auto"><table class="tabela num">
+    <div class="card"><div class="card-tit"><h2>Histórico</h2><button type="button" class="btn peq" data-importar>Colar histórico</button></div><div style="overflow-x:auto"><table class="tabela num">
       <tr><th>Data</th><th>Protocolo</th><th>Soma</th><th>%G</th><th>MG</th><th>MM</th><th></th></tr>
       ${regs.slice().reverse().map((r) => `<tr data-id="${r.id}"><td>${fmtData(r.data).slice(0, 5)}</td><td style="text-align:left">${esc(PROTOCOLOS[r.protocolo]?.nome.split(' ')[0] || r.protocolo)}${r.protocolo === 'pollock7' || r.protocolo === 'pollock3' ? ' ' + r.protocolo.slice(-1) : ''}</td>
         <td>${f1(r.soma)}</td><td>${f1(r.pct)}</td><td>${f1(r.mGorda)}</td><td>${f1(r.mMagra)}</td>
@@ -64,7 +65,7 @@ export async function render(el) {
       <span>Lembrete mensal de avaliação (aviso discreto após 30 dias)</span></label></div>`;
 
   const dosProt = regs.filter((r) => r.protocolo === prot);
-  graficoLinha($('#graf', el), dosProt.map((r) => ({ data: r.data, y: prot === 'personalizado' ? r.soma : r.pct })), { unidade: prot === 'personalizado' ? 'mm' : '%' });
+  graficoLinha($('#graf', el), dosProt.filter((r) => prot === 'personalizado' || r.pct != null).map((r) => ({ data: r.data, y: prot === 'personalizado' ? r.soma : r.pct })), { unidade: prot === 'personalizado' ? 'mm' : '%' });
 
   const f = $('#fd', el);
   const ler = () => {
@@ -105,6 +106,7 @@ export async function render(el) {
 
   el.onclick = async (e) => {
     if (e.target.closest('[data-sitios]')) return escolherSitios(() => render(el));
+    if (e.target.closest('[data-importar]')) return abrirImportar(() => render(el));
     const tr = e.target.closest('[data-id]');
     if (tr && e.target.closest('[data-apagar]')) {
       const antes = await db.get('skinfolds', tr.dataset.id);

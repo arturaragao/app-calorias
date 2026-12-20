@@ -6,6 +6,7 @@ import { CIRC_PADRAO, diferencas, foraDaFaixa } from '../body.js';
 import { graficoLinha } from '../chart.js';
 import { $, esc, aviso, abrirFolha, ICONES, confirmar } from '../ui.js';
 import { chaveData, fmtData, fmtNum, lerNumero, uid } from '../utils.js';
+import { abrirImportar } from './importar-medidas.js';
 
 const defs = () => (estado.config.circDef ||= structuredClone(CIRC_PADRAO));
 let sel = null;
@@ -34,7 +35,7 @@ export async function render(el) {
     <div class="card"><div class="card-tit"><h2>Gráfico</h2>
       <select id="sel" style="width:auto;min-height:40px">${D.map((d) => `<option value="${d.id}" ${d.id === sel ? 'selected' : ''}>${esc(d.nome)}</option>`).join('')}</select></div>
       <div id="graf"></div></div>
-    <div class="card"><h2 style="margin-bottom:6px">Histórico</h2><ul class="itens">${regs.slice().reverse().map((r) => `<li class="item" data-data="${r.data}">
+    <div class="card"><div class="card-tit"><h2>Histórico</h2><button type="button" class="btn peq" data-importar>Colar histórico</button></div><ul class="itens">${regs.slice().reverse().map((r) => `<li class="item" data-data="${r.data}">
       <div class="info" data-ver><div class="nome">${fmtData(r.data)}</div><div class="mudo">${Object.keys(r.valores).length} medida(s) · tocar para ver</div></div>
       <button class="ico" data-apagar aria-label="Apagar medição de ${fmtData(r.data)}">${ICONES.lixo}</button></li>`).join('') || '<li class="mudo" style="padding:8px 0">Nenhuma medição.</li>'}</ul></div>`;
 
@@ -64,6 +65,7 @@ export async function render(el) {
 
   el.onclick = async (e) => {
     if (e.target.closest('[data-lista]')) return editarLista(() => render(el));
+    if (e.target.closest('[data-importar]')) return abrirImportar(() => render(el));
     const li = e.target.closest('[data-data]');
     if (!li) return;
     const r = regs.find((x) => x.data === li.dataset.data);

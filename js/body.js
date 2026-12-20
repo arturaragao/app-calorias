@@ -123,3 +123,41 @@ export function mediaMovel(valores, n = 7) {
     return jan.reduce((s, v) => s + v, 0) / jan.length;
   });
 }
+
+// ---------- Colar histórico de medidas (texto -> registros) ----------
+const semAcento = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+const APELIDOS_DOBRA = { picanha: 'lombar', axilar: 'axilar', 'axilar media': 'axilar', suprailiaca: 'suprailiaca', 'supra iliaca': 'suprailiaca' };
+
+/** Sítio de dobra pelo nome escrito: id conhecido ou null (vira dobra extra, guardada sem entrar no cálculo). */
+export function sitioPorNome(nome) {
+  const n = semAcento(nome);
+  if (APELIDOS_DOBRA[n]) return APELIDOS_DOBRA[n];
+  return Object.entries(SITIOS).find(([id, txt]) => semAcento(txt) === n || id === n)?.[0] || null;
+}
+
+/** Circunferência pelo nome: id da lista (comparação sem acento e sem parênteses) ou null (vira medida nova). */
+export const circPorNome = (nome, defs) => defs.find((d) => semAcento(d.nome) === semAcento(nome))?.id || null;
+
+/**
+ * Lê o texto colado. Cabeçalhos: "Dobras dd/mm/aaaa [peso 88,9]" e "Medidas dd/mm/aaaa"; linhas: "Nome valor".
+ * Retorna { dobras: [{data, peso, linhas:[{nome, v}]}], medidas: [{data, linhas}], erros: [texto] }.
+ */
+export function lerHistoricoTexto(texto) {
+  const out = { dobras: [], medidas: [], erros: [] };
+  let atual = null;
+  for (const bruta of String(texto || '').split(/\r?\n/)) {
+    const l = bruta.trim();
+    if (!l || l.startsWith('#')) continue;
+    const cab = l.match(/^(dobras|medidas)\s*:?\s*(\d{1,2})\/(\d{1,2})\/(\d{4})(?:.*?peso\s*:?\s*(\d+(?:[.,]\d+)?))?/i);
+    if (cab) {
+      const data = `${cab[4]}-${cab[3].padStart(2, '0')}-${cab[2].padStart(2, '0')}`;
+      atual = { data, linhas: [], ...(cab[1].toLowerCase() === 'dobras' ? { peso: cab[5] ? Number(cab[5].replace(',', '.')) : null } : {}) };
+      out[cab[1].toLowerCase()].push(atual);
+      continue;
+    }
+    const m = l.match(/^(.+?)\s*[:=-]?\s*(\d+(?:[.,]\d+)?)\s*(mm|cm)?$/i);
+    if (!atual || !m) { out.erros.push(l); continue; }
+    atual.linhas.push({ nome: m[1].trim(), v: Number(m[2].replace(',', '.')) });
+  }
+  return out;
+}

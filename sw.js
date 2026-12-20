@@ -1,5 +1,5 @@
 // sw.js — cache versionado leve (offline). Ao mudar arquivos, incremente VERSAO.
-const VERSAO = 'v48';   // manter igual a js/versao.js
+const VERSAO = 'v49';   // manter igual a js/versao.js
 const CACHE = `calorias-${VERSAO}`;
 const CACHE_DADOS = 'calorias-dados-v1';
 const ARQUIVOS_DADOS = new Set(['foods.json', 'porcoes.json']);
@@ -15,7 +15,7 @@ const ARQUIVOS = [
   'js/nutri-plus.js', 'js/projetos.js', 'js/views/nutri.js', 'js/views/projeto-ui.js',
   'js/custom.js', 'js/csv.js', 'js/photos.js', 'js/off.js', 'js/views/scanner.js',
   'js/body.js', 'js/chart.js', 'js/views/registros.js', 'js/views/reg-peso.js', 'js/views/reg-agua.js',
-  'js/views/reg-medidas.js', 'js/views/reg-dobras.js',
+  'js/views/reg-medidas.js', 'js/views/reg-dobras.js', 'js/views/importar-medidas.js',
   'js/views/diario.js', 'js/views/adicionar.js', 'js/views/quantidade.js', 'js/views/metas.js',
   'js/views/onboarding.js', 'js/views/config.js', 'js/views/progresso.js',
   'js/progress.js', 'js/backup.js', 'js/versao.js',

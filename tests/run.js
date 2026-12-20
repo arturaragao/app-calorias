@@ -1727,7 +1727,7 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
       throw new Error('graficoExercicioSVG sem pontos/tooltip interativos');
     }
     const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-    if (!sw.includes("const VERSAO = 'v48'")) throw new Error('sw.js não está em v48');
+    if (!sw.includes("const VERSAO = 'v49'")) throw new Error('sw.js não está em v49');
     if (/caches\.open\([^)]*midia/.test(sw) || sw.includes("resp.type === 'opaque'")) {
       throw new Error('sw.js ainda faz cache opaco pesado!');
     }
@@ -2798,6 +2798,17 @@ await Promise.all(pendentes);
     eq(WK.audienciaOk({ aud: 'extra.apps' }, { ...env, GOOGLE_CLIENT_IDS: 'extra.apps, x' }), true, 'lista extra');
   });
 }
+
+
+t('v49: colar histórico lê blocos de dobras e medidas', async () => {
+  const B = await import('../js/body.js');
+  const r = B.lerHistoricoTexto('Dobras 15/02/2026 peso 88,9\nBíceps 4\nPicanha 28\nAxilar 10\nAbdominal inferior 15\n\nMedidas 9/1/2026\nCintura 86\nBraço D relaxado 33,5\nlixo');
+  eq(r.dobras.length, 1); eq(r.dobras[0].data, '2026-02-15'); eq(r.dobras[0].peso, 88.9);
+  eq(B.sitioPorNome('Picanha'), 'lombar'); eq(B.sitioPorNome('Suprailíaca'), 'suprailiaca'); eq(B.sitioPorNome('Axilar'), 'axilar');
+  eq(B.sitioPorNome('Abdominal inferior'), null);
+  eq(r.medidas[0].data, '2026-01-09'); eq(r.medidas[0].linhas[1].v, 33.5); eq(r.erros.length, 1);
+  eq(B.circPorNome('Braço D relaxado', B.CIRC_PADRAO), 'bracoDRel'); eq(B.circPorNome('Coxa D (junto ao glúteo)', B.CIRC_PADRAO), 'coxaD');
+});
 
 // ---------- Resultado ----------
 await Promise.all(pendentes);

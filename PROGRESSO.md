@@ -386,3 +386,7 @@
 - Mudou arquivo publicado → incrementar `VERSAO` em `sw.js` **e** em `js/versao.js`; arquivo JS novo → incluir em `ARQUIVOS` (testes conferem os dois).
 - Publicar: `git add -A; git commit; git push` com `$env:GCM_INTERACTIVE='always'`.
 - Verificações (requer `npm i`): `node tests/run.js` · `node scripts/fluxos.mjs` · `node scripts/auditar_a11y.mjs` · `node scripts/auditar_contraste.mjs` · `node scripts/medir_desempenho.mjs` · `node scripts/capturas.mjs <rótulo>` + `node scripts/comparar_capturas.mjs <antes> <depois>`.
+
+## v49 (20/12/2026)
+- Registros › Dobras e Medidas: botão "Colar histórico" importa avaliações antigas por texto (blocos por data, Picanha = lombar, dobras extras guardadas sem entrar no cálculo, peso mais próximo até 10 dias, desfazer). Dados pessoais ficam só no aparelho/sincronização, nunca no repositório.
+- Servidor: aceita o ID OAuth público do app além do do servidor (corrige "Token do Google inválido").
