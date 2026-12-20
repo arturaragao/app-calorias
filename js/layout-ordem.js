@@ -18,8 +18,34 @@ export const BLOCOS = {
     ['origem', 'De onde vêm as calorias'], ['composicao', 'Composição corporal'], ['circ', 'Circunferências'],
     ['pdf', 'Relatório em PDF'],
   ],
+  nutriAbas: [
+    ['chef', 'Chef'], ['despensa', 'Despensa'], ['nutri', 'Saúde'], ['compras', 'Compras'], ['ia', 'Nutri IA'],
+  ],
+  corpoAbas: [
+    ['evolucao', 'Evolução'], ['registros', 'Registros'], ['fotos', 'Fotos & IA'], ['exames', 'Exames'],
+  ],
+  nav: [
+    ['diario', 'Diário'], ['adicionar', 'Adicionar'], ['nutri', 'Nutrição'], ['treino', 'Treino'], ['corpo', 'Corpo'], ['config', 'Configurações'],
+  ],
 };
-export const NOME_TELA = { diario: 'Diário', adicionar: 'Adicionar', registros: 'Corpo · Registros', progresso: 'Corpo · Evolução' };
+export const NOME_TELA = {
+  diario: 'Diário',
+  adicionar: 'Adicionar',
+  registros: 'Corpo · Registros',
+  progresso: 'Corpo · Evolução',
+  nutriAbas: 'Abas de Nutrição',
+  corpoAbas: 'Abas de Corpo',
+  nav: 'Barra de navegação',
+};
+
+/**
+ * Primeira aba válida (e não oculta) de acordo com a ordem salva.
+ */
+export function primeiraDaOrdem(padrao, salva = [], ocultos = []) {
+  const escSet = new Set(ocultos || []);
+  const ordem = mesclarOrdem(padrao, salva);
+  return ordem.find((id) => !escSet.has(id)) || ordem[0];
+}
 
 /**
  * Ordem efetiva: a salva (só ids conhecidos) + blocos ausentes (ex.: de versão nova) na posição padrão.

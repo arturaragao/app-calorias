@@ -171,3 +171,46 @@
   width: 100%; min-width: 0; font-size: 1rem; min-height: 44px;
   background: var(--sup); border: 1px solid var(--borda); border-radius: var(--r-xs); padding: 0 8px;
 }
+
+/* ---------- v50-a: Adicionar vários itens (Despensa e Compras) ---------- */
+.nt-lote-form { display: flex; flex-direction: column; gap: 10px; }
+.nt-lote-form textarea {
+  width: 100%; font-size: 1rem; line-height: 1.4; min-height: 108px;
+  background: var(--sup2); color: var(--txt); border: 1px solid var(--borda);
+  border-radius: var(--r-s); padding: 10px 12px; resize: vertical;
+}
+.nt-lote-lista {
+  display: flex; flex-direction: column; gap: 8px;
+  max-height: 52vh; overflow-y: auto; padding-right: 2px;
+}
+.nt-lote-item {
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 10px; border-radius: var(--r-s);
+  background: var(--sup2); border: 1px solid var(--borda);
+}
+.nt-lote-chk {
+  flex: none; min-width: 44px; min-height: 44px;
+  display: grid; place-items: center; cursor: pointer;
+}
+.nt-lote-chk input[type="checkbox"] { width: 22px; height: 22px; accent-color: var(--acento); }
+.nt-lote-campos { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.nt-lote-linha { display: flex; align-items: center; gap: 6px; }
+.nt-lote-linha input[type="text"] {
+  flex: 1; min-width: 0; min-height: 44px; font-size: 1rem;
+  background: var(--sup); color: var(--txt); border: 1px solid var(--borda);
+  border-radius: var(--r-xs); padding: 0 10px;
+}
+.nt-lote-badge {
+  flex: none; font-size: var(--fs-12); font-weight: 600;
+  padding: 3px 8px; border-radius: var(--r-pilula);
+  background: var(--alerta-suave); color: var(--alerta); white-space: nowrap;
+}
+.nt-lote-meta { display: grid; grid-template-columns: 74px 72px minmax(0, 1fr); gap: 6px; }
+.nt-lote-meta input, .nt-lote-meta select {
+  width: 100%; min-width: 0; min-height: 44px; font-size: 1rem;
+  background: var(--sup); color: var(--txt); border: 1px solid var(--borda);
+  border-radius: var(--r-xs); padding: 0 8px;
+}
+@media (max-width: 400px) {
+  .nt-lote-meta { grid-template-columns: 68px 64px minmax(0, 1fr); }
+}

@@ -4,7 +4,7 @@ import { estado, lerDia, gravarDia, pesoAtual, datasComRegistro } from '../state
 import { ic } from '../icones.js';
 import { db } from '../db.js';
 import { totalAgua, AGUA_PADRAO, metaAguaAtual } from './reg-agua.js';
-import { aplicarLayout, botaoOrganizar } from '../layout.js';
+import { aplicarLayout, botaoOrganizar, ligarArrastarBlocos } from '../layout.js';
 import { metaDoDia } from '../goals.js';
 import { totalDia, totalRefeicao, refeicoesDoDia, removerItem, alterarQuantidade, substituirItem,
   criarItemRapido, adicionarItem, copiarPara, criarItem, lancarSalva, ETIQUETAS, ehTreino, diaTeveTreino, alvoProteinaRefeicao, linhaDoTempo, confirmarPlanejado,
@@ -334,6 +334,7 @@ async function desenhar() {
     <a class="btn bloco suave" data-bloco="plano" href="#plano">${ic('calendar-days')} Planejar a semana</a>
     ${botaoOrganizar('diario')}`;
   aplicarLayout(tela, 'diario');
+  ligarArrastarBlocos(tela, 'diario');
   animarAnel(anelAntes, { restante, frac, C });
   anelAntes = { restante, frac, data: estado.dataAtual };
   tela.onclick = clique;
@@ -523,7 +524,7 @@ function ligarDeslizar() {
     alvo = li || tela; trocaDia = !li; x0 = e.clientX; y0 = e.clientY; dx = 0; horizontal = null;
   };
   tela.onpointermove = (e) => {
-    if (!alvo) return;
+    if (!alvo || tela.classList.contains('arrastar-ativo')) return;
     const mx = e.clientX - x0, my = e.clientY - y0;
     if (horizontal == null && Math.abs(mx) + Math.abs(my) > 8) horizontal = Math.abs(mx) > Math.abs(my) * 1.3;
     if (!horizontal) return;

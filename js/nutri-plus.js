@@ -778,3 +778,152 @@ export function oraculoNutrientes(lacunas = [], foods = [], { excluirIds = new S
     .sort((a, b) => (b.qtdCobertos - a.qtdCobertos) || (b.score - a.score))
     .slice(0, n);
 }
+
+// ---------- Parser em lote de itens (Despensa e Compras) ----------
+
+const MAPA_UNIDADES = {
+  kg: 'kg', quilo: 'kg', quilos: 'kg', kilo: 'kg', kilos: 'kg',
+  g: 'g', gr: 'g', grama: 'g', gramas: 'g',
+  l: 'L', lt: 'L', lts: 'L', litro: 'L', litros: 'L',
+  ml: 'mL',
+  un: 'un', und: 'un', unid: 'un', unidade: 'un', unidades: 'un',
+  pct: 'pct', pte: 'pct', pacote: 'pct', pacotes: 'pct',
+  cx: 'cx', caixa: 'cx', caixas: 'cx',
+  dz: 'dz', duzia: 'dz', 'dúzia': 'dz',
+  lata: 'lata', latas: 'lata',
+  pote: 'pote', potes: 'pote',
+  garrafa: 'garrafa', garrafas: 'garrafa',
+  frasco: 'frasco', frascos: 'frasco',
+  maco: 'maço', 'maço': 'maço', macos: 'maço', 'maços': 'maço',
+  bandeja: 'bandeja', bandejas: 'bandeja',
+  saco: 'saco', sacos: 'saco',
+  fatia: 'fatia', fatias: 'fatia',
+};
+
+const RX_UN = Object.keys(MAPA_UNIDADES).sort((a, b) => b.length - a.length).join('|');
+
+export function normalizarUnidadeItem(un = '') {
+  const k = String(un || '').trim().toLowerCase().replace(/\.$/, '');
+  return MAPA_UNIDADES[k] || (k ? k.slice(0, 12) : 'un');
+}
+
+function capitalizarItem(s) {
+  const limpo = String(s || '').replace(/\s+/g, ' ').trim();
+  if (!limpo) return '';
+  return limpo.charAt(0).toUpperCase() + limpo.slice(1);
+}
+
+/**
+ * Separa texto de lista em trechos por quebra de linha, `;` ou `,` (sem quebrar vírgula decimal como "1,5 kg").
+ */
+export function parsearListaItensTexto(texto = '') {
+  const bruto = String(texto || '').replace(/\r/g, '\n');
+  // Divide por nova linha, ponto-e-vírgula ou vírgula que NÃO esteja entre dígitos (ex.: 1,5)
+  const partes = bruto
+    .split(/[\n;]+|(?<!\d),(?!\d)|(?<=\d),(?!\d)/)
+    .flatMap((p) => p.split(/(?<!\d),(?=\d)/))
+    .map((p) => p.replace(/^\s*(?:[-*•·]|\[\s?[xX]?\s?\]|\d+[.)])\s+/, '').trim())
+    .filter(Boolean);
+
+  const rxIni = new RegExp(`^(\\d+(?:[.,]\\d+)?)\\s*(?:x\\s+)?(${RX_UN})?\\b\\s*(?:de\\s+)?(.+)$`, 'i');
+  const rxFim = new RegExp(`^(.+?)\\s+(\\d+(?:[.,]\\d+)?)\\s*(${RX_UN})?$`, 'i');
+  const acum = new Map();
+
+  for (const parte of partes) {
+    let nome = parte;
+    let quantidade = 1;
+    let unidade = 'un';
+
+    const mIni = parte.match(rxIni);
+    if (mIni && mIni[3]?.trim()) {
+      const q = Number(mIni[1].replace(',', '.'));
+      if (Number.isFinite(q) && q > 0 && q <= 10000) {
+        quantidade = Math.round(q * 100) / 100;
+        unidade = mIni[2] ? normalizarUnidadeItem(mIni[2]) : 'un';
+        nome = mIni[3].trim();
+      }
+    } else {
+      const mFim = parte.match(rxFim);
+      if (mFim && mFim[3] && mFim[1]?.trim()) {
+        const q = Number(mFim[2].replace(',', '.'));
+        if (Number.isFinite(q) && q > 0 && q <= 10000) {
+          quantidade = Math.round(q * 100) / 100;
+          unidade = normalizarUnidadeItem(mFim[3]);
+          nome = mFim[1].trim();
+        }
+      }
+    }
+
+    nome = nome.replace(/\s*[-–—:]\s*$/, '').trim().slice(0, 60);
+    if (!nome || /^[\d.,\s]+$/.test(nome)) continue;
+    nome = capitalizarItem(nome);
+    const chave = `${normalizar(nome)}|${unidade}`;
+    if (acum.has(chave)) {
+      acum.get(chave).quantidade = Math.round((acum.get(chave).quantidade + quantidade) * 100) / 100;
+    } else {
+      acum.set(chave, {
+        nome,
+        quantidade,
+        unidade,
+        categoria: inferirCategoriaDespensa(nome),
+      });
+    }
+  }
+
+  return [...acum.values()];
+}
+
+/**
+ * Formata quantidade/unidade compacta para exibição (ex.: "2 kg", "6 un", "1,5 L").
+ */
+export function fmtQtdItem(quantidade, unidade = 'un') {
+  const q = Number(quantidade);
+  if (!(q > 0)) return '';
+  const n = (Math.round(q * 100) / 100).toLocaleString('pt-BR');
+  return `${n} ${unidade || 'un'}`.trim();
+}
+
+/**
+ * Mescla um item novo na lista existente da despensa/compras sem duplicar.
+ * Devolve `{ item, atualizado }` onde `atualizado === true` se já existia.
+ */
+export function mesclarRegistroDespensa(listaAtual = [], novo, { destino = 'despensa', criarId = () => `p-${Date.now()}` } = {}) {
+  const nome = capitalizarItem(String(novo?.nome || '').slice(0, 60));
+  const nk = normalizar(nome);
+  const qtd = Number(novo?.quantidade) > 0 ? Math.round(Number(novo.quantidade) * 100) / 100 : 1;
+  const un = normalizarUnidadeItem(novo?.unidade || 'un');
+  const cat = CATEGORIAS_DESPENSA.includes(novo?.categoria) ? novo.categoria : inferirCategoriaDespensa(nome);
+  const existente = (listaAtual || []).find((x) => x && normalizar(x.nome) === nk);
+  if (existente) {
+    const mesmoUn = !existente.unidade || normalizarUnidadeItem(existente.unidade) === un;
+    const novaQtd = mesmoUn && Number(existente.quantidade) > 0
+      ? Math.round((Number(existente.quantidade) + qtd) * 100) / 100
+      : qtd;
+    const novoStatus = destino === 'compras'
+      ? (existente.status === 'acabou' ? 'acabou' : 'acabando')
+      : 'tem';
+    return {
+      atualizado: true,
+      item: {
+        ...existente,
+        categoria: existente.categoria || cat,
+        status: novoStatus,
+        quantidade: novaQtd,
+        unidade: un,
+      },
+    };
+  }
+  return {
+    atualizado: false,
+    item: {
+      id: criarId(),
+      nome,
+      foodId: null,
+      categoria: cat,
+      status: destino === 'compras' ? 'acabando' : 'tem',
+      validade: '',
+      quantidade: qtd,
+      unidade: un,
+    },
+  };
+}

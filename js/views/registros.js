@@ -2,7 +2,9 @@
 
 import { estado } from '../state.js';
 import { topo, $, $$ } from '../ui.js';
-import { aplicarLayout, botaoOrganizar, ordemDe, visivel } from '../layout.js';
+import { aplicarLayout, botaoOrganizar, ordemDe, visivel, salvarOrdem } from '../layout.js';
+import { ligarArrastar } from '../arrastar.js';
+import { aviso } from '../ui.js';
 
 const ABAS = [['peso', 'Peso'], ['agua', 'Água'], ['medidas', 'Medidas'], ['dobras', 'Dobras'], ['fotos', 'Fotos']];
 const MODULOS = {
@@ -23,6 +25,19 @@ export async function render(tela, opts = {}) {
     <div id="sub"></div>
     ${botaoOrganizar('registros')}`;
   aplicarLayout(tela, 'registros');
+  const tablist = tela.querySelector('[role=tablist]');
+  ligarArrastar(tablist, {
+    seletor: '[data-bloco]',
+    apenasFilhos: true,
+    idDe: (el) => el.dataset.bloco,
+    ignorarBotoesInternos: false,
+    eixo: 'x',
+    atrasoMs: 400,
+    aoReordenar: (novaOrdem) => {
+      salvarOrdem('registros', novaOrdem);
+      aviso('Ordem das abas salva');
+    },
+  });
   const abrir = async () => {
     $$('[data-aba]', tela).forEach((b) => b.setAttribute('aria-pressed', b.dataset.aba === estado.abaRegistros));
     const sub = $('#sub', tela);
@@ -30,7 +45,7 @@ export async function render(tela, opts = {}) {
     sub.innerHTML = '';
     (await MODULOS[estado.abaRegistros]()).render(sub);
   };
-  tela.querySelector('[role=tablist]').onclick = (e) => {
+  tablist.onclick = (e) => {
     const b = e.target.closest('[data-aba]');
     if (b) { estado.abaRegistros = b.dataset.aba; abrir(); }
   };

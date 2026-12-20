@@ -10,26 +10,25 @@ import { carregarBase, buscar } from '../foods.js';
 import { totalDia, ehTreino, diaTeveTreino, criarItem, criarItemRapido, adicionarItem, distribuicaoRefeicoes, proximaRefeicao, alvoRefeicao } from '../diary.js';
 import { metaDoDia } from '../goals.js';
 import { comprimir } from '../photos.js';
-import { motorIA, escanearDespensaFoto, sugerirChefIA, analiseNutricionistaIA, analisarComprasIA } from '../ia.js';
+import { motorIA, escanearDespensaFoto, escanearListaOuCupomFoto, sugerirChefIA, analiseNutricionistaIA, analisarComprasIA } from '../ia.js';
 import { montarDossieIntegrado } from '../coach-memoria.js';
 import { refeicaoPeloHorario } from './sugestao.js';
 import { renderEspecialista } from './especialista-ui.js';
+import { ordemDe, salvarOrdem, primeiraDaOrdem, BLOCOS } from '../layout.js';
+import { ligarArrastar } from '../arrastar.js';
+import { suportaVoz, ditar } from '../voz.js';
 import {
   CATEGORIAS_DESPENSA, STATUS_DESPENSA, STATUS_ROTULO, proximoStatus, inferirCategoriaDespensa,
+  parsearListaItensTexto, normalizarUnidadeItem, fmtQtdItem, mesclarRegistroDespensa,
   analisarSaudePeriodo, sugerirComprasInteligentes, sugerirRefeicoesDespensa,
   calcularRazoesClinicas, oraculoNutrientes,
 } from '../nutri-plus.js';
 
-const ABAS = [
-  ['despensa', 'Despensa'],
-  ['chef', 'Chef'],
-  ['nutri', 'Saúde'],
-  ['compras', 'Compras'],
-  ['ia', 'Nutri IA'],
-];
+const ABAS_MAPA = Object.fromEntries(BLOCOS.nutriAbas);
+const abasOrdenadas = () => ordemDe('nutriAbas').map((id) => [id, ABAS_MAPA[id] || id]);
 
 let telaEl = null;
-let abaAtual = 'despensa';
+let abaAtual = null;
 let periodoSaude = 7;
 let itensDespensa = [];
 let baseAlim = [];
@@ -83,9 +82,13 @@ async function calcularSaude(dias = periodoSaude) {
 export async function render(tela) {
   const seqNav = tela?.dataset?.navSeq || '';
   telaEl = tela;
+  const ordem = ordemDe('nutriAbas');
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
   const abaQ = q.get('aba');
-  if (abaQ && ABAS.some(([id]) => id === abaQ)) abaAtual = abaQ;
+  if (abaQ && ordem.includes(abaQ)) abaAtual = abaQ;
+  else if (!abaAtual || !ordem.includes(abaAtual)) {
+    abaAtual = primeiraDaOrdem(BLOCOS.nutriAbas.map(([id]) => id), estado.config?.layout?.nutriAbas?.ordem, estado.config?.layout?.nutriAbas?.ocultos) || 'chef';
+  }
   await carregarDespensa();
   if (seqNav && tela.dataset.navSeq !== seqNav) return;
   if (abaAtual === 'despensa') {
@@ -111,19 +114,38 @@ export async function render(tela) {
   await desenhar();
 }
 
+function ligarArrastarAbasNutri() {
+  const bar = telaEl?.querySelector('.subtabs');
+  if (!bar) return;
+  ligarArrastar(bar, {
+    seletor: '[data-aba]',
+    apenasFilhos: true,
+    idDe: (el) => el.dataset.aba,
+    ignorarBotoesInternos: false,
+    eixo: 'x',
+    atrasoMs: 400,
+    aoReordenar: (novaOrdem) => {
+      salvarOrdem('nutriAbas', novaOrdem);
+      aviso('Ordem das abas salva');
+    },
+  });
+}
+
 async function desenhar() {
   topo('<h1 class="esq">Nutrição</h1>');
+  const abas = abasOrdenadas();
 
   if (abaAtual === 'ia') {
     telaEl.innerHTML = `<div class="nt-wrap">
       <div class="subtabs" role="tablist" aria-label="Seções de Nutrição">
-        ${ABAS.map(([id, rot]) => `<button type="button" role="tab" data-aba="${id}" aria-selected="${abaAtual === id}">${rot}</button>`).join('')}
+        ${abas.map(([id, rot]) => `<button type="button" role="tab" data-aba="${id}" aria-selected="${abaAtual === id}">${rot}</button>`).join('')}
       </div>
       <div id="nt-ia-box"></div>
     </div>`;
     telaEl.querySelectorAll('[data-aba]').forEach((b) => {
       b.onclick = () => { abaAtual = b.dataset.aba; desenhar(); };
     });
+    ligarArrastarAbasNutri();
     await renderEspecialista(telaEl.querySelector('#nt-ia-box'), { papel: 'nutricionista' });
     return;
   }
@@ -136,12 +158,13 @@ async function desenhar() {
 
   telaEl.innerHTML = `<div class="nt-wrap">
     <div class="subtabs" role="tablist" aria-label="Seções de Nutrição">
-      ${ABAS.map(([id, rot]) => `<button type="button" role="tab" data-aba="${id}" aria-selected="${abaAtual === id}">${rot}</button>`).join('')}
+      ${abas.map(([id, rot]) => `<button type="button" role="tab" data-aba="${id}" aria-selected="${abaAtual === id}">${rot}</button>`).join('')}
     </div>
     ${corpo}
   </div>`;
 
   ligarEventos();
+  ligarArrastarAbasNutri();
 }
 
 // ---------- Sub-aba 1: Despensa & Geladeira ----------
@@ -159,10 +182,12 @@ function renderListaDespensa() {
     <div class="tr-grupo">
       ${lista.map((it) => {
         const stSeguro = STATUS_DESPENSA.includes(it.status) ? it.status : 'tem';
+        const qtdTxt = fmtQtdItem(it.quantidade, it.unidade);
+        const sub = [qtdTxt, it.validade ? `Validade: ${esc(fmtData(it.validade))}` : ''].filter(Boolean).join(' · ') || 'Toque no selo para mudar status';
         return `<div class="tr-cel sem-ic">
           <div class="tr-cel-txt" data-editar-item="${esc(it.id)}" role="button" tabindex="0">
             <b>${esc(it.nome)}</b>
-            <small>${it.validade ? `Validade: ${esc(fmtData(it.validade))}` : 'Toque no selo para mudar status'}</small>
+            <small>${sub}</small>
           </div>
           <button type="button" class="nt-status ${stSeguro}" data-status="${esc(it.id)}">${STATUS_ROTULO[stSeguro]}</button>
         </div>`;
@@ -182,8 +207,9 @@ function renderDespensa() {
       </div>
       <div class="nt-acoes-linha">
         <button type="button" class="tr-btn-largo forte" data-add-item>${ic('plus', 'p')} Adicionar item</button>
-        <button type="button" class="tr-btn-largo" data-foto-desp>${ic('camera', 'p')} Foto da geladeira</button>
+        <button type="button" class="tr-btn-largo" data-add-varios="despensa">${ic('list-checks', 'p')} Adicionar vários</button>
       </div>
+      <button type="button" class="tr-btn-largo" data-foto-desp>${ic('camera', 'p')} Foto da geladeira</button>
     </div>
 
     ${itensDespensa.length > 4 ? `<input class="tr-busca" style="margin-bottom:0" type="search" id="nt-busca" placeholder="Filtrar despensa…" value="${esc(buscaDesp)}" aria-label="Filtrar despensa">` : ''}
@@ -426,9 +452,10 @@ function renderCompras() {
         <span>itens na lista inteligente</span>
       </div>
       <div class="nt-acoes-linha">
-        <button type="button" class="tr-btn-largo forte" data-compras-ia>${ic('sparkles', 'p')} Analisar despensa</button>
+        <button type="button" class="tr-btn-largo forte" data-add-varios="compras">${ic('list-checks', 'p')} Adicionar vários</button>
         <button type="button" class="tr-btn-largo" data-copiar-lista>${ic('copy', 'p')} Copiar WhatsApp</button>
       </div>
+      <button type="button" class="tr-btn-largo" data-compras-ia>${ic('sparkles', 'p')} Analisar despensa</button>
     </div>
 
     ${compIA ? `<section class="nt-dicas">
@@ -452,10 +479,13 @@ function renderCompras() {
 
     <div class="tr-sec-h"><h2>Repor na despensa</h2><span class="mudo">${faltando.length}</span></div>
     <div class="tr-grupo">
-      ${faltando.length ? faltando.map((it) => `<div class="tr-cel sem-ic">
-        <div class="tr-cel-txt"><b>${esc(it.nome)}</b><small>${esc(it.categoria)} · ${STATUS_ROTULO[it.status]}</small></div>
-        <button type="button" class="tr-cel-acao" data-comprei="${esc(it.id)}">Comprei</button>
-      </div>`).join('') : '<div class="tr-vazio">Tudo em dia na despensa! Marque itens como “Acabando” para aparecerem aqui.</div>'}
+      ${faltando.length ? faltando.map((it) => {
+        const qtdTxt = fmtQtdItem(it.quantidade, it.unidade);
+        return `<div class="tr-cel sem-ic">
+          <div class="tr-cel-txt"><b>${esc(it.nome)}</b><small>${esc(it.categoria)}${qtdTxt ? ` · ${esc(qtdTxt)}` : ''} · ${STATUS_ROTULO[it.status]}</small></div>
+          <button type="button" class="tr-cel-acao" data-comprei="${esc(it.id)}">Comprei</button>
+        </div>`;
+      }).join('') : '<div class="tr-vazio">Tudo em dia na despensa! Marque itens como “Acabando” para aparecerem aqui.</div>'}
     </div>
 
     <div class="tr-sec-h"><h2>Vale a pena comprar (saúde)</h2><span class="mudo">${sugeridosSaude.length}</span></div>
@@ -503,6 +533,8 @@ function ligarEventos() {
     const ed = e.target.closest('[data-editar-item]');
     if (ed) return folhaItemDespensa(itensDespensa.find((x) => x.id === ed.dataset.editarItem));
     if (e.target.closest('[data-add-item]')) return folhaItemDespensa(null);
+    const av = e.target.closest('[data-add-varios]');
+    if (av) return folhaAdicionarVarios(av.dataset.addVarios === 'compras' ? 'compras' : 'despensa');
     if (e.target.closest('[data-foto-desp]')) return folhaFotoDespensa();
     if (e.target.closest('[data-chef-ia]')) return executarChefIA();
     if (e.target.closest('[data-nutri-ia]')) return executarNutriIA();
@@ -635,6 +667,210 @@ function folhaItemDespensa(existente) {
   };
 }
 
+function salvarItensMesclados(selecionados, destino) {
+  const copia = itensDespensa.map((x) => ({ ...x }));
+  const paraGravar = [];
+  let novos = 0, atualizados = 0;
+  for (const raw of selecionados) {
+    const res = mesclarRegistroDespensa(copia, raw, {
+      destino,
+      criarId: () => `p-${uid()}`,
+    });
+    const idx = copia.findIndex((x) => x.id === res.item.id);
+    if (idx >= 0) { copia[idx] = res.item; atualizados += 1; }
+    else { copia.push(res.item); novos += 1; }
+    paraGravar.push(res.item);
+  }
+  return { paraGravar, novos, atualizados };
+}
+
+function abrirPreviaItensLote(itensBrutos, destino = 'despensa', seqNav = '') {
+  const lista = (itensBrutos || []).map((it) => ({
+    marcado: true,
+    nome: String(it.nome || '').trim(),
+    quantidade: Number(it.quantidade) > 0 ? Number(it.quantidade) : 1,
+    unidade: normalizarUnidadeItem(it.unidade || 'un'),
+    categoria: CATEGORIAS_DESPENSA.includes(it.categoria) ? it.categoria : inferirCategoriaDespensa(it.nome),
+  })).filter((it) => it.nome);
+
+  const destinoRot = destino === 'compras' ? 'lista de compras' : 'despensa';
+  const existePorNome = (nome) => itensDespensa.some((x) => normalizar(x.nome) === normalizar(nome));
+
+  const p = abrirFolha(`Confirmar itens (${destinoRot})`, `
+    <p class="mudo" style="margin-top:0">Marque o que deseja adicionar. Itens que já existem somam/atualizam sem duplicar.</p>
+    <div id="lv-previa" class="nt-lote-lista"></div>
+    <button type="button" class="btn prim bloco" id="lv-salvar" style="margin-top:12px"></button>`, { foco: false });
+
+  const box = $('#lv-previa', p);
+  const btnSalvar = $('#lv-salvar', p);
+
+  const atualizarBotao = () => {
+    const n = lista.filter((x) => x.marcado && x.nome.trim()).length;
+    btnSalvar.disabled = n === 0;
+    btnSalvar.textContent = n === 0 ? 'Selecione ao menos 1 item' : `Adicionar ${n} ${n === 1 ? 'item' : 'itens'}`;
+  };
+
+  const desenharPrevia = () => {
+    if (!lista.length) {
+      box.innerHTML = '<p class="mudo">Nenhum item para revisar.</p>';
+      atualizarBotao();
+      return;
+    }
+    box.innerHTML = lista.map((it, i) => {
+      const ja = existePorNome(it.nome);
+      return `<div class="nt-lote-item" data-idx="${i}">
+        <label class="nt-lote-chk">
+          <input type="checkbox" data-chk="${i}" ${it.marcado ? 'checked' : ''} aria-label="Incluir ${esc(it.nome)}">
+        </label>
+        <div class="nt-lote-campos">
+          <div class="nt-lote-linha">
+            <input type="text" data-nome="${i}" value="${esc(it.nome)}" maxlength="60" aria-label="Nome do item">
+            ${ja ? '<span class="nt-lote-badge">Atualiza</span>' : ''}
+          </div>
+          <div class="nt-lote-meta">
+            <input type="text" inputmode="decimal" data-qtd="${i}" value="${fmtNum(it.quantidade)}" aria-label="Quantidade" class="nt-lote-qtd">
+            <input type="text" data-un="${i}" value="${esc(it.unidade)}" maxlength="12" aria-label="Unidade" class="nt-lote-un">
+            <select data-cat="${i}" aria-label="Categoria">
+              ${CATEGORIAS_DESPENSA.map((c) => `<option ${c === it.categoria ? 'selected' : ''}>${c}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+      </div>`;
+    }).join('');
+    atualizarBotao();
+  };
+
+  box.addEventListener('change', (e) => {
+    const t = e.target;
+    if (t.dataset.chk != null) { lista[Number(t.dataset.chk)].marcado = t.checked; atualizarBotao(); }
+    if (t.dataset.cat != null) lista[Number(t.dataset.cat)].categoria = t.value;
+  });
+  box.addEventListener('input', (e) => {
+    const t = e.target;
+    if (t.dataset.nome != null) { lista[Number(t.dataset.nome)].nome = t.value.trim(); atualizarBotao(); }
+    if (t.dataset.qtd != null) {
+      const q = Number(String(t.value).replace(',', '.'));
+      lista[Number(t.dataset.qtd)].quantidade = Number.isFinite(q) && q > 0 ? q : 1;
+    }
+    if (t.dataset.un != null) lista[Number(t.dataset.un)].unidade = t.value.trim() || 'un';
+  });
+
+  btnSalvar.onclick = async () => {
+    const selecionados = lista.filter((x) => x.marcado && x.nome.trim());
+    if (!selecionados.length) return;
+    btnSalvar.disabled = true;
+    const { paraGravar, novos, atualizados } = salvarItensMesclados(selecionados, destino);
+    await Promise.all(paraGravar.map((it) => db.put('pantry', it.id, it)));
+    await carregarDespensa();
+    if (seqNav && telaEl?.dataset?.navSeq !== seqNav) return;
+    fecharFolha();
+    const partes = [];
+    if (novos) partes.push(`${novos} ${novos === 1 ? 'novo' : 'novos'}`);
+    if (atualizados) partes.push(`${atualizados} ${atualizados === 1 ? 'atualizado' : 'atualizados'}`);
+    aviso(`Salvo na ${destinoRot}: ${partes.join(', ')}.`);
+    desenhar();
+  };
+
+  desenharPrevia();
+}
+
+function folhaAdicionarVarios(destino = 'despensa') {
+  const seqNav = telaEl?.dataset?.navSeq || '';
+  const destinoRot = destino === 'compras' ? 'lista de compras' : 'despensa';
+  const temVoz = suportaVoz();
+  let pararVoz = null;
+
+  const p = abrirFolha(`Adicionar vários (${destinoRot})`, `
+    <div class="nt-lote-form">
+      <p class="mudo" style="margin:0">Escreva um item por linha ou separado por vírgula (ex.: <b>2 kg arroz, leite, 6 ovos</b>).</p>
+      <textarea id="lv-txt" rows="4" placeholder="2 kg arroz&#10;leite&#10;6 ovos&#10;500 g peito de frango" aria-label="Lista de itens"></textarea>
+      <div class="nt-acoes-linha">
+        ${temVoz ? `<button type="button" class="tr-btn-largo" id="lv-voz">${ic('mic', 'p')} Falar lista</button>` : ''}
+        <label class="tr-btn-largo" style="cursor:pointer">${ic('receipt', 'p')} Foto de lista/cupom<input type="file" accept="image/*" capture="environment" id="lv-cam" hidden></label>
+        <label class="tr-btn-largo" style="cursor:pointer">${ic('upload', 'p')} Galeria (até 3)<input type="file" accept="image/*" multiple id="lv-gal" hidden></label>
+      </div>
+      <div id="lv-st" class="mudo" aria-live="polite"></div>
+      <button type="button" class="btn prim bloco" id="lv-revisar">Revisar itens</button>
+    </div>`, {
+    fechar: () => { try { pararVoz?.(); } catch {} pararVoz = null; },
+  });
+
+  const ta = $('#lv-txt', p);
+  const st = $('#lv-st', p);
+  const btnVoz = $('#lv-voz', p);
+  const btnRev = $('#lv-revisar', p);
+
+  const atualizarBotaoRevisar = () => {
+    const n = parsearListaItensTexto(ta.value).length;
+    btnRev.disabled = n === 0;
+    btnRev.textContent = n === 0 ? 'Revisar itens' : `Revisar ${n} ${n === 1 ? 'item' : 'itens'}`;
+  };
+  ta.addEventListener('input', atualizarBotaoRevisar);
+  atualizarBotaoRevisar();
+
+  if (btnVoz) {
+    let baseTxt = '';
+    btnVoz.onclick = () => {
+      if (pararVoz) {
+        pararVoz();
+        pararVoz = null;
+        btnVoz.innerHTML = `${ic('mic', 'p')} Falar lista`;
+        st.textContent = '';
+        return;
+      }
+      baseTxt = ta.value.trim();
+      btnVoz.innerHTML = `${ic('square', 'p')} Parar ditado`;
+      st.textContent = 'Ouvindo… fale os itens separados por pausa ou vírgula.';
+      pararVoz = ditar(
+        (final, parcial) => {
+          const trecho = [final, parcial].filter(Boolean).join(' ').trim();
+          ta.value = [baseTxt, trecho].filter(Boolean).join(baseTxt ? '\n' : '');
+          atualizarBotaoRevisar();
+        },
+        (erro) => {
+          pararVoz = null;
+          btnVoz.innerHTML = `${ic('mic', 'p')} Falar lista`;
+          st.textContent = erro || (ta.value.trim() ? 'Ditado concluído. Toque em Revisar.' : '');
+        },
+      );
+    };
+  }
+
+  const processarFotos = async (inp) => {
+    const arqs = [...(inp.files || [])].slice(0, 3);
+    if (!arqs.length) return;
+    if (!(await motorIA({ comImagem: true }))) {
+      st.textContent = 'Configure Gemini (grátis) ou Ponte Privada em Configurações › IA para ler fotos.';
+      return;
+    }
+    st.textContent = 'Lendo lista/cupom e limpando abreviações…';
+    try {
+      const blobs = await Promise.all(arqs.map((a) => comprimir(a)));
+      const res = await escanearListaOuCupomFoto(blobs);
+      if (!res.itens.length) {
+        st.textContent = res.obs || 'Não encontrei itens legíveis na imagem.';
+        return;
+      }
+      const digitados = parsearListaItensTexto(ta.value);
+      const todos = [...digitados, ...res.itens];
+      fecharFolha();
+      setTimeout(() => abrirPreviaItensLote(todos, destino, seqNav), 280);
+    } catch (err) {
+      st.textContent = err?.message || 'Erro ao analisar a foto.';
+    }
+  };
+  $('#lv-cam', p).onchange = (e) => processarFotos(e.target);
+  $('#lv-gal', p).onchange = (e) => processarFotos(e.target);
+
+  btnRev.onclick = () => {
+    const itens = parsearListaItensTexto(ta.value);
+    if (!itens.length) return;
+    try { pararVoz?.(); } catch {}
+    fecharFolha();
+    setTimeout(() => abrirPreviaItensLote(itens, destino, seqNav), 280);
+  };
+}
+
 async function folhaFotoDespensa() {
   if (!(await motorIA({ comImagem: true }))) {
     return aviso('Cadastre uma chave gratuita do Gemini ou configure a Ponte Privada em Configurações › IA.');
@@ -654,21 +890,10 @@ async function folhaFotoDespensa() {
         const blob = await comprimir(arq);
         const res = await escanearDespensaFoto([blob]);
         if (!res.itens.length) { $('#fd-st', p).textContent = res.obs || 'Nenhum alimento identificado.'; return; }
-        const nomesVistos = new Set(itensDespensa.map((x) => normalizar(x.nome)));
-        let adicionados = 0;
-        for (const it of res.itens) {
-          const nk = normalizar(it.nome);
-          if (!nk || nomesVistos.has(nk)) continue;
-          nomesVistos.add(nk);
-          const id = `p-${uid()}`;
-          await db.put('pantry', id, { id, nome: it.nome, foodId: null, categoria: it.categoria, status: it.status, validade: '' });
-          adicionados += 1;
-        }
-        await carregarDespensa();
-        if (seqNav && telaEl?.dataset?.navSeq !== seqNav) return;
         fecharFolha();
-        aviso(`${adicionados} ${adicionados === 1 ? 'item adicionado' : 'itens adicionados'} à despensa.`);
-        desenhar();
+        setTimeout(() => abrirPreviaItensLote(res.itens.map((x) => ({
+          nome: x.nome, categoria: x.categoria, quantidade: 1, unidade: 'un',
+        })), 'despensa', seqNav), 280);
       } catch (err) {
         $('#fd-st', p).textContent = err.message || 'Erro ao analisar a foto.';
       }

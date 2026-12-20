@@ -19,7 +19,7 @@ import { gerarRelatorioPDF } from './relatorio-pdf.js';
 import { carregarBase } from '../foods.js';
 import { montarCatalogo } from '../exercicios.js';
 import { volumeSessao, calcularFadigaSubmusculos } from '../treino.js';
-import { aplicarLayout, botaoOrganizar, visivel } from '../layout.js';
+import { aplicarLayout, botaoOrganizar, visivel, ligarArrastarBlocos } from '../layout.js';
 import { estadoVazio } from '../vazio.js';
 import { numerosCoach, contarEtiquetas, guardarResposta } from '../coach.js';
 import { coachSemanal, motorIA, rotuloCota } from '../ia.js';
@@ -141,6 +141,7 @@ export async function render(tela, opts = {}) {
       <p class="mudo" style="text-align:center">Arraste o dedo sobre os gráficos para ver os valores.</p>
       ${botaoOrganizar('progresso')}`;
     aplicarLayout(tela, 'progresso');
+    ligarArrastarBlocos(tela, 'progresso', { ignorar: '.mf-chart, .chart-scrub, .mf-periodos' });
     ligar(n);
     // v47: a tela já está pintada (cabeçalho, números-chave e cartões); gráficos e blocos pesados entram um por turno
     const minha = ++gerDesenho;

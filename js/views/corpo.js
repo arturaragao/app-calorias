@@ -11,13 +11,11 @@ import {
 } from '../nutri-plus.js';
 import { chaveData, fmtData, fmtNum } from '../utils.js';
 import { topo, esc, $, $$, aviso, abrirFolha, fecharFolha, confirmar } from '../ui.js';
+import { ordemDe, salvarOrdem, primeiraDaOrdem, BLOCOS } from '../layout.js';
+import { ligarArrastar } from '../arrastar.js';
 
-const ABAS = [
-  ['evolucao', 'Evolução'],
-  ['registros', 'Registros'],
-  ['fotos', 'Fotos & IA'],
-  ['exames', 'Exames'],
-];
+const ABAS_MAPA = Object.fromEntries(BLOCOS.corpoAbas);
+const abasOrdenadas = () => ordemDe('corpoAbas').map((id) => [id, ABAS_MAPA[id] || id]);
 
 const HANDLERS = ['onclick', 'oninput', 'onchange', 'onkeydown', 'onsubmit',
   'onpointerdown', 'onpointermove', 'onpointerup', 'onpointercancel', 'oncontextmenu'];
@@ -29,14 +27,31 @@ function limpar(el) {
 export async function render(tela) {
   const qs = new URLSearchParams(location.hash.split('?')[1] || '');
   const abaQ = qs.get('aba');
-  if (abaQ && ABAS.some(([id]) => id === abaQ)) estado.abaCorpo = abaQ;
-  if (!estado.abaCorpo || !ABAS.some(([id]) => id === estado.abaCorpo)) estado.abaCorpo = 'evolucao';
+  const abas = abasOrdenadas();
+  const ids = abas.map(([id]) => id);
+  if (abaQ && ids.includes(abaQ)) estado.abaCorpo = abaQ;
+  if (!estado.abaCorpo || !ids.includes(estado.abaCorpo)) {
+    estado.abaCorpo = primeiraDaOrdem(BLOCOS.corpoAbas.map(([id]) => id), estado.config?.layout?.corpoAbas?.ordem, estado.config?.layout?.corpoAbas?.ocultos) || 'evolucao';
+  }
 
   topo('<h1 class="esq">Corpo</h1>');
   tela.innerHTML = `<div class="subtabs" role="tablist" aria-label="Seções de Corpo">
-      ${ABAS.map(([id, rot]) => `<button type="button" role="tab" data-corpo-aba="${id}" aria-selected="${id === estado.abaCorpo}">${rot}</button>`).join('')}
+      ${abas.map(([id, rot]) => `<button type="button" role="tab" data-corpo-aba="${id}" aria-selected="${id === estado.abaCorpo}">${rot}</button>`).join('')}
     </div>
     <div id="corpo-conteudo"></div>`;
+  const tablist = tela.querySelector('[role=tablist]');
+  ligarArrastar(tablist, {
+    seletor: '[data-corpo-aba]',
+    apenasFilhos: true,
+    idDe: (el) => el.dataset.corpoAba,
+    ignorarBotoesInternos: false,
+    eixo: 'x',
+    atrasoMs: 400,
+    aoReordenar: (novaOrdem) => {
+      salvarOrdem('corpoAbas', novaOrdem);
+      aviso('Ordem das abas salva');
+    },
+  });
 
   let req = 0;
   const abrir = async () => {

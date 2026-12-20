@@ -6,17 +6,33 @@
 import { estado, salvarConfig } from './state.js';
 import { ic } from './icones.js';
 import { abrirFolha, esc, aviso, vibrar } from './ui.js';
-import { BLOCOS, NOME_TELA, mesclarOrdem, ordenarPorOrdem } from './layout-ordem.js';
+import { BLOCOS, NOME_TELA, mesclarOrdem, ordenarPorOrdem, primeiraDaOrdem } from './layout-ordem.js';
+import { ligarArrastar } from './arrastar.js';
 
-export { BLOCOS, NOME_TELA };
+export { BLOCOS, NOME_TELA, primeiraDaOrdem };
 
 /** Ordem atual (ids conhecidos; blocos novos de versões futuras entram na posição padrão). */
-export const ordemDe = (tela) => mesclarOrdem(BLOCOS[tela].map(([id]) => id), estado.config.layout?.[tela]?.ordem);
-export const ocultos = (tela) => new Set(estado.config.layout?.[tela]?.ocultos || []);
+export const ordemDe = (tela) => mesclarOrdem(BLOCOS[tela].map(([id]) => id), estado.config?.layout?.[tela]?.ordem);
+export const ocultos = (tela) => new Set(estado.config?.layout?.[tela]?.ocultos || []);
 export const visivel = (tela, id) => !ocultos(tela).has(id);
+
+/** Salva a nova ordem (mantendo os ocultos atuais) em estado.config.layout[tela]. */
+export function salvarOrdem(tela, novaOrdem) {
+  if (!BLOCOS[tela] || !Array.isArray(novaOrdem)) return;
+  const atual = estado.config.layout?.[tela] || {};
+  const padrao = BLOCOS[tela].map(([id]) => id);
+  const ordem = mesclarOrdem(padrao, novaOrdem);
+  estado.config.layout = {
+    ...(estado.config.layout || {}),
+    [tela]: { ...atual, ordem, ocultos: Array.isArray(atual.ocultos) ? atual.ocultos : [] },
+  };
+  salvarConfig();
+  return ordem;
+}
 
 /** Reordena e esconde os [data-bloco] dentro de `raiz`, por contêiner. */
 export function aplicarLayout(raiz, tela) {
+  if (typeof document !== 'undefined' && estado.config && !navIniciada) tentarNav();
   const ordem = ordemDe(tela), esc = ocultos(tela);
   const pais = new Set([...raiz.querySelectorAll('[data-bloco]')].map((el) => el.parentElement));
   for (const pai of pais) {
@@ -26,6 +42,78 @@ export function aplicarLayout(raiz, tela) {
     ordenarPorOrdem(els, ordem, (el) => el.dataset.bloco)
       .forEach((el, i) => { el.hidden = esc.has(el.dataset.bloco); vagas[i].replaceWith(el); });
   }
+}
+
+/** Ativa segurar (~400 ms) e arrastar diretamente nos blocos [data-bloco] da tela. */
+export function ligarArrastarBlocos(raiz, tela, { ignorar = '' } = {}) {
+  if (!raiz || !BLOCOS[tela]) return () => {};
+  return ligarArrastar(raiz, {
+    seletor: '[data-bloco]',
+    idDe: (el) => el.dataset.bloco,
+    ignorar,
+    ignorarBotoesInternos: true,
+    aoReordenar: () => {
+      // Captura a ordem completa visível + ocultos na posição mesclada
+      const atuais = [...raiz.querySelectorAll('[data-bloco]')].map((el) => el.dataset.bloco);
+      const ordem = salvarOrdem(tela, atuais);
+      if (ordem) aviso('Ordem salva');
+    },
+  });
+}
+
+/** Aplica ordem salva e ativa segurar e arrastar na barra de navegação (lateral do PC e inferior do celular). */
+export function aplicarLayoutNav() {
+  if (typeof document === 'undefined' || !estado.config) return;
+  const nav = document.querySelector('.nav');
+  if (!nav) return;
+  const links = [...nav.children].filter((el) => el.matches?.('a[data-rota]'));
+  if (links.length < 2) return;
+  const ordem = ordemDe('nav');
+  const escSet = ocultos('nav');
+  const vagas = links.map((el) => { const m = document.createComment(''); el.replaceWith(m); return m; });
+  ordenarPorOrdem(links, ordem, (el) => el.dataset.rota)
+    .forEach((el, i) => {
+      // nunca esconde Adicionar/Configurações para evitar travar o app
+      el.hidden = el.dataset.rota !== 'adicionar' && el.dataset.rota !== 'config' && escSet.has(el.dataset.rota);
+      vagas[i].replaceWith(el);
+    });
+  ligarArrastar(nav, {
+    seletor: 'a[data-rota]',
+    apenasFilhos: true,
+    idDe: (el) => el.dataset.rota,
+    ignorarBotoesInternos: false,
+    permitirEm: (el) => el.dataset.rota !== 'adicionar',   // Adicionar usa segurar para abrir ações rápidas
+    eixo: 'auto',
+    atrasoMs: 420,
+    aoReordenar: (novaOrdem) => {
+      salvarOrdem('nav', novaOrdem);
+      aviso('Barra reorganizada');
+    },
+  });
+}
+
+// Auto-inicialização segura da barra de navegação sem precisar editar js/app.js
+if (typeof document !== 'undefined') {
+  let navIniciada = false;
+  const tentarNav = () => {
+    if (!estado.config) return false;
+    aplicarLayoutNav();
+    navIniciada = true;
+    return true;
+  };
+  const mo = new MutationObserver(() => {
+    if (estado.config && !navIniciada) tentarNav();
+  });
+  const iniciarObservador = () => {
+    const nav = document.querySelector('.nav');
+    if (nav) {
+      tentarNav();
+      mo.observe(nav, { attributes: true, attributeFilter: ['hidden'] });
+    }
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciarObservador, { once: true });
+  else setTimeout(iniciarObservador, 0);
+  window.addEventListener('hashchange', () => { if (estado.config) aplicarLayoutNav(); });
 }
 
 /** Botão discreto no fim da tela. */
@@ -71,6 +159,7 @@ export function folhaOrganizar(tela, aoSalvar) {
       if (BLOCOS[tela].every(([id]) => esc2.has(id))) return aviso('Deixe ao menos um item visível.');
       estado.config.layout = { ...(estado.config.layout || {}), [tela]: { ordem, ocultos: [...esc2] } };
       salvarConfig();
+      if (tela === 'nav') aplicarLayoutNav();
       p.closest('.folha').querySelector('[data-fechar]').click();
       aviso('Tela organizada');
       aoSalvar?.();

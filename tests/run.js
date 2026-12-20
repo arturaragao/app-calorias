@@ -58,15 +58,18 @@ t('g/kg ↔ g', () => {
 });
 t('kcal de macros 4/4/9', () => eq(kcalDeMacros({ prot: 200, carb: 250, gord: 70 }), 2430));
 t('Soma de %', () => eq(somaPct({ prot: 30, carb: 40, gord: 30 }), 100));
-t('Modo gramas: kcal derivam dos macros e diferença', () => {
-  const c = { ...novoConjunto(2500), macroModo: 'g', g: { prot: 200, carb: 250, gord: 70 } };
+t('Modo gramas: P e G definem o carb residual e meta efetiva = planejada', () => {
+  const c = { ...novoConjunto(2500), macroModo: 'g', g: { prot: 200, carb: 999, gord: 70 } };
   const r = resolverConjunto(c, 80);
-  eq(r.kcal, 2430); eq(r.diferenca, -70); eq(r.prot, 200);
+  eq(r.kcal, 2500); eq(r.diferenca, 0); eq(r.prot, 200); eq(r.gord, 70);
+  aprox(r.carb, (2500 - 4 * 200 - 9 * 70) / 4);
+  eq(r.carbNegativo, false);
 });
-t('Modo g/kg usa peso', () => {
-  const c = { ...novoConjunto(2500), macroModo: 'gkg', gkg: { prot: 2, carb: 3, gord: 1 } };
+t('Modo g/kg usa peso e fecha calorias planejadas', () => {
+  const c = { ...novoConjunto(2500), macroModo: 'gkg', gkg: { prot: 2, carb: 9, gord: 1 } };
   const r = resolverConjunto(c, 80);
-  eq(r.prot, 160); eq(r.kcal, 160 * 4 + 240 * 4 + 80 * 9);
+  eq(r.prot, 160); eq(r.gord, 80); eq(r.kcal, 2500); eq(r.diferenca, 0);
+  aprox(r.carb, (2500 - 4 * 160 - 9 * 80) / 4);
 });
 t('Modo %: kcal é a meta', () => { const r = resolverConjunto(novoConjunto(2000), 80); eq(r.kcal, 2000); aprox(r.prot, 125); });
 
@@ -2816,6 +2819,106 @@ t('v50: service worker procura só no cache do Dieta, sem varrer os caches do R�
   if (/caches\.match\(/.test(sw) || /ignoreSearch/.test(sw.replace(/\/\/.*$/gm, ''))) throw new Error('sw.js ainda usa caches.match global ou ignoreSearch');
   const A = await import('../js/armazenamento.js');
   eq(A.donoDoNome('calorias-v50'), 'Dieta'); eq(A.donoDoNome('bcbr-img'), 'Rádio'); eq(A.donoDoNome('pato-v3'), 'Pato'); eq(A.donoDoNome('xyz'), 'Outros sites');
+});
+
+// ---------- v50-a: metas carb auto, ciclo treino, massa magra, lote despensa/cupom, abas e arrastar ----------
+t('v50-a: cálculo do carboidrato residual (normal e negativo)', async () => {
+  const G = await import('../js/goals.js');
+  const okRes = G.calcularCarbResidual(2400, 150, 80); // 600 + 720 = 1320 -> sobram 1080 kcal -> 270 g
+  eq(okRes.carbNegativo, false); aprox(okRes.carb, 270); eq(okRes.excessoKcal, 0);
+  const negRes = G.calcularCarbResidual(1500, 200, 100); // 800 + 900 = 1700 -> excesso 200 kcal -> carb 0
+  eq(negRes.carbNegativo, true); eq(negRes.carb, 0); aprox(negRes.excessoKcal, 200);
+  const rNeg = G.resolverConjunto({ ...G.novoConjunto(1500), macroModo: 'g', g: { prot: 200, carb: 100, gord: 100 } }, 80);
+  eq(rNeg.carb, 0); eq(rNeg.carbNegativo, true); eq(rNeg.kcal, 1500); eq(rNeg.diferenca, 0);
+});
+
+t('v50-a: migração da meta preserva 1,7 g/kg de proteína e 1 g/kg de gordura', async () => {
+  const G = await import('../js/goals.js');
+  const antiga = {
+    modo: 'iguais',
+    base: { kcal: 2300, macroModo: 'gkg', pct: { prot: 25, carb: 45, gord: 30 }, g: { prot: 136, carb: 200, gord: 80 }, gkg: { prot: 1.7, carb: 2.5, gord: 1 }, fibra: 30, sodio: 2000 },
+    semana: [],
+    historico: [{ desde: '2026-01-01', modo: 'iguais', base: { kcal: 2200 } }],
+  };
+  const migrada = G.migrarMetas(antiga, 80);
+  eq(migrada.base.gkg.prot, 1.7); eq(migrada.base.gkg.gord, 1);
+  eq(migrada.base.carbAuto, true);
+  eq(migrada.semana.length, 7);
+  eq(migrada.historico.length, 1);
+  const r = G.resolverConjunto(migrada.base, 80);
+  eq(r.kcal, 2300); eq(r.diferenca, 0);
+  aprox(r.prot, 136); aprox(r.gord, 80);
+  aprox(r.carb, (2300 - 4 * 136 - 9 * 80) / 4);
+});
+
+t('v50-a: ciclo treino × descanso mantém média semanal e proteína por massa magra', async () => {
+  const G = await import('../js/goals.js');
+  const c = G.calcularCicloTreino(2300, 4, 350);
+  aprox((c.kcalTreino * c.diasTreino + c.kcalDescanso * c.diasDescanso) / 7, 2300, 1);
+  eq(c.kcalTreino - c.kcalDescanso, 350);
+  const metas = {
+    modo: 'treino',
+    treinoCiclo: { mediaSemanal: 2300, diasTreino: 4, difKcal: 350 },
+    base: { ...G.novoConjunto(2100), macroModo: 'gkg', protBase: 'massa_magra', gkg: { prot: 2.2, carb: 0, gord: 0.9 } },
+    semana: [], historico: [],
+  };
+  const mDesc = G.metaDoDia(metas, '2026-10-12', 80, { treino: false, massaMagra: 65 });
+  const mTreino = G.metaDoDia(metas, '2026-10-12', 80, { treino: true, massaMagra: 65 });
+  aprox(mDesc.prot, 65 * 2.2); aprox(mTreino.prot, 65 * 2.2);
+  aprox(mDesc.gord, 80 * 0.9); aprox(mTreino.kcal - mDesc.kcal, 350);
+  const at = G.aplicarAtalhoMacros(metas.base, 'mais_carbo', 80, 65);
+  eq(at.gkg.gord, 0.6); eq(at.gkg.prot, 2.2);
+});
+
+t('v50-a: parser do texto de itens e mesclagem sem duplicar', async () => {
+  const N = await import('../js/nutri-plus.js');
+  const itens = N.parsearListaItensTexto('2 kg arroz, leite, 6 ovos\n1,5 L leite integral\n- 500 g peito de frango\n1 kg arroz');
+  eq(itens.length, 5, 'arroz deve somar');
+  const arrozIt = itens.find((i) => i.nome.toLowerCase() === 'arroz');
+  eq(arrozIt.quantidade, 3); eq(arrozIt.unidade, 'kg'); eq(arrozIt.categoria, 'Carboidratos');
+  const leiteInt = itens.find((i) => i.nome.toLowerCase().includes('integral'));
+  eq(leiteInt.quantidade, 1.5); eq(leiteInt.unidade, 'L'); eq(leiteInt.categoria, 'Laticínios');
+  const ovos = itens.find((i) => i.nome.toLowerCase() === 'ovos');
+  eq(ovos.quantidade, 6); eq(ovos.unidade, 'un'); eq(ovos.categoria, 'Proteínas');
+  const atual = [{ id: 'p-1', nome: 'Arroz', categoria: 'Carboidratos', status: 'acabando', quantidade: 1, unidade: 'kg' }];
+  const m = N.mesclarRegistroDespensa(atual, { nome: 'arroz', quantidade: 2, unidade: 'kg' }, { destino: 'despensa' });
+  eq(m.atualizado, true); eq(m.item.quantidade, 3); eq(m.item.status, 'tem');
+});
+
+t('v50-a: normalização do retorno da foto de cupom', async () => {
+  const IA = await import('../js/ia.js');
+  const res = IA.normalizarItensCupom({
+    itens: [
+      { nome: '001 - Leite integral 1 L 7891000100103 R$ 5,49', quantidade: 2, unidade: 'lt' },
+      { nome: 'Leite integral 1 L', quantidade: 1, unidade: 'L' },
+      { nome: 'SUBTOTAL', quantidade: 1, unidade: 'un' },
+      { nome: 'Sacola', quantidade: 1, unidade: 'un' },
+      { nome: 'Peito de frango 18,90', quantidade: '1,25', unidade: 'kg' },
+    ],
+    observacao: 'cupom legível',
+  });
+  eq(res.itens.length, 2);
+  eq(res.itens[0].nome, 'Leite integral 1 L'); eq(res.itens[0].quantidade, 3); eq(res.itens[0].unidade, 'L');
+  eq(res.itens[1].nome, 'Peito de frango'); eq(res.itens[1].quantidade, 1.25); eq(res.itens[1].unidade, 'kg');
+});
+
+t('v50-a: ordem das abas (padrão Chef e ordem salva)', async () => {
+  const L = await import('../js/layout-ordem.js');
+  const padraoNutri = L.BLOCOS.nutriAbas.map(([id]) => id);
+  eq(L.primeiraDaOrdem(padraoNutri), 'chef');
+  eq(L.primeiraDaOrdem(padraoNutri, ['compras', 'chef', 'despensa']), 'compras');
+  eq(L.primeiraDaOrdem(padraoNutri, ['compras', 'chef', 'despensa', 'nutri', 'ia'], ['compras']), 'chef');
+});
+
+t('v50-a: lógica pura do arrastar (moverIndice)', async () => {
+  const { moverIndice } = await import('../js/arrastar.js');
+  const orig = ['a', 'b', 'c', 'd'];
+  eq(moverIndice(orig, 0, 2).join(','), 'b,c,a,d');
+  eq(moverIndice(orig, 3, 1).join(','), 'a,d,b,c');
+  eq(moverIndice(orig, 1, 1).join(','), 'a,b,c,d');
+  eq(moverIndice(orig, -1, 2).join(','), 'a,b,c,d');
+  eq(moverIndice(orig, 0, 99).join(','), 'a,b,c,d');
+  eq(orig.join(','), 'a,b,c,d', 'não pode mutar o original');
 });
 
 // ---------- Resultado ----------

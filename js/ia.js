@@ -1006,6 +1006,94 @@ Se parecer no fim do pacote/recipiente, marque status "acabando"; senão "tem". 
   return { itens, obs: String(o?.observacao || '').trim().slice(0, 240) };
 }
 
+const ESQUEMA_CUPOM = {
+  type: 'OBJECT',
+  properties: {
+    itens: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          nome: S,
+          quantidade: N,
+          unidade: S,
+        },
+        required: ['nome'],
+      },
+    },
+    observacao: S,
+  },
+  required: ['itens'],
+};
+
+const MAPA_UN_CUPOM = {
+  kg: 'kg', k: 'kg', quilo: 'kg', quilos: 'kg',
+  g: 'g', gr: 'g', grs: 'g', grama: 'g', gramas: 'g',
+  l: 'L', lt: 'L', lts: 'L', litro: 'L', litros: 'L',
+  ml: 'mL',
+  un: 'un', und: 'un', unid: 'un', unidade: 'un', unidades: 'un',
+  pct: 'pct', pte: 'pct', pacote: 'pct', pacotes: 'pct',
+  cx: 'cx', caixa: 'cx', caixas: 'cx',
+  dz: 'dz', duzia: 'dz', 'dúzia': 'dz',
+  lata: 'lata', latas: 'lata',
+  pote: 'pote', potes: 'pote',
+  garrafa: 'garrafa', garrafas: 'garrafa',
+  bdj: 'bandeja', bandeja: 'bandeja', bandejas: 'bandeja',
+  maco: 'maço', 'maço': 'maço',
+};
+
+/**
+ * Normaliza e limpa o retorno da IA de foto de lista à mão ou cupom/nota fiscal de mercado.
+ * Remove códigos, preços (R$), excesso de pontuação, padroniza unidades e soma itens repetidos.
+ */
+export function normalizarItensCupom(obj) {
+  const lista = Array.isArray(obj?.itens) ? obj.itens : [];
+  const acum = new Map();
+  for (const raw of lista) {
+    let nome = String(raw?.nome || '')
+      .replace(/R\$\s*\d+(?:[.,]\d{1,2})?/gi, ' ')
+      .replace(/\b\d{6,14}\b/g, ' ')           // códigos de barras / internos
+      .replace(/\b\d{1,3}[.,]\d{2}\s*$/g, ' ') // preço sobrando no fim
+      .replace(/^\s*\d{1,4}\s*[-–.)]\s*/, ' ') // numeração da linha do cupom
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!nome || /^(total|subtotal|troco|desconto|icms|cnpj|cpf|sacola|taxa|imposto|dinheiro|credito|debito|pix)$/i.test(nome)) continue;
+    nome = nome.charAt(0).toUpperCase() + nome.slice(1);
+    nome = nome.slice(0, 60);
+    const qRaw = Number(String(raw?.quantidade ?? '').replace(',', '.'));
+    const quantidade = Number.isFinite(qRaw) && qRaw > 0 && qRaw <= 10000 ? Math.round(qRaw * 100) / 100 : 1;
+    const unRaw = String(raw?.unidade || '').trim().toLowerCase().replace(/\.$/, '');
+    const unidade = MAPA_UN_CUPOM[unRaw] || (unRaw && unRaw.length <= 10 ? unRaw : 'un');
+    const chave = `${nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()}|${unidade}`;
+    if (acum.has(chave)) {
+      acum.get(chave).quantidade = Math.round((acum.get(chave).quantidade + quantidade) * 100) / 100;
+    } else {
+      acum.set(chave, { nome, quantidade, unidade });
+    }
+  }
+  return {
+    itens: [...acum.values()],
+    obs: String(obj?.observacao || '').trim().slice(0, 240),
+  };
+}
+
+/**
+ * Lê foto(s) de lista de mercado escrita à mão ou cupom/nota fiscal (NFC-e/SAT)
+ * e devolve { itens: [{ nome, quantidade, unidade }], obs }, limpando códigos, preços e abreviações.
+ */
+export async function escanearListaOuCupomFoto(blobs) {
+  const fotos = (Array.isArray(blobs) ? blobs : [blobs]).slice(0, 3).map((blob) => ({ blob }));
+  const txt = `Leia esta imagem de uma LISTA DE MERCADO (escrita à mão ou digitada) ou de uma NOTA FISCAL / CUPOM DE MERCADO (NFC-e/SAT) brasileira.
+Extraia apenas os alimentos e bebidas comprados ou listados.
+REGRAS:
+- Limpe códigos de barras, códigos internos, preços (R$), impostos, subtotais, CNPJ, formas de pagamento e itens não alimentícios (ex.: sacola, detergente).
+- Expanda abreviações típicas de cupom fiscal para português claro (ex.: "LTE INT PIRAC 1L" -> nome: "Leite integral 1 L", quantidade: 1, unidade: "L"; "PTO FRGO RESF" -> nome: "Peito de frango", unidade: "kg").
+- Quando houver peso/volume claro no cupom (ex.: 1,250 KG ou 2 UN), preencha "quantidade" e "unidade" (use: un, kg, g, L, mL, pct, cx, dz, lata, pote, garrafa, maço, bandeja).
+- Se não houver itens legíveis, devolva itens vazio e explique em "observacao". Responda só o JSON.`;
+  const o = await chamar([...fotos, { text: txt }], ESQUEMA_CUPOM, { tarefa: 'lista-cupom' });
+  return normalizarItensCupom(o);
+}
+
 export function montarPromptChef({ restante, metaRefeicao = null, distribuicao = null, despensa = [], lacunasMicros = [], refeicao = 'próxima refeição', exames = null } = {}) {
   const emCasa = (despensa || []).filter((i) => i.status === 'tem').map((i) => i.nome).slice(0, 40);
   const alvo = metaRefeicao || restante || { kcal: 500, prot: 35, carb: 55, gord: 15 };
