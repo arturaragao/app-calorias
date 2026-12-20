@@ -96,7 +96,7 @@ function abrirFolhaMemoria(aoAlterar) {
     <p class="mudo" style="margin-top:0">Fatos que o Personal IA e o Nutricionista IA lembram sempre (sincronizados no seu Google Drive junto com o resto do app).</p>
     <div id="mem-lista" class="tr-grupo" style="margin-bottom:12px"></div>
     <form id="mem-form" style="display:flex;gap:8px">
-      <input type="text" id="mem-novo" maxlength="160" placeholder="Ex.: Desconforto no ombro direito no supino reto">
+      <input type="text" id="mem-novo" maxlength="160" style="font-size:1rem" placeholder="Ex.: Desconforto no ombro direito no supino reto">
       <button type="submit" class="btn prim peq" style="flex:none">Salvar</button>
     </form>`);
   const pintar = () => {
@@ -135,7 +135,7 @@ function abrirFolhaMemoria(aoAlterar) {
   };
 }
 
-export async function renderEspecialista(container, { papel = 'personal', aoIniciarTreino = null, catalogo = null } = {}) {
+export async function renderEspecialista(container, { papel = 'personal', aoIniciarTreino = null, catalogo = null, perguntaInicial = null } = {}) {
   const titulo = papel === 'personal' ? 'Personal IA' : 'Nutricionista IA';
   const sub = papel === 'personal'
     ? 'Lê seus treinos, fadiga, dieta, peso e equipamentos. Foco em hipertrofia, longevidade e técnica.'
@@ -273,4 +273,12 @@ export async function renderEspecialista(container, { papel = 'personal', aoInic
   };
 
   pintar();
+  if (perguntaInicial && String(perguntaInicial).trim()) {
+    const q = String(perguntaInicial).trim();
+    if (motor) enviar(q);
+    else {
+      const inp = container.querySelector('#esp-inp');
+      if (inp) { inp.value = q; inp.focus(); }
+    }
+  }
 }

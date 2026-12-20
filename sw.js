@@ -1,5 +1,5 @@
 // sw.js — cache versionado leve (offline). Ao mudar arquivos, incremente VERSAO.
-const VERSAO = 'v50';   // manter igual a js/versao.js
+const VERSAO = 'v51';   // manter igual a js/versao.js
 const CACHE = `calorias-${VERSAO}`;
 const CACHE_DADOS = 'calorias-dados-v1';
 const ARQUIVOS_DADOS = new Set(['foods.json', 'porcoes.json']);
@@ -10,7 +10,7 @@ const ehArquivoDados = (u) => {
 const ARQUIVOS = [
   './', 'index.html', 'css/app.css', 'css/treino.css', 'css/nutri.css', 'manifest.webmanifest', 'foods.json', 'porcoes.json',
   'js/app.js', 'js/auth.js', 'js/worker-cli.js', 'js/db.js', 'js/diary.js', 'js/foods.js', 'js/goals.js', 'js/state.js', 'js/ui.js', 'js/rascunhos.js', 'js/utils.js',
-  'js/exercicios.js', 'js/exercicios-midia.js', 'exercicios-repcount.json', 'js/treino.js', 'js/treino-pro.js', 'js/mapa-muscular.js', 'js/views/treino.js', 'js/views/corpo.js',
+  'js/exercicios.js', 'js/exercicios-midia.js', 'exercicios-repcount.json', 'js/treino.js', 'js/treino-pro.js', 'js/treino-hoje.js', 'js/arrastar.js', 'js/mapa-muscular.js', 'js/views/treino.js', 'js/views/corpo.js',
   'icons/corpo-anatomia.png',
   'js/nutri-plus.js', 'js/projetos.js', 'js/views/nutri.js', 'js/views/projeto-ui.js',
   'js/custom.js', 'js/csv.js', 'js/photos.js', 'js/off.js', 'js/views/scanner.js',
@@ -25,7 +25,7 @@ const ARQUIVOS = [
   'icons/atalho-adicionar.png', 'icons/atalho-codigo.png', 'icons/atalho-peso.png', 'icons/atalho-foto.png', 'icons/atalho-falar.png', 'icons/atalho-agua.png',
   'js/views/relatorio-img.js', 'js/views/salvas.js',
   'js/micros.js', 'js/exportar.js', 'js/views/micros-ui.js', 'js/views/reg-fotos.js', 'js/views/relatorio-pdf.js',
-  'js/layout.js', 'js/layout-ordem.js', 'js/arrastar.js', 'js/inteligencia.js', 'js/voz.js', 'js/views/sugestao.js', 'js/ia-cota.js', 'js/ia-local.js', 'js/coach.js', 'js/vazio.js', 'js/views/tour.js', 'js/cores.js', 'js/views/detalhe-dia.js',
+  'js/layout.js', 'js/layout-ordem.js', 'js/inteligencia.js', 'js/voz.js', 'js/views/sugestao.js', 'js/ia-cota.js', 'js/ia-local.js', 'js/coach.js', 'js/vazio.js', 'js/views/tour.js', 'js/cores.js', 'js/views/detalhe-dia.js',
   'js/icones.js', 'icons/sprite.svg', 'js/views/acoes.js', 'js/frase.js',
   'js/views/frase-ui.js', 'js/views/cesta.js', 'js/views/copiar-dias.js', 'js/views/compartilhado.js',
   'js/checkin.js', 'js/nutricao.js', 'js/padroes.js', 'js/perguntas.js', 'js/views/checkin-ui.js', 'js/views/dados.js', 'js/views/inteligencia-ui.js',

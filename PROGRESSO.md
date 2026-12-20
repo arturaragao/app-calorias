@@ -394,3 +394,11 @@
 ## v50 (20/12/2026)
 - Velocidade: o service worker procurava cada arquivo com `caches.match(..., {ignoreSearch})`, que varre TODOS os caches do endereço arturaragao.github.io (o Rádio e o Pato guardam milhares de imagens ali). Agora abre só o cache do Dieta e procura a chave exata, sem a parte `?v=`.
 - Configurações › Armazenamento: botão "Ver o que ocupa espaço" separa o total por site (Dieta, Rádio, Pato, outros). O Dieta nunca apaga dados dos outros sites.
+
+## v51 (20/12/2026)
+- Metas: proteína e gordura editáveis; o carboidrato fecha as calorias sozinho (Atwater 4/4/9). Dia de treino × descanso com a mesma média semanal, proteína opcional por massa magra (última avaliação de dobras, guardada na meta para o Diário usar igual), atalhos de distribuição e resumo visual.
+- Nutrição abre no Chef; abas internas reordenáveis segurando e arrastando.
+- Despensa e Compras: "Adicionar vários" por texto, voz ou foto de lista/cupom fiscal (IA pela cota grátis), com prévia editável e sem duplicar.
+- Segurar e arrastar (js/arrastar.js) no Diário, Corpo, abas internas e barra de navegação, exceto onde segurar já faz outra coisa.
+- Treino › Treinos: cartão "Treino de hoje" (mapa muscular menor, próximo treino, músculos para focar, recomendação local sem IA, alertas). Mapa muscular preto corrigido (filtro SVG em multiply).
+- Feito pelo Antigravity (ramos v50-agy-a e v50-agy-b), revisado e juntado pelo Duet.

@@ -1,6 +1,8 @@
 // mapa-muscular.js — mapa anatômico 3D realista (frente e costas) estilo Hevy OLED.
-// Usa mix-blend-mode: multiply sobre fundo #000000 puro para ZERO vazamento fora do corpo
-// e máxima nitidez entre músculo primário, secundário, recuperando e fadigado.
+// Correção de composição (v50-b):
+// - Sem <filter>/<feGaussianBlur> dentro de SVG com mix-blend-mode: multiply (bug de camada preta em GPU Chromium/Android).
+// - .mm-stage com isolation: isolate e camadas separadas: silhueta SVG fallback (z0) + PNG 3D (z1) + cor multiply (z2) + alvos de toque sem blend (z3).
+// - Fallback automático (ligarFallbackMapa) se corpo-anatomia.png atrasar ou falhar: o boneco nunca fica todo preto.
 
 import { SUBMUSCULOS, SUBMUSCULO_POR_ID } from './exercicios.js';
 
@@ -8,7 +10,6 @@ const escAttr = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;
 
 const IMG_W = 900;
 const IMG_H = 783;
-let renderSeq = 0;
 
 // Coordenadas alinhadas pixel a pixel com icons/corpo-anatomia.png (frente cx=199, costas cx=698).
 const FORMAS_FRENTE = {
@@ -49,8 +50,17 @@ const FORMAS_COSTAS = {
   pant_soleo: '<path d="M632 648 L662 648 L658 704 L636 704 Z"/><path d="M764 648 L734 648 L738 704 L760 704 Z"/>',
 };
 
-// Cores vibrantes para multiply: sobre fundo preto puro viram preto absoluto (zero vazamento),
-// sobre os músculos em escala de cinza preservam 100% da definição 3D das fibras.
+// Silhueta vetorial de segurança (z-index: 0): garante boneco visível mesmo antes de a imagem PNG carregar ou se ela falhar.
+const SILHUETA_SVG = `<g class="mm-silhueta-corpo" fill="#3a3f4a" stroke="#525866" stroke-width="2" stroke-linejoin="round">
+  <ellipse cx="199" cy="82" rx="34" ry="46"/>
+  <rect x="180" y="120" width="38" height="32" rx="14"/>
+  <path d="M138 158 L180 140 L218 140 L260 158 Q295 166 303 204 L309 288 L334 382 L346 432 Q342 444 328 440 L306 388 L278 296 L270 228 L258 264 L256 358 L272 414 L274 522 L266 604 L272 666 L262 728 L280 752 L240 756 L232 716 L224 612 L212 522 L203 422 L195 422 L186 522 L174 612 L166 716 L158 756 L118 752 L136 728 L126 666 L132 604 L124 522 L126 414 L142 358 L140 264 L128 228 L120 296 L92 388 L70 440 Q56 444 52 432 L64 382 L89 288 L95 204 Q103 166 138 158 Z"/>
+  <ellipse cx="698" cy="80" rx="34" ry="44"/>
+  <rect x="679" y="118" width="38" height="32" rx="14"/>
+  <path d="M636 158 L679 138 L717 138 L760 158 Q796 166 804 204 L810 288 L835 382 L847 432 Q843 444 829 440 L807 388 L779 296 L769 228 L758 264 L756 358 L772 414 L772 522 L764 604 L770 666 L760 728 L776 752 L738 756 L730 716 L722 612 L710 522 L701 434 L695 434 L686 522 L674 612 L666 716 L658 756 L620 752 L636 728 L626 666 L632 604 L624 522 L624 414 L640 358 L638 264 L627 228 L617 296 L589 388 L567 440 Q553 444 549 432 L561 382 L586 288 L592 204 Q600 166 636 158 Z"/>
+</g>`;
+
+// Cores nítidas para multiply: preservam a definição 3D das fibras do PNG e continuam visíveis sobre a silhueta fallback.
 function estiloSub(estado, subId, destaques) {
   if (destaques && destaques[subId]) {
     const d = destaques[subId];
@@ -63,7 +73,6 @@ function estiloSub(estado, subId, destaques) {
     if (d === 'primario' || d === 'ativo') {
       return { fill: '#008cff', op: '1', cls: 'ativo', txt: 'músculo primário' };
     }
-    // Secundário bem distinto do primário: ciano/azul-gelo mais suave
     return { fill: '#7dd3fc', op: '0.92', cls: 'secundario', txt: 'músculo secundário' };
   }
   const s = estado?.[subId];
@@ -80,22 +89,35 @@ function estiloSub(estado, subId, destaques) {
   return { fill: '#ffffff', op: '0', cls: 'neutro', txt: `${s.recuperacao}% recuperado (descansado)` };
 }
 
-function grupoSvg(estado, destaques, subId, formasHtml, lado = '') {
+function camadaColorida(estado, destaques, subId, formasHtml) {
+  const st = estiloSub(estado, subId, destaques);
+  if (st.cls === 'neutro' || st.op === '0') return '';
+  return `<g class="mm-cor ${st.cls}" style="fill:${st.fill};fill-opacity:${st.op};stroke:${st.fill};stroke-width:2;stroke-opacity:0.32;stroke-linejoin:round">${formasHtml}</g>`;
+}
+
+function camadaAlvo(estado, destaques, subId, formasHtml, lado = '') {
   const def = SUBMUSCULO_POR_ID[subId];
   const st = estiloSub(estado, subId, destaques);
   const nome = def ? def.nome : subId;
   const sufixo = lado ? ` (${lado})` : '';
-  return `<g class="mm-reg ${st.cls}" data-sub="${escAttr(subId)}" role="button" tabindex="0" aria-label="${escAttr(`${nome}${sufixo}: ${st.txt}`)}" style="fill:${st.fill};fill-opacity:${st.op}">${formasHtml}</g>`;
+  return `<g class="mm-reg ${st.cls}" data-sub="${escAttr(subId)}" role="button" tabindex="0" aria-label="${escAttr(`${nome}${sufixo}: ${st.txt}`)}">${formasHtml}</g>`;
 }
 
 /**
  * Gera HTML do mapa anatômico 3D realista (Frente e Costas) sobre icons/corpo-anatomia.png.
- * Utiliza multiply: zero vazamento fora do corpo e contraste nítido entre primário e secundário.
+ * Sem SVG <filter> dentro de mix-blend-mode: multiply, com isolation: isolate e silhueta fallback embutida.
  */
-export function renderMapaMuscular(estadoFadiga, { destaques = null, compacto = false, semLegenda = false } = {}) {
-  const filtroId = `mm-soft-${++renderSeq}`;
-  const frente = Object.entries(FORMAS_FRENTE).map(([id, svg]) => grupoSvg(estadoFadiga, destaques, id, svg, 'frente')).join('');
-  const costas = Object.entries(FORMAS_COSTAS).map(([id, svg]) => grupoSvg(estadoFadiga, destaques, id, svg, 'costas')).join('');
+export function renderMapaMuscular(estadoFadiga, { destaques = null, compacto = false, semLegenda = false, interativo = true } = {}) {
+  const coresFrente = Object.entries(FORMAS_FRENTE).map(([id, svg]) => camadaColorida(estadoFadiga, destaques, id, svg)).join('');
+  const coresCostas = Object.entries(FORMAS_COSTAS).map(([id, svg]) => camadaColorida(estadoFadiga, destaques, id, svg)).join('');
+  const temCores = Boolean(coresFrente || coresCostas);
+
+  const hitsHtml = interativo
+    ? `<svg class="mm-hits" viewBox="0 0 ${IMG_W} ${IMG_H}" preserveAspectRatio="xMidYMid meet">
+        ${Object.entries(FORMAS_FRENTE).map(([id, svg]) => camadaAlvo(estadoFadiga, destaques, id, svg, 'frente')).join('')}
+        ${Object.entries(FORMAS_COSTAS).map(([id, svg]) => camadaAlvo(estadoFadiga, destaques, id, svg, 'costas')).join('')}
+      </svg>`
+    : '';
 
   const temVermelho = destaques && Object.values(destaques).includes('primario_vermelho');
   const legenda = semLegenda ? '' : destaques
@@ -111,18 +133,13 @@ export function renderMapaMuscular(estadoFadiga, { destaques = null, compacto = 
       </div>`;
 
   return `<div class="mm-wrap${compacto ? ' compacto' : ''}">
-    <div class="mm-stage" role="group" aria-label="Mapa muscular frontal e posterior">
-      <img class="mm-img" src="icons/corpo-anatomia.png" width="${IMG_W}" height="${IMG_H}" alt="" draggable="false">
-      <svg class="mm-overlay" viewBox="0 0 ${IMG_W} ${IMG_H}" preserveAspectRatio="xMidYMid meet">
-        <defs>
-          <filter id="${filtroId}" x="-5%" y="-5%" width="110%" height="110%">
-            <feGaussianBlur stdDeviation="1.2"/>
-          </filter>
-        </defs>
-        <g filter="url(#${filtroId})">${frente}${costas}</g>
-      </svg>
+    <div class="mm-stage" role="${interativo ? 'group' : 'img'}" aria-label="Mapa muscular frontal e posterior">
+      <svg class="mm-silhueta" viewBox="0 0 ${IMG_W} ${IMG_H}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${SILHUETA_SVG}</svg>
+      <img class="mm-img" src="icons/corpo-anatomia.png" width="${IMG_W}" height="${IMG_H}" alt="" draggable="false" loading="eager" decoding="sync">
+      ${temCores ? `<svg class="mm-overlay" viewBox="0 0 ${IMG_W} ${IMG_H}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${coresFrente}${coresCostas}</svg>` : ''}
+      ${hitsHtml}
     </div>
-    <div class="mm-lados" aria-hidden="true"><span>Frente</span><span>Costas</span></div>
+    ${compacto ? '' : '<div class="mm-lados" aria-hidden="true"><span>Frente</span><span>Costas</span></div>'}
     ${legenda}
   </div>`;
 }
@@ -135,15 +152,46 @@ export function renderMiniMapa(destaques = {}) {
     .map(([id, svg]) => `<g style="fill:${destaques[id] === 'primario' || destaques[id] === 'ativo' ? '#008cff' : '#7dd3fc'}">${svg}</g>`).join('');
 
   return `<span class="mm-mini" aria-hidden="true">
-    <img src="icons/corpo-anatomia.png" alt="" draggable="false">
-    <svg viewBox="0 0 ${IMG_W} ${IMG_H}" preserveAspectRatio="xMidYMid meet">${frente}${costas}</svg>
+    <svg class="mm-silhueta" viewBox="0 0 ${IMG_W} ${IMG_H}" preserveAspectRatio="xMidYMid meet">${SILHUETA_SVG}</svg>
+    <img src="icons/corpo-anatomia.png" width="${IMG_W}" height="${IMG_H}" alt="" draggable="false" loading="eager" decoding="sync">
+    ${(frente || costas) ? `<svg class="mm-overlay" viewBox="0 0 ${IMG_W} ${IMG_H}" preserveAspectRatio="xMidYMid meet">${frente}${costas}</svg>` : ''}
   </span>`;
 }
 
 /**
+ * Liga verificação e fallback da imagem PNG em todos os mapas musculares dentro de `raiz`.
+ * Se o carregamento falhar (ex.: offline/cache corrompido/resposta HTML do SW), esconde o <img>
+ * e ativa .mm-sem-img para destacar a silhueta anatômica vetorial + cores sem multiply.
+ */
+export function ligarFallbackMapa(raiz) {
+  if (!raiz?.querySelectorAll) return;
+  raiz.querySelectorAll('.mm-stage, .mm-mini').forEach((stage) => {
+    const img = stage.querySelector('img');
+    if (!img) { stage.classList.add('mm-sem-img'); return; }
+    const marcarOk = () => {
+      if (img.naturalWidth > 0) {
+        stage.classList.add('mm-img-ok');
+        stage.classList.remove('mm-sem-img');
+        img.hidden = false;
+      }
+    };
+    const marcarErro = () => {
+      stage.classList.add('mm-sem-img');
+      stage.classList.remove('mm-img-ok');
+      img.hidden = true;
+    };
+    if (img.complete) {
+      if (img.naturalWidth > 0) marcarOk();
+      else marcarErro();
+    } else {
+      img.addEventListener('load', marcarOk, { once: true });
+      img.addEventListener('error', marcarErro, { once: true });
+    }
+  });
+}
+
+/**
  * Ícone circular 3D anatômico do exercício (100% offline e uniforme).
- * Enquadra inteligentemente pernas/corpo inteiro para exercícios de inferiores (sem cortar panturrilha/coxa)
- * e tronco superior para superiores, destacando o músculo primário em vermelho vivo (#ff3b30) e secundários em azul (#7dd3fc).
  */
 export function renderAvatarMuscular(def, tamanho = 44) {
   const subs = Object.entries(def?.submusculos || {}).sort((a, b) => b[1] - a[1]);
@@ -167,16 +215,11 @@ export function renderAvatarMuscular(def, tamanho = 44) {
     camadas.push(`<g style="fill:#ff3b30">${FORMAS_FRENTE[topId]}</g>`);
   }
 
-  // Janela do crop dentro de corpo-anatomia.png (900x783):
-  // - Inferiores: mostra quadril, coxas e panturrilhas inteiras (y 340..765)
-  // - Core: tronco médio inteiro (y 170..470)
-  // - Superiores: ombros, peito/costas e braços (y 120..420)
   const figX = ehCostas ? 515 : 16;
   const cropW = 365;
   let cropY = 125;
   let cropH = 365;
   if (ehInferior) {
-    // Corpo inteiro inferior — inclui glúteos/quadríceps até o tornozelo/panturrilha
     cropY = 345;
     cropH = 420;
   } else if (ehCore) {
@@ -205,7 +248,6 @@ export function resumirPorGrupoMuscular(estadoFadiga, seriesSessao = null, { por
     const rec = f ? f.recuperacao : 100;
     grupos[s.grupo].recSoma += rec;
     grupos[s.grupo].qtd += 1;
-    // Se não vier contagem exata por grupo, usa o maior valor das sub-regiões (nunca soma sub-regiões do mesmo grupo!)
     grupos[s.grupo].series7d = Math.max(grupos[s.grupo].series7d, f?.series7d || 0);
     grupos[s.grupo].piorRec = Math.min(grupos[s.grupo].piorRec, rec);
     if (seriesSessao && seriesSessao[s.id]) {
