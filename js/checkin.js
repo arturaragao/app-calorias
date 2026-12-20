@@ -2,6 +2,7 @@
 // Usa o gasto real (progress.tdeeAdaptativo, balanço energético com a TENDÊNCIA do peso) e propõe a meta para o objetivo do perfil.
 
 import { tdeeAdaptativo, metaSugerida, ritmoSemanal, inicioSemana } from './progress.js';
+import { diaSemana } from './utils.js';
 
 /** Média das kcal das metas (modo semanal = média dos 7 dias). */
 export const mediaMetas = (m) => (m.modo === 'semana' ? m.semana.reduce((s, c) => s + c.kcal, 0) / 7 : m.base.kcal);
@@ -10,7 +11,18 @@ export const mediaMetas = (m) => (m.modo === 'semana' ? m.semana.reduce((s, c) =
 export const metasEmGramas = (m) => (m.modo === 'semana' ? m.semana : [m.base]).some((c) => c.macroModo !== 'pct');
 
 /**
- * dias: [{data, tot:{kcal}}] com registro; tend: tendência do peso; perfil: {objetivo, ritmo}; mc: metaCalorica(perfil) ({ajuste, piso, tdee}).
+ * Define se o cartão discreto de check-in aparece hoje no Diário:
+ * exige check-in calculado, semana ainda não resolvida e dia da semana >= diaConfig (0=seg … 6=dom).
+ */
+export function checkinDisponivel({ checkin, feitos = [], hoje, diaConfig = 0 }) {
+  if (!checkin || !hoje) return false;
+  if (feitos.some((x) => x.semana === checkin.semana)) return false;
+  const alvo = Math.max(0, Math.min(6, Number(diaConfig) || 0));
+  return diaSemana(hoje) >= alvo;
+}
+
+/**
+ * dias: [{data, tot:{kcal, prot?}}] com registro; tend: tendência do peso; perfil: {objetivo, ritmo}; mc: metaCalorica(perfil) ({ajuste, piso, tdee}).
  * Devolve null sem dados suficientes, ou o check-in da semana (segunda-feira = chave).
  */
 export function calcularCheckin({ dias, tend, hoje, perfil, metas, mc }) {
@@ -20,9 +32,13 @@ export function calcularCheckin({ dias, tend, hoje, perfil, metas, mc }) {
   const atual = Math.round(mediaMetas(metas));
   const ritmoReal = ritmoSemanal(tend, hoje);
   const ritmoPlan = perfil.objetivo === 'perder' ? -perfil.ritmo : perfil.objetivo === 'ganhar' ? perfil.ritmo : 0;
+  const dsJan = dias.filter((d) => d.data >= g.ini && d.data <= g.fim);
+  const mediaProt = dsJan.length ? Math.round(dsJan.reduce((s, d) => s + (d.tot?.prot || 0), 0) / dsJan.length) : 0;
+  const aderenciaPct = Math.round(g.cobertura * 100);
   return {
     semana: inicioSemana(hoje), data: hoje,
-    tdee: Math.round(g.tdee), confianca: g.confianca, mediaKcal: Math.round(g.mediaKcal), deltaKg: g.deltaKg, periodo: g.periodo,
+    tdee: Math.round(g.tdee), confianca: g.confianca, mediaKcal: Math.round(g.mediaKcal), mediaProt,
+    aderenciaPct, diasRegistrados: g.registrados, deltaKg: g.deltaKg, periodo: g.periodo,
     ritmoReal, ritmoPlan, metaAtual: atual, metaSugerida: sugerida, diferenca: sugerida - atual, piso: sugerida === mc.piso,
     emGramas: metasEmGramas(metas),
   };

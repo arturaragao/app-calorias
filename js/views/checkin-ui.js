@@ -1,15 +1,17 @@
-// views/checkin-ui.js — cartão "Check-in da semana" (Diário, a partir de segunda) e histórico de check-ins (Progresso).
+// views/checkin-ui.js — v46: cartão discreto no Diário + ritual semanal guiado em 2 passos
+// (Passo 1: resumo da semana; Passo 2: nova meta sugerida com Aplicar, Ajustar ou Manter) e histórico no Progresso.
 
 import { kvGet, kvSet } from '../db.js';
 import { estado, salvarMetas } from '../state.js';
 import { metaCalorica, registrarHistorico } from '../goals.js';
-import { calcularCheckin, textoCheckin, aplicarDeltaMetas, registrarCheckin, mediaMetas } from '../checkin.js';
+import { calcularCheckin, checkinDisponivel, aplicarDeltaMetas, registrarCheckin, mediaMetas } from '../checkin.js';
 import { abrirFolha, fecharFolha, aviso, esc, ic, campoPasso, ligarPassos, valorDe, vibrar } from '../ui.js';
-import { chaveData, fmtKcal, fmtData } from '../utils.js';
+import { chaveData, fmtKcal, fmtData, fmtNum, DIAS_SEMANA } from '../utils.js';
 import { idadePerfil } from './onboarding.js';
 import { dadosHistorico, invalidarHistorico } from './dados.js';
 
 const ROT = { aceitar: 'Aceita', ajustar: 'Ajustada', manter: 'Mantida' };
+const sKg = (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${fmtNum(Math.round(Math.abs(v) * 100) / 100)} kg`;
 
 /** Check-in desta semana (calculado agora), ou null sem dados suficientes. */
 export async function checkinAtual() {
@@ -19,28 +21,120 @@ export async function checkinAtual() {
   return calcularCheckin({ dias, tend, hoje: chaveData(), perfil: p, metas: estado.metas, mc: metaCalorica({ ...p, idade: idadePerfil(p) }) });
 }
 
-/** Desenha o cartão no elemento `el` (escondido se não há dados ou se a semana já foi resolvida). */
+/** Cartão discreto no Diário quando o check-in semanal está disponível (dia configurável, padrão segunda). */
 export async function cartaoCheckin(el, aoMudar) {
   const c = await checkinAtual().catch(() => null);
   const feitos = (await kvGet('checkins', [])) || [];
   if (!el?.isConnected) return;
-  if (!c || feitos.some((x) => x.semana === c.semana)) { el.hidden = true; return; }
+  const hoje = chaveData();
+  const diaConfig = estado.config.checkinDia ?? 0;
+  if (!checkinDisponivel({ checkin: c, feitos, hoje, diaConfig })) { el.hidden = true; return; }
   el.hidden = false;
   const alinhada = Math.abs(c.diferenca) < 50;
-  el.innerHTML = `<div class="card-tit"><h2>${ic('calendar-check')} Check-in da semana</h2><span class="selo ${c.confianca === 'alta' ? 'alta' : c.confianca === 'baixa' ? 'baixa' : ''}">confiança ${c.confianca}</span></div>
-    <ul class="checkin-txt">${textoCheckin(c).map((t) => `<li>${esc(t)}</li>`).join('')}</ul>
-    ${c.emGramas && !alinhada ? `<p class="mudo">Seus macros estão em gramas (as kcal derivam deles): ajuste os gramas em Metas.</p>
-      <div class="linha"><a class="btn suave" href="#metas">Abrir Metas</a><button class="btn texto" data-ck="manter">Manter</button></div>`
-      : alinhada ? '<div class="linha"><button class="btn prim" data-ck="manter">Manter a meta</button></div>'
-      : `<div class="linha checkin-acoes"><button class="btn prim" data-ck="aceitar">Aceitar ${fmtKcal(c.metaSugerida)}</button>
-        <button class="btn suave" data-ck="ajustar">Ajustar</button><button class="btn texto" data-ck="manter">Manter</button></div>`}`;
-  el.onclick = async (e) => {
-    const b = e.target.closest('[data-ck]');
-    if (!b) return;
-    const op = b.dataset.ck;
-    if (op === 'ajustar') return folhaAjustar(c, aoMudar);
+  el.innerHTML = `<div class="ck-discreto">
+      <span class="ck-discreto-ico" aria-hidden="true">${ic('calendar-check')}</span>
+      <div class="ck-discreto-txt">
+        <b>Check-in semanal disponível</b>
+        <span class="mudo num">${alinhada ? `Meta alinhada (${fmtKcal(c.metaAtual)} kcal)` : `Sugestão: ${fmtKcal(c.metaSugerida)} kcal (${c.diferenca > 0 ? '+' : '−'}${fmtKcal(Math.abs(c.diferenca))})`}</span>
+      </div>
+      <button type="button" class="btn peq prim" data-ck-abrir>Iniciar</button>
+    </div>`;
+  el.onclick = (e) => {
+    if (e.target.closest('[data-ck-abrir]')) abrirRitualCheckin(c, aoMudar);
+  };
+}
+
+/** Ritual semanal em 2 passos numa folha limpa. */
+export function abrirRitualCheckin(c, aoMudar) {
+  let passo = 1;
+  const alinhada = Math.abs(c.diferenca) < 50;
+  const p = abrirFolha('Check-in semanal', '<div id="ck-ritual"></div>');
+  const box = p.querySelector('#ck-ritual');
+
+  const desenhar = () => {
+    const indicador = `<div class="ck-steps" aria-label="Passo ${passo} de 2">
+      <span class="ck-step-pill${passo === 1 ? ' on' : ''}">1. Resumo</span>
+      <span class="ck-step-pill${passo === 2 ? ' on' : ''}">2. Meta</span>
+    </div>`;
+
+    if (passo === 1) {
+      const ader = c.aderenciaPct ?? 0;
+      const prot = c.mediaProt ?? 0;
+      box.innerHTML = `${indicador}
+        <p class="mudo" style="margin:0 0 10px">Últimos ${c.periodo} dias registrados · confiança <b>${esc(c.confianca)}</b>.</p>
+        <div class="ck-grid num">
+          <div class="ck-stat">
+            <span>Tendência de peso</span>
+            <b style="color:#a78bfa">${sKg(c.deltaKg)}</b>
+            <small class="mudo">${c.ritmoReal != null ? `${sKg(c.ritmoReal)}/sem` : 'ritmo inicial'}</small>
+          </div>
+          <div class="ck-stat">
+            <span>Gasto médio (TDEE)</span>
+            <b style="color:#e8956a">${fmtKcal(c.tdee)}</b>
+            <small class="mudo">kcal/dia</small>
+          </div>
+          <div class="ck-stat">
+            <span>Aderência</span>
+            <b>${fmtNum(ader)}%</b>
+            <small class="mudo">${c.diasRegistrados ?? 0} de ${c.periodo} dias</small>
+          </div>
+          <div class="ck-stat">
+            <span>Consumo médio</span>
+            <b style="color:#1a8cff">${fmtKcal(c.mediaKcal)}</b>
+            <small class="mudo">${prot ? `${fmtNum(prot)} g prot/dia` : 'kcal/dia'}</small>
+          </div>
+        </div>
+        <button type="button" class="btn prim bloco" data-ck-passo="2" style="margin-top:12px">Próximo</button>`;
+      return;
+    }
+
+    box.innerHTML = `${indicador}
+      <div class="ck-meta-box num">
+        <div class="ck-meta-col">
+          <span class="mudo">Atual</span>
+          <b>${fmtKcal(c.metaAtual)}</b>
+          <small class="mudo">kcal/dia</small>
+        </div>
+        <span class="ck-seta" aria-hidden="true">${ic('chevron-right')}</span>
+        <div class="ck-meta-col ck-nova">
+          <span class="mudo">Sugerida</span>
+          <b>${fmtKcal(c.metaSugerida)}</b>
+          <small class="mudo">${alinhada ? 'manter' : `${c.diferenca > 0 ? '+' : '−'}${fmtKcal(Math.abs(c.diferenca))} kcal`}</small>
+        </div>
+      </div>
+      <p class="mudo" style="margin:8px 0 12px">${alinhada
+        ? 'Sua meta atual já está bem alinhada ao seu gasto estimado.'
+        : `Para manter seu ritmo planejado, a meta passa para ${fmtKcal(c.metaSugerida)} kcal a partir de hoje.${c.piso ? ' Limitada ao piso de segurança.' : ''}`}</p>
+      ${c.emGramas && !alinhada
+        ? `<p class="nota" style="margin:0 0 10px">Seus macros estão em gramas (as kcal derivam deles): ajuste os gramas em Metas.</p>
+           <div class="linha"><a class="btn suave" href="#metas" data-ck-fechar>Abrir Metas</a><button type="button" class="btn prim" data-ck-op="manter">Manter</button></div>`
+        : alinhada
+          ? `<div class="ck-btn-stack">
+               <button type="button" class="btn prim bloco" data-ck-op="manter">Manter ${fmtKcal(c.metaAtual)} kcal</button>
+               <button type="button" class="btn suave bloco" data-ck-op="ajustar">Ajustar manualmente</button>
+             </div>`
+          : `<div class="ck-btn-stack">
+               <button type="button" class="btn prim bloco" data-ck-op="aceitar">Aplicar ${fmtKcal(c.metaSugerida)} kcal</button>
+               <div class="linha">
+                 <button type="button" class="btn suave" style="flex:1" data-ck-op="ajustar">Ajustar</button>
+                 <button type="button" class="btn texto" style="flex:1" data-ck-op="manter">Manter</button>
+               </div>
+             </div>`}
+      <button type="button" class="btn texto bloco" data-ck-passo="1" style="margin-top:6px">Voltar ao resumo</button>`;
+  };
+
+  box.onclick = async (e) => {
+    const bp = e.target.closest('[data-ck-passo]');
+    if (bp) { passo = Number(bp.dataset.ckPasso); desenhar(); return; }
+    if (e.target.closest('[data-ck-fechar]')) { fecharFolha(); return; }
+    const op = e.target.closest('[data-ck-op]')?.dataset.ckOp;
+    if (!op) return;
+    if (op === 'ajustar') { fecharFolha(); return folhaAjustar(c, aoMudar); }
+    fecharFolha();
     await concluir(c, op, op === 'aceitar' ? c.metaSugerida : null, aoMudar);
   };
+
+  desenhar();
 }
 
 /** Grava a decisão (e aplica a meta, se for o caso), com desfazer. */
@@ -78,9 +172,10 @@ function folhaAjustar(c, aoMudar) {
 export async function cartaoHistoricoCheckins(el) {
   const lista = ((await kvGet('checkins', [])) || []).slice().reverse();
   if (!el?.isConnected) return;
+  const diaNome = DIAS_SEMANA[estado.config.checkinDia ?? 0] || 'Segunda-feira';
   el.innerHTML = `<h2 style="margin-bottom:6px">${ic('calendar-check')} Check-ins semanais</h2>
     ${lista.length ? `<table class="tabela num"><tr><th>Semana</th><th>Gasto</th><th>Meta</th><th>Decisão</th></tr>
       ${lista.slice(0, 8).map((x) => `<tr><td>${esc(fmtData(x.semana).slice(0, 5))}</td><td>${fmtKcal(x.tdee)}</td>
         <td>${x.metaNova !== x.metaAtual ? `${fmtKcal(x.metaAtual)} → <b>${fmtKcal(x.metaNova)}</b>` : fmtKcal(x.metaAtual)}</td><td>${ROT[x.decisao] || ''}</td></tr>`).join('')}</table>`
-      : '<p class="mudo" style="margin:0">Toda segunda, com 2+ semanas de registros e pesagens, o Diário mostra o check-in: gasto estimado, tendência e a meta proposta (Aceitar, Ajustar ou Manter).</p>'}`;
+      : `<p class="mudo" style="margin:0">Toda ${esc(diaNome.toLowerCase())}, com 2+ semanas de registros e pesagens, o Diário mostra o cartão do check-in semanal (resumo + meta sugerida).</p>`}`;
 }

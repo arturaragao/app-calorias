@@ -148,6 +148,72 @@ export function metaSugerida(tdee, ajuste, piso) {
   return Math.max(piso, Math.round((tdee + ajuste) / 10) * 10);
 }
 
+/** Interpola linearmente uma série esparsa [{data, y}] preenchendo dias ausentes (marca real: true/false). */
+export function interpolarLinear(pontos) {
+  if (!pontos.length) return [];
+  const ord = [...pontos].sort((a, b) => (a.data < b.data ? -1 : 1));
+  const out = [];
+  for (let i = 0; i < ord.length; i++) {
+    const a = ord[i], b = ord[i + 1];
+    const n = b ? diasEntre(a.data, b.data) : 1;
+    if (n <= 0) continue;
+    for (let k = 0; k < n; k++) {
+      const y = b ? a.y + ((b.y - a.y) * k) / n : a.y;
+      out.push({ data: somarDias(a.data, k), y, real: k === 0 });
+    }
+  }
+  return out;
+}
+
+/**
+ * Mudanças em janelas curtas (ex.: 3, 7 e 14 dias) sobre uma série ordenada [{data, y, ...}].
+ * Devolve [{ dias, delta, pct, pontos, inicio, fim }] ou null no item sem base na janela.
+ */
+export function mudancasJanela(serie, janelas = [3, 7, 14], hoje = null) {
+  if (!serie?.length) return janelas.map((d) => ({ dias: d, delta: null, pct: null, pontos: [], inicio: null, fim: null }));
+  const ult = hoje ? ([...serie].reverse().find((p) => p.data <= hoje) || serie.at(-1)) : serie.at(-1);
+  return janelas.map((n) => {
+    const corte = somarDias(ult.data, -n);
+    const jan = serie.filter((p) => p.data >= corte && p.data <= ult.data);
+    if (jan.length < 2) return { dias: n, delta: null, pct: null, pontos: jan, inicio: jan[0]?.data || null, fim: ult.data };
+    const ini = jan[0], fim = jan.at(-1);
+    const delta = fim.y - ini.y;
+    const pct = ini.y ? (delta / ini.y) * 100 : null;
+    return { dias: n, delta, pct, pontos: jan, inicio: ini.data, fim: fim.data };
+  });
+}
+
+/**
+ * Série histórica diária de gasto estimado (TDEE) com faixa de variação/confiança ao redor.
+ * dias: [{data, tot:{kcal}}]; tend: tendência diária do peso.
+ * Devolve [{ data, y, low, high, spread, confianca, cobertura }].
+ */
+export function serieGastoDiario(dias, tend, hoje, { maxDias = 180, janela = 28 } = {}) {
+  if (!dias?.length || !tend?.length) return [];
+  const dataInicio = somarDias(hoje, -maxDias + 1);
+  const datas = tend.map((p) => p.data).filter((d) => d >= dataInicio && d <= hoje);
+  const out = [];
+  for (const data of datas) {
+    const g = tdeeAdaptativo(dias, tend, data, janela);
+    if (!g) continue;
+    // Faixa de variação honesta: combina incerteza de cobertura + volatilidade recente de kcal
+    const janD = dias.filter((d) => d.data >= g.ini && d.data <= g.fim);
+    const med = g.mediaKcal;
+    const desvioKcal = janD.length > 2
+      ? Math.sqrt(janD.reduce((s, d) => s + (d.tot.kcal - med) ** 2, 0) / janD.length)
+      : 180;
+    const spreadCobertura = (1 - Math.min(1, g.cobertura)) * 180;
+    const spread = Math.round(Math.max(35, Math.min(240, 35 + spreadCobertura + desvioKcal * 0.14)));
+    out.push({
+      data, y: Math.round(g.tdee),
+      low: Math.round(g.tdee - spread),
+      high: Math.round(g.tdee + spread),
+      spread, confianca: g.confianca, cobertura: g.cobertura,
+    });
+  }
+  return out;
+}
+
 // ---------- Peso-alvo e projeção ----------
 
 /** Data estimada para atingir `alvo` no ritmo atual (kg/semana). null se o ritmo vai na direção errada ou é lento demais. */

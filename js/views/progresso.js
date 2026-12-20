@@ -8,7 +8,7 @@ import { totalDia, ehTreino, ETIQUETAS, alvoProteinaRefeicao } from '../diary.js
 import { metaDoDia, metaCalorica, registrarHistorico } from '../goals.js';
 import { PROTOCOLOS, CIRC_PADRAO } from '../body.js';
 import * as P from '../progress.js';
-import { graficoLinha, graficoBarras, graficoEmpilhado } from '../chart.js';
+import { graficoLinha, graficoBarras, graficoEmpilhado, graficoTendenciaMacro, graficoGastoMacro, sparklineSvg } from '../chart.js';
 import { lerPesos } from './reg-peso.js';
 import { lerDobras } from './reg-dobras.js';
 import { idadePerfil } from './onboarding.js';
@@ -55,6 +55,9 @@ export async function render(tela, opts = {}) {
   const rotTag = (t) => ETIQUETAS.find(([id]) => id === t)?.[1] || t;
   const tend = P.tendenciaPeso(pesos);
   const tendEm = new Map(tend.map((p) => [p.data, p.y]));
+  const pesoRealEm = new Map(pesos.map((p) => [p.data, p.kg]));
+  const serieTendCompleta = tend.map((p) => ({ data: p.data, tend: p.y, y: p.y, real: p.real, kg: p.real ? (pesoRealEm.get(p.data) ?? p.y) : null }));
+  const serieGasto = P.serieGastoDiario(dias, tend, hoje, { maxDias: 365, janela: 28 });
   const [dobras, circRows] = await Promise.all([lerDobras(), db.getAll('circumferences')]);
   let baseAlim = null;
   const circ = circRows.map(([data, v]) => ({ data, valores: v.valores })).sort((a, b) => (a.data < b.data ? -1 : 1));
@@ -138,11 +141,32 @@ export async function render(tela, opts = {}) {
           : '<p class="mudo" style="margin:0">Sem treinos nos últimos 7 dias. Toque em Abrir Treino para iniciar ou ver o mapa de fadiga.</p>'}`;
     }).catch(() => {});
 
-    // peso: pontos = balança; linha 2 = tendência suavizada (MacroFactor roxo)
-    graficoLinha($('#g-peso', tela), pP.map((p) => ({ data: p.data, y: p.kg })), {
-      unidade: 'kg', linha2: pP.map((p) => tendEm.get(p.data) ?? p.kg), rotulo2: 'tendência', alvo: estado.config.alvo?.peso ?? null,
-      cor: '#a78bfa', cor2: '#a78bfa',
+    // peso: pontos discretos da balança + linha suave de tendência (lilás #a78bfa) com scrubbing
+    const tendP = P.noPeriodo(serieTendCompleta, n, hoje);
+    const scrubPesoEl = $('#scrub-peso', tela);
+    graficoTendenciaMacro($('#g-peso', tela), tendP, {
+      unidade: 'kg', alvo: estado.config.alvo?.peso ?? null, cor: '#a78bfa',
+      aoInspecionar: (pt) => {
+        if (!scrubPesoEl) return;
+        scrubPesoEl.textContent = pt
+          ? `${dd5(pt.data)} · ${f1(pt.tend)} kg${pt.real && pt.kg != null ? ` (bal. ${f1(pt.kg)})` : ' (interpolado)'}`
+          : 'Arraste no gráfico';
+      },
     });
+    // gasto estimado (TDEE): linha cobre/pêssego (#e8956a) + faixa sombreada de variação/confiança
+    const gastoP = P.noPeriodo(serieGasto, n, hoje);
+    const scrubGastoEl = $('#scrub-gasto', tela);
+    if ($('#g-gasto', tela)) {
+      graficoGastoMacro($('#g-gasto', tela), gastoP, {
+        cor: '#e8956a',
+        aoInspecionar: (pt) => {
+          if (!scrubGastoEl) return;
+          scrubGastoEl.textContent = pt
+            ? `${dd5(pt.data)} · ${fk(pt.y)} (${fk(pt.low)}–${fk(pt.high)})`
+            : 'Arraste no gráfico';
+        },
+      });
+    }
     graficoBarras($('#g-sem', tela), P.semanas(dP).map((s) => ({
       rotulo: dd5(s.inicio), y: s.kcal, meta: s.meta,
       dica: `Semana de ${fmtData(s.inicio)}: média ${fk(s.kcal)} kcal (meta ${fk(s.meta)}) · ${s.n} dia(s)`,
@@ -153,19 +177,36 @@ export async function render(tela, opts = {}) {
   };
 
   // ---------- Peso (estilo MacroFactor) ----------
-  function deltaTendenciaDias(diasAtras) {
-    if (tend.length < 2) return null;
-    const corte = somarDias(hoje, -diasAtras);
-    const ult = tend.at(-1).y;
-    const ant = [...tend].reverse().find((p) => p.data <= corte);
-    return ant ? ult - ant.y : null;
+  function blocoMudancas(titulo, subtitulo, serie, { cor, un, f, detalhe }) {
+    const itens = P.mudancasJanela(serie, [3, 7, 14], hoje);
+    const subJan = { 3: 'Oscilação curta', 7: 'Ritmo semanal', 14: 'Tendência consolidada' };
+    if (itens.every((x) => x.delta == null)) return '';
+    return `<section class="card mf-changes" aria-label="${esc(titulo)}">
+      <div class="mf-head" style="margin-bottom:4px"><h2>${esc(titulo)}</h2><span class="mudo" style="font-size:var(--fs-12)">${esc(subtitulo)}</span></div>
+      <div class="mf-change-list">${itens.map((x) => `
+        <div class="mf-change-row">
+          <div class="mf-change-meta">
+            <b>Últimos ${x.dias} dias</b>
+            <small>${subJan[x.dias] || ''}</small>
+          </div>
+          ${sparklineSvg(x.pontos.map((p) => p.y), cor)}
+          <div class="mf-change-val num">
+            <b>${x.delta != null ? `${sinal(x.delta, f)} ${un}` : '—'}</b>
+            <small style="color:${cor}">${detalhe(x)}</small>
+          </div>
+        </div>`).join('')}</div>
+    </section>`;
   }
 
   function cardPeso(tAtual, ritmo, dTend) {
     const alvo = estado.config.alvo, perfil = estado.perfil;
+    const n = Number(estado.periodoProg) || null;
+    const tendP = P.noPeriodo(serieTendCompleta, n, hoje);
+    const mediaTend = tendP.length ? tendP.reduce((s, p) => s + p.tend, 0) / tendP.length : tAtual;
+    const reaisP = tendP.filter((p) => p.real && p.kg != null);
+    const mediaBal = reaisP.length ? reaisP.reduce((s, p) => s + p.kg, 0) / reaisP.length : (pesos.at(-1)?.kg ?? null);
+    const rotPer = PERIODOS.find(([v]) => v === String(estado.periodoProg))?.[1] || '1M';
     const ritmoPlan = perfil?.objetivo === 'manter' ? 0 : (perfil?.objetivo === 'ganhar' ? 1 : -1) * (perfil?.ritmo || 0);
-    const d3 = deltaTendenciaDias(3), d7 = deltaTendenciaDias(7), d30 = deltaTendenciaDias(30);
-    const pesoUlt = pesos.at(-1)?.kg ?? null;
     let blocoAlvo = '<button class="btn peq suave" data-alvo style="margin-top:10px">' + ic('target') + ' Definir peso-alvo</button>';
     if (alvo && tAtual != null) {
       const frac = P.fracaoAlvo(alvo.inicio.kg, tAtual, alvo.peso);
@@ -179,24 +220,34 @@ export async function render(tela, opts = {}) {
           pr && !pr.atingido ? ` · no ritmo atual, por volta de <b>${fmtData(pr.data)}</b> (${fmtNum(Math.round(pr.semanas))} semanas)` : ''}${
           !pr && Math.abs(falta) >= 0.05 ? ' · no ritmo atual o alvo ainda não se aproxima' : ''}</p></div>`;
     }
+    const cardMud = blocoMudancas('Mudanças de peso', 'Tendência', tend, {
+      cor: '#a78bfa', un: 'kg', f: f1,
+      detalhe: (x) => (x.pct != null ? `${sinal(x.pct, f2)}%` : ''),
+    });
     return `<div class="card mf-card mf-peso" data-bloco="peso">
-      <div class="mf-head">
-        <h2><span class="mf-dot"></span>Tendência de peso</h2>
-        ${dTend != null ? `<span class="mf-badge-cor">${sinal(dTend)} kg</span>` : ''}
+      <div class="mf-summary">
+        <div class="mf-sum-main">
+          <span class="mf-sum-lbl"><span class="mf-dot"></span>Tendência média (${esc(rotPer)})</span>
+          <div class="mf-big">${mediaTend != null ? f1(mediaTend) : '—'}<small> kg</small></div>
+        </div>
+        <div class="mf-sum-caps">
+          ${mediaBal != null ? `<span class="mf-cap-pill"><span>Balança</span> <b class="num">${f1(mediaBal)} kg</b></span>` : ''}
+          ${dTend != null ? `<span class="mf-cap-pill mf-cap-delta"><span>Diferença</span> <b class="num">${sinal(dTend)} kg</b></span>` : ''}
+        </div>
       </div>
-      ${tAtual != null ? `<div class="mf-kpis">
-        <span class="mf-big">${f1(tAtual)} kg</span>
-        ${pesoUlt != null ? `<span class="mf-sub">balança ${f1(pesoUlt)} kg</span>` : ''}
-      </div>` : ''}
+      <div class="mf-legend">
+        <div class="mf-leg-pills">
+          <span class="mf-leg-pill"><i class="mf-sw-line" style="background:#a78bfa"></i>Tendência</span>
+          <span class="mf-leg-pill"><i class="mf-sw-dot"></i>Balança</span>
+        </div>
+        <span class="mf-scrub-txt num" id="scrub-peso">Arraste no gráfico</span>
+      </div>
       <div id="g-peso"></div>
-      ${tAtual != null && (d3 != null || d7 != null || d30 != null) ? `<div class="mf-deltas">
-        <div class="mf-delta-item"><span>3 dias</span><b>${d3 != null ? sinal(d3) + ' kg' : '—'}</b></div>
-        <div class="mf-delta-item"><span>7 dias</span><b>${d7 != null ? sinal(d7) + ' kg' : '—'}</b></div>
-        <div class="mf-delta-item"><span>30 dias</span><b>${d30 != null ? sinal(d30) + ' kg' : '—'}</b></div>
-      </div>` : ''}
+      <div class="mf-pill-row" role="tablist" aria-label="Período do gráfico">${PERIODOS.map(([v, r]) =>
+        `<button type="button" data-per-inline="${v}" aria-pressed="${v === String(estado.periodoProg)}">${r}</button>`).join('')}</div>
       ${ritmo != null ? `<div class="sub-num num" style="margin-top:8px"><span>Ritmo real (4 sem.): <b>${sinal(ritmo, f2)} kg/sem</b></span>
         <span>Planejado: <b>${sinal(ritmoPlan, f2)} kg/sem</b></span></div>` : ''}
-      ${blocoAlvo}</div>`;
+      ${blocoAlvo}</div>${cardMud}`;
   }
 
   // ---------- Gasto real ----------
@@ -207,9 +258,9 @@ export async function render(tela, opts = {}) {
     if (!g) {
       const ini = somarDias(hoje, -27);
       const reg = dias.filter((d) => d.data >= ini).length, dPeso = P.noPeriodo(tend, 28, hoje).length;
-      return `<div class="card mf-card mf-gasto" data-bloco="gasto"><div class="mf-head"><h2><span class="mf-dot"></span>Gasto real (TDEE)</h2><span class="mf-badge-cor">estimativa</span></div>
-        <div class="mf-kpis"><span class="mf-big">${fk(mc.tdee)}</span><span class="mf-sub">kcal/dia (fórmula)</span></div>
-        <p class="mudo" style="margin-top:0">Com 2 a 4 semanas de pesagens e alimentação registradas, o app calcula quanto você <b>realmente</b> gasta por dia e ajusta a meta.</p>
+      return `<div class="card mf-card mf-gasto" data-bloco="gasto"><div class="mf-head"><h2><span class="mf-dot"></span>Gasto estimado (TDEE)</h2><span class="mf-badge-cor">fórmula</span></div>
+        <div class="mf-kpis"><span class="mf-big">${fk(mc.tdee)}</span><span class="mf-sub">kcal/dia</span></div>
+        <p class="mudo" style="margin-top:0">Com 2 a 4 semanas de pesagens e alimentação registradas, o app calcula quanto você <b>realmente</b> gasta por dia e mostra a faixa de variação.</p>
         <div class="sub-num num"><span>Dias com registro (28 d): <b>${reg}</b> de 14+</span><span>Tendência de peso: <b>${dPeso}</b> de ${P.TDEE_MIN_DIAS}+</span></div></div>`;
     }
     const sug = P.metaSugerida(g.tdee, mc.ajuste, mc.piso);
@@ -217,10 +268,32 @@ export async function render(tela, opts = {}) {
     const atual = m.modo === 'semana' ? m.semana.reduce((s, c) => s + c.kcal, 0) / 7 : m.base.kcal;
     const emGramas = (m.modo === 'semana' ? m.semana : [m.base]).some((c) => c.macroModo !== 'pct');
     const dif = sug - atual;
+    const ultG = serieGasto.at(-1);
     const obj = p.objetivo === 'perder' ? `perder ${f2(p.ritmo)} kg/semana` : p.objetivo === 'ganhar' ? `ganhar ${f2(p.ritmo)} kg/semana` : 'manter o peso';
-    return `<div class="card mf-card mf-gasto" data-bloco="gasto"><div class="mf-head"><h2><span class="mf-dot"></span>Gasto real (TDEE)</h2><span class="selo ${g.confianca === 'alta' ? 'alta' : g.confianca === 'baixa' ? 'baixa' : ''}">confiança ${g.confianca}</span></div>
-      <div class="mf-kpis"><span class="mf-big">${fk(g.tdee)}</span><span class="mf-sub">kcal/dia</span></div>
-      <div class="sub-num num"><span>Comeu em média <b>${fk(g.mediaKcal)}</b></span><span>Tendência <b>${sinal(g.deltaKg, f2)} kg</b> em ${g.periodo} dias</span>
+    const cardMud = blocoMudancas('Mudanças no gasto', 'Janela curta', serieGasto, {
+      cor: '#e8956a', un: 'kcal', f: fk,
+      detalhe: (x) => (x.pontos.at(-1)?.spread ? `±${fk(x.pontos.at(-1).spread)} faixa` : ''),
+    });
+    return `<div class="card mf-card mf-gasto" data-bloco="gasto">
+      <div class="mf-summary">
+        <div class="mf-sum-main">
+          <span class="mf-sum-lbl"><span class="mf-dot"></span>Gasto estimado (TDEE)</span>
+          <div class="mf-big">${fk(g.tdee)}<small> kcal</small></div>
+        </div>
+        <div class="mf-sum-caps">
+          ${ultG ? `<span class="mf-cap-pill mf-cap-gasto"><span>Faixa</span> <b class="num">±${fk(ultG.spread)} kcal</b></span>` : ''}
+          <span class="selo ${g.confianca === 'alta' ? 'alta' : g.confianca === 'baixa' ? 'baixa' : ''}">confiança ${g.confianca}</span>
+        </div>
+      </div>
+      <div class="mf-legend">
+        <div class="mf-leg-pills">
+          <span class="mf-leg-pill"><i class="mf-sw-line" style="background:#e8956a"></i>Gasto estimado</span>
+          <span class="mf-leg-pill"><i class="mf-sw-band" style="background:#e8956a"></i>Faixa de variação</span>
+        </div>
+        <span class="mf-scrub-txt num" id="scrub-gasto">Arraste no gráfico</span>
+      </div>
+      <div id="g-gasto"></div>
+      <div class="sub-num num" style="margin-top:8px"><span>Comeu em média <b>${fk(g.mediaKcal)}</b></span><span>Tendência <b>${sinal(g.deltaKg, f2)} kg</b> em ${g.periodo} dias</span>
         <span>Fórmula previa <b>${fk(mc.tdee)}</b> (${sinal(g.tdee - mc.tdee, fk)})</span></div>
       <div class="nota" style="margin-top:10px">Para <b>${obj}</b>, a meta sugerida é <b class="num">${fk(sug)} kcal</b>
         (atual ${fk(atual)}${Math.abs(dif) >= 1 ? `, ${sinal(dif, fk)}` : ''}).${sug === mc.piso ? ' Limitada ao piso de segurança.' : ''}
@@ -228,8 +301,7 @@ export async function render(tela, opts = {}) {
       ${Math.abs(dif) < 50 ? '<p class="mudo" style="margin-bottom:0">Sua meta já está alinhada ao seu gasto real.</p>'
         : emGramas ? '<p class="mudo" style="margin-bottom:0">Seus macros estão em gramas (as kcal derivam deles): ajuste os gramas em <a href="#metas">Metas</a>.</p>'
         : `<button class="btn prim bloco" data-aplicar="${sug}" style="margin-top:8px">Aplicar ${fk(sug)} kcal como meta</button>`}
-      <p class="mudo" style="margin-bottom:0">Base: ${g.registrados} dia(s) com registro de ${g.periodo} (${fmtNum(Math.round(g.cobertura * 100))}%). 1 kg ≈ 7700 kcal.
-        Dias sem registro não entram: registre tudo, inclusive os “dias livres”, para a estimativa ser fiel.</p></div>`;
+      <p class="mudo" style="margin-bottom:0">Base: ${g.registrados} dia(s) com registro de ${g.periodo} (${fmtNum(Math.round(g.cobertura * 100))}%). 1 kg ≈ 7700 kcal.</p></div>${cardMud}`;
   }
 
   // ---------- Calendário ----------
@@ -422,6 +494,8 @@ export async function render(tela, opts = {}) {
     tela.onclick = (e) => {
       const per = e.target.closest('[data-seg=periodo] button');
       if (per) { estado.periodoProg = per.dataset.v; return desenhar(); }
+      const perIn = e.target.closest('[data-per-inline]');
+      if (perIn) { estado.periodoProg = perIn.dataset.perInline; return desenhar(); }
       const top = e.target.closest('[data-seg=top] button');
       if (top) { topModo = top.dataset.v; return desenharOrigem(n); }
       const mes = e.target.closest('[data-mes]');

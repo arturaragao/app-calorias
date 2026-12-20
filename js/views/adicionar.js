@@ -1,17 +1,18 @@
-// views/adicionar.js — busca (base + meus + receitas + Open Food Facts), abas Recentes/Favoritos/Meus/Receitas,
-// leitor de código de barras e "+" para lançar com um toque a última quantidade usada.
+// views/adicionar.js — v46 estilo MacroFactor:
+// abas Código · Buscar · IA · Rápido · Biblioteca, Favoritos redondos com +, Sugestões das HHh,
+// registro em lote (+ -> check com contador kcal/meta e Desfazer) e busca em pílula na base no celular.
 
-import { estado, lerDia, gravarDia } from '../state.js';
+import { estado, lerDia, gravarDia, pesoAtual } from '../state.js';
 import { ic } from '../icones.js';
 import { buscar, porcoesDe } from '../foods.js';
-import { catalogo, registrarRecente, ehFavorito } from '../custom.js';
-import { criarItem, adicionarItem, sugestoesRefeicao, nutrientesPorGramas } from '../diary.js';
+import { catalogo, registrarRecente, ehFavorito, avisoKcalMacros } from '../custom.js';
+import { criarItem, criarItemRapido, adicionarItem, sugestoesPorHorario, nutrientesPorGramas, resumoLote, aplicarLoteNoDia, ehTreino, totalDia } from '../diary.js';
+import { metaDoDia } from '../goals.js';
 import { topo, esc, $, $$, aviso, ICONES, vibrar } from '../ui.js';
-import { fmtKcal, fmtData, fmtNum, fmtG, chaveData, somarDias, normalizar } from '../utils.js';
+import { fmtKcal, fmtData, fmtNum, fmtG, chaveData, somarDias, normalizar, lerNumero } from '../utils.js';
 import { pareceFrase } from '../frase.js';
 import { pesosBusca } from '../inteligencia.js';
 import { folhaFrase, lembrarEscolha } from './frase-ui.js';
-import { folhaCesta } from './cesta.js';
 import { buscarNome } from '../off.js';
 import { folhaQuantidade } from './quantidade.js';
 import { folhaAlimento } from './alimento-form.js';
@@ -21,144 +22,352 @@ import { motorIA } from '../ia.js';
 import { estadoVazio } from '../vazio.js';
 import { folhaSalvas } from './salvas.js';
 import { db } from '../db.js';
-import { aplicarLayout, ordemDe, visivel } from '../layout.js';
+import { aplicarLayout } from '../layout.js';
 import { refeicaoPeloHorario as sugerirRefeicao } from './sugestao.js';
 
 const LOTE = 30;
-const ABAS = [['recentes', 'Recentes'], ['favoritos', 'Favoritos'], ['meus', 'Meus'], ['receitas', 'Receitas']];
+const MODOS_TOPO = [
+  ['codigo', 'Código'],
+  ['buscar', 'Buscar'],
+  ['ia', 'IA'],
+  ['rapido', 'Rápido'],
+  ['biblioteca', 'Biblioteca'],
+];
 let ultimaBusca = '';
 let obsMais = null;
 let onTrocouRef = null;
+
+/** Escolhe ícone Lucide do sprite pelo grupo/nome do alimento (sem emoji). */
+function iconeGrupo(f) {
+  const txt = normalizar(`${f?.grupo || ''} ${f?.nome || ''}`);
+  if (/cafe|cha\b|espresso|cappuccino|mate/.test(txt)) return ['coffee', 'gasto'];
+  if (/whey|creatina|suplement|proteina|albumina|barra/.test(txt)) return ['zap', 'kcal'];
+  if (/fruta|banana|maca|laranja|mamao|melancia|uva|morango|abacate|limao|manga|pera|verdura|legume|salada|brocolis|folha|alface|tomate/.test(txt)) return ['leaf', 'prot'];
+  if (/leite|iogurte|agua|suco|bebida|refrigerante|vitamina|shake/.test(txt)) return ['droplet', 'peso'];
+  if (/bolo|doce|chocolate|sorvete|biscoito|pudim|brigadeiro|sobremesa/.test(txt)) return ['cake-slice', 'gasto'];
+  if (/pao|arroz|macarrao|aveia|tapioca|cuscuz|batata|mandioca|farinha|granola|cereal/.test(txt)) return ['chef-hat', 'carb'];
+  if (/frango|carne|bife|peixe|salmao|atum|sardinha|ovo|patinho|tilapia|camarao|porco/.test(txt)) return ['utensils', 'prot'];
+  return ['apple', 'kcal'];
+}
 
 export async function render(tela) {
   if (obsMais) { obsMais.disconnect(); obsMais = null; }
   if (onTrocouRef) { tela.removeEventListener('trocou-ref', onTrocouRef); onTrocouRef = null; }
   const seqNav = tela?.dataset?.navSeq || '';
   const params = new URLSearchParams(location.hash.split('?')[1] || '');
-  const aba = params.get('aba');
-  if (aba) estado.abaAdicionar = aba;
-  ultimaBusca = '';                         // ao voltar para a aba, a busca começa limpa
-  estado.abaAdicionar ||= 'recentes';
+  const abaQ = params.get('aba');
+  if (abaQ === 'meus' || abaQ === 'receitas') {
+    estado.modoAdicionar = 'biblioteca';
+    estado.abaBiblioteca = abaQ;
+  } else if (abaQ && MODOS_TOPO.some(([id]) => id === abaQ)) {
+    estado.modoAdicionar = abaQ;
+  } else {
+    estado.modoAdicionar ||= 'buscar';
+  }
+  estado.abaBiblioteca ||= 'meus';
+  ultimaBusca = '';
+
   const refs = estado.config.refeicoes;
-  // refeição escolhida no diário vale; vindo pela barra inferior, sugere pelo horário
   if (!estado.refeicaoDoDiario || !refs.some((r) => r.id === estado.refeicaoAlvo)) estado.refeicaoAlvo = sugerirRefeicao(refs);
   estado.refeicaoDoDiario = false;
-  const quando = estado.dataAtual === chaveData() ? 'Hoje' : fmtData(estado.dataAtual);
-  topo(`<a class="ico" href="#diario" aria-label="Voltar ao diário">${ICONES.voltar}</a>
-    <div class="tit-sel"><h1>Adicionar · ${esc(quando)}</h1>
-      <select id="ref-alvo" aria-label="Refeição de destino">${refs.map((r) => `<option value="${r.id}" ${r.id === estado.refeicaoAlvo ? 'selected' : ''}>${esc(r.nome)}</option>`).join('')}</select></div>
-    <span style="width:48px"></span>`);
+
+  const horaAtual = new Date().getHours();
+  const [peso, diaHoje] = await Promise.all([pesoAtual().catch(() => 0), lerDia(estado.dataAtual).catch(() => null)]);
+  if (seqNav && tela.dataset.navSeq !== seqNav) return;
+  const metaDia = metaDoDia(estado.metas, estado.dataAtual, peso, { treino: ehTreino(diaHoje) });
+  const jaConsumido = diaHoje ? totalDia(diaHoje).kcal : 0;
+
+  // Topo em cápsulas: Voltar | Refeição | kcal da seleção / meta do dia
+  topo(`<a class="ico mf-cap-ico" href="#diario" aria-label="Voltar ao diário">${ICONES.voltar}</a>
+    <div class="mf-top-caps">
+      <label class="mf-cap-ref" aria-label="Refeição de destino">
+        ${ic('clock', 'p')}
+        <select id="ref-alvo">${refs.map((r) => `<option value="${r.id}" ${r.id === estado.refeicaoAlvo ? 'selected' : ''}>${esc(r.nome)}</option>`).join('')}</select>
+      </label>
+      <div class="mf-cap-kcal" id="cap-kcal" aria-live="polite">
+        <div class="mf-cap-kcal-bar" id="cap-kcal-bar" style="width:0%"></div>
+        <span class="mf-cap-kcal-txt num"><b id="cap-kcal-sel">0</b><span class="mudo"> / ${fmtKcal(metaDia.kcal)} kcal</span></span>
+      </div>
+    </div>`);
+
   $('#ref-alvo').onchange = (e) => { estado.refeicaoAlvo = e.target.value; tela.dispatchEvent(new Event('trocou-ref')); };
-  tela.innerHTML = `<div class="campo-busca"><div class="busca-box">${ICONES.lupa}
-      <input type="search" id="q" placeholder="Buscar alimento" aria-label="Buscar alimento" autocomplete="off" enterkeyhint="search" value="${esc(ultimaBusca)}">
-      <button type="button" class="ico" data-scan aria-label="Ler código de barras com a câmera">${ICONES.codigo}</button></div>
-      <div class="seg abas" role="tablist" style="margin:8px 0 0">${ABAS.map(([v, r]) =>
-        `<button type="button" role="tab" data-bloco="aba-${v}" data-aba="${v}" aria-pressed="${v === estado.abaAdicionar}">${r}</button>`).join('')}</div></div>
-    <div class="add-rapidas" role="group" aria-label="Atalhos rápidos de registro">
-      <button type="button" class="add-rap-btn" data-bloco="foto" data-foto-ia>${ICONES.camera}<span>Foto do prato</span></button>
-      <button type="button" class="add-rap-btn" data-bloco="scan-rap" data-scan>${ICONES.codigo}<span>Código</span></button>
-      <button type="button" class="add-rap-btn" data-bloco="texto" data-texto-ia>${ic('mic')}<span>Falar/texto</span></button>
-      <button type="button" class="add-rap-btn" data-bloco="rotulo" data-rotulo>${ic('tag')}<span>Ler rótulo</span></button>
+
+  // Estrutura com busca no topo (PC) e pílula fixa na base (celular), controlada via CSS
+  tela.innerHTML = `
+    <div class="add-wrap">
+      <div class="add-tabs" role="tablist" aria-label="Modos de registro">
+        ${MODOS_TOPO.map(([id, rot]) => `<button type="button" role="tab" data-modo-add="${id}" aria-selected="${id === estado.modoAdicionar}">${rot}</button>`).join('')}
+      </div>
+
+      <div id="add-painel-buscar">
+        <div id="add-favs"></div>
+        <div id="add-sug"></div>
+        <div class="mudo" id="info" style="margin:6px 0"></div>
+        <ul class="lista add-lista" id="res"></ul>
+        <div id="mais" style="height:1px"></div>
+        <div id="off" hidden><button type="button" class="btn bloco off-btn" data-off-buscar style="margin-top:10px"></button><ul class="lista" id="resoff"></ul></div>
+      </div>
+
+      <div id="add-painel-alt" hidden></div>
     </div>
-    <div class="acoes-rolar" role="group" aria-label="Outras formas de adicionar">
-      <button class="btn peq suave" data-bloco="cesta" data-cesta-iniciar>${ic('list-checks')} Vários de uma vez</button>
-      <button class="btn peq suave" data-bloco="cardapio" data-cardapio-ia>${ic('clipboard-list')} Cardápio/receita</button>
-      <button class="btn peq suave" data-bloco="salvas" data-salvas>${ic('star')} Refeições salvas</button>
-      <button class="btn peq suave" data-bloco="novo" data-novo-alim>+ Novo alimento</button>
-      <a class="btn peq suave" data-bloco="receita" href="#receita">+ Nova receita</a>
-      <button class="btn peq" data-organizar="adicionar" aria-label="Organizar abas e atalhos">${ic('arrow-up-down')}</button></div>
-    <div id="sug"></div>
-    <div class="mudo" id="info"></div><ul class="lista" id="res"></ul><div id="mais" style="height:1px"></div>
-    <div id="off" hidden><button type="button" class="btn bloco off-btn" data-off-buscar style="margin-top:10px"></button><ul class="lista" id="resoff"></ul></div>
-    <div class="cesta-barra" hidden role="region" aria-label="Seleção"><button type="button" class="btn texto" data-cesta-sair>Cancelar</button>
-      <span class="num" id="cesta-n"></span><button type="button" class="btn prim" data-cesta-ok>Lançar</button></div>`;
+
+    <div class="add-dock" role="region" aria-label="Busca e confirmação em lote">
+      <label class="add-search-pill" aria-label="Buscar alimento">
+        ${ICONES.lupa}
+        <input type="search" id="q" placeholder="Buscar alimento…" aria-label="Buscar alimento" autocomplete="off" enterkeyhint="search" value="${esc(ultimaBusca)}">
+        <button type="button" class="ico add-scan-btn" data-scan aria-label="Ler código de barras">${ICONES.codigo}</button>
+      </label>
+      <button type="button" class="btn add-cta-lote" id="btn-registrar-lote" disabled>Registrar (0)</button>
+    </div>`;
+
   aplicarLayout(tela, 'adicionar');
-  // sem IA do Chrome nem chave do Gemini, o atalho de cardápio some (8.3)
-  motorIA({ comImagem: true }).then((m) => { const b = $('[data-cardapio-ia]', tela); if (!m && b) b.hidden = true; }).catch(() => {});
-  if (!visivel('adicionar', 'aba-' + estado.abaAdicionar) && !aba) {
-    estado.abaAdicionar = (ordemDe('adicionar').find((id) => id.startsWith('aba-') && visivel('adicionar', id)) || 'aba-recentes').slice(4);
-    $$('[data-aba]', tela).forEach((b) => b.setAttribute('aria-pressed', b.dataset.aba === estado.abaAdicionar));
-  }
+
   const ini30 = somarDias(chaveData(), -30), ini60 = somarDias(chaveData(), -60);
   let [cat, diaryRows] = await Promise.all([catalogo(), db.getAll('diary')]);
   if (seqNav && tela.dataset.navSeq !== seqNav) return;
+
   const diarios60 = diaryRows.map(([, d]) => d).filter((d) => d.data >= ini60);
   const recentesDiario = diarios60.filter((d) => d.data >= ini30);
   let bonus = pesosBusca(diarios60, { refId: estado.refeicaoAlvo, hoje: chaveData() });
-  let modoSel = false;
-  const cesta = new Map();
-  /** Porção usual: a última usada, senão a 1ª porção conhecida, senão 100 g. */
-  const porcaoUsual = (f) => {
-    const u = estado.config.ultimaQtd[f.id];
-    if (u) return { g: u.g, rot: rotuloQtd(u) + (u.porcao && !u.porcao.ml && u.porcao.nome !== 'grama' ? ` (${fmtG(u.g)} g)` : '') };
-    const p0 = porcoesDe(f, cat.porcoes, estado.config.porcoesUsuario)[0];
-    return p0 ? { g: p0.g, rot: `1 ${p0.nome} (${fmtG(p0.g)} g)` } : { g: 100, rot: '100 g' };
-  };
-  const linhaAlimento = (f) => {
-    const u = estado.config.ultimaQtd[f.id], pu = porcaoUsual(f), sel = cesta.has(f.id);
-    const n = f.kcal == null ? null : nutrientesPorGramas(f, pu.g).n;
-    return `<li><button data-id="${esc(f.id)}" class="res${sel ? ' sel' : ''}"${modoSel ? ` aria-pressed="${sel}"` : ''}>
-      ${modoSel ? `<span class="sel-caixa" aria-hidden="true">${sel ? ic('check') : ''}</span>` : ''}
-      <span class="res-txt"><span class="nome">${ehFavorito(f.id) ? ic('star', 'p cheio') + ' ' : ''}${esc(f.nome)}</span>
-      ${n /* sem kcal na fonte (ex.: leite integral/UHT na TACO): avisa em vez de mostrar 0 */
-        ? `<span class="mudo num">${esc(pu.rot)} · <b>${fmtKcal(n.kcal)} kcal</b> · P ${fmtG(n.prot)} C ${fmtG(n.carb)} G ${fmtG(n.gord)}${f.fonte && f.fonte !== 'TACO' ? ` · ${esc(f.fonte)}` : ''}</span>`
-        : `<span class="mudo">${ic('triangle-alert', 'p')} sem dados na ${esc(f.fonte || 'fonte')}</span>`}</span></button>
-      ${u && !modoSel ? `<button class="rapido" data-rapido="${esc(f.id)}" aria-label="Adicionar ${esc(rotuloQtd(u))} de ${esc(f.nome)} com um toque">+</button>` : ''}</li>`;
-  };
-  const desenharSugestoes = (buscando) => {
-    const el = $('#sug', tela);
-    const ref = refs.find((r) => r.id === estado.refeicaoAlvo);
-    const sug = buscando || estado.abaAdicionar !== 'recentes' ? []
-      : sugestoesRefeicao(recentesDiario, estado.refeicaoAlvo).map((s) => cat.porId.get(s.foodId)).filter(Boolean);
-    el.innerHTML = sug.length ? `<p class="secao" style="margin-top:6px">Você costuma comer no ${esc(ref?.nome || '')}</p>
-      <ul class="lista">${sug.map(linhaAlimento).join('')}</ul><p class="secao">Recentes</p>` : '';
-  };
+
+  // Seleção em lote: foodId -> { food, g, porcao }
+  const lote = new Map();
+  let lista = [], mostrados = 0, offRes = [];
+  let temIAImagem = true;
+  motorIA({ comImagem: true }).then((m) => { temIAImagem = !!m; if (estado.modoAdicionar === 'ia') desenharAlt(); }).catch(() => {});
+
   const q = $('#q', tela), res = $('#res', tela), info = $('#info', tela);
-  let lista = [], mostrados = 0;
+  const btnLote = $('#btn-registrar-lote', tela);
+
+  /** Porção padrão para o +: última usada, senão 1ª porção conhecida, senão 100 g. */
+  const porcaoPadrao = (f) => {
+    const u = estado.config.ultimaQtd[f.id];
+    if (u) return { g: u.g, porcao: u.porcao || null, rot: rotuloQtd(u) + (u.porcao && !u.porcao.ml && u.porcao.nome !== 'grama' ? ` (${fmtG(u.g)} g)` : '') };
+    const p0 = porcoesDe(f, cat.porcoes, estado.config.porcoesUsuario)[0];
+    return p0 ? { g: p0.g, porcao: { nome: p0.nome, g: p0.g, qtd: 1, ...(p0.ml ? { ml: true } : {}) }, rot: `1 ${p0.nome} (${fmtG(p0.g)} g)` } : { g: 100, porcao: null, rot: '100 g' };
+  };
+
+  function atualizarTopoELote() {
+    const tot = resumoLote(lote.values());
+    const selKcal = Math.round(tot.kcal);
+    const numEl = $('#cap-kcal-sel');
+    const barEl = $('#cap-kcal-bar');
+    if (numEl) numEl.textContent = tot.count ? `+${fmtKcal(selKcal)}` : fmtKcal(jaConsumido);
+    if (barEl) {
+      const pct = metaDia.kcal > 0 ? Math.min(100, ((jaConsumido + selKcal) / metaDia.kcal) * 100) : 0;
+      barEl.style.width = `${pct}%`;
+    }
+    const capTxt = $('#cap-kcal .mf-cap-kcal-txt');
+    if (capTxt) {
+      capTxt.innerHTML = tot.count
+        ? `<b id="cap-kcal-sel">${fmtKcal(selKcal)}</b><span class="mudo"> / ${fmtKcal(metaDia.kcal)} kcal sel.</span>`
+        : `<b id="cap-kcal-sel">${fmtKcal(jaConsumido)}</b><span class="mudo"> / ${fmtKcal(metaDia.kcal)} kcal</span>`;
+    }
+    btnLote.disabled = !tot.count;
+    btnLote.textContent = `Registrar (${tot.count})`;
+    btnLote.classList.toggle('pronto', tot.count > 0);
+  }
+
+  function alternarLote(food) {
+    if (!food) return;
+    if (lote.has(food.id)) lote.delete(food.id);
+    else {
+      const p = porcaoPadrao(food);
+      lote.set(food.id, { food, g: p.g, porcao: p.porcao });
+    }
+    vibrar(8);
+    atualizarTopoELote();
+    redesenharLinhas();
+  }
+
+  function linhaAlimento(f) {
+    const pu = porcaoPadrao(f);
+    const marcado = lote.has(f.id);
+    const n = f.kcal == null ? null : nutrientesPorGramas(f, pu.g).n;
+    return `<li class="add-row${marcado ? ' sel' : ''}">
+      <button type="button" data-id="${esc(f.id)}" class="res">
+        <span class="res-txt">
+          <span class="nome">${ehFavorito(f.id) ? ic('star', 'p cheio') + ' ' : ''}${esc(f.nome)}</span>
+          ${n
+            ? `<span class="mudo num">${esc(pu.rot)} · <b>${fmtKcal(n.kcal)} kcal</b> · P ${fmtG(n.prot)} C ${fmtG(n.carb)} G ${fmtG(n.gord)}${f.fonte && f.fonte !== 'TACO' ? ` · ${esc(f.fonte)}` : ''}</span>`
+            : `<span class="mudo">${ic('triangle-alert', 'p')} sem dados na ${esc(f.fonte || 'fonte')}</span>`}
+        </span>
+      </button>
+      <button type="button" class="rapido add-check${marcado ? ' on' : ''}" data-lote="${esc(f.id)}" aria-pressed="${marcado}"
+        aria-label="${marcado ? 'Remover' : 'Marcar'} ${esc(f.nome)} (${esc(pu.rot)}) no lote">
+        ${marcado ? ic('check', 'p') : ic('plus', 'p')}
+      </button>
+    </li>`;
+  }
+
+  function desenharFavoritos(buscando) {
+    const box = $('#add-favs', tela);
+    if (!box) return;
+    const favs = (estado.config.favoritos || []).map((id) => cat.porId.get(id)).filter(Boolean);
+    if (buscando || !favs.length) { box.innerHTML = ''; return; }
+    box.innerHTML = `<div class="add-sec-h"><h2>Favoritos</h2><span class="mudo">1 toque</span></div>
+      <div class="add-favs-row" role="list" aria-label="Favoritos">${favs.map((f) => {
+        const [nomeIc, tom] = iconeGrupo(f);
+        const marcado = lote.has(f.id);
+        const curto = f.nome.split(',')[0];
+        return `<button type="button" role="listitem" class="add-fav-item${marcado ? ' on' : ''}" data-lote="${esc(f.id)}" aria-pressed="${marcado}"
+          aria-label="${marcado ? 'Remover' : 'Selecionar'} favorito ${esc(f.nome)}">
+          <span class="add-fav-circ tom-${tom}">
+            ${ic(nomeIc)}
+            <span class="add-fav-plus" aria-hidden="true">${marcado ? ic('check', 'p') : ic('plus', 'p')}</span>
+          </span>
+          <span class="add-fav-nome">${esc(curto)}</span>
+        </button>`;
+      }).join('')}</div>`;
+  }
+
+  function desenharSugestoes(buscando) {
+    const el = $('#add-sug', tela);
+    if (!el) return;
+    if (buscando) { el.innerHTML = ''; return; }
+    const porHora = sugestoesPorHorario(recentesDiario, horaAtual, { janelaH: 1, diasMax: 30, hoje: chaveData(), limite: 6 })
+      .map((s) => cat.porId.get(s.foodId)).filter(Boolean);
+    const hh = `${String(horaAtual).padStart(2, '0')}h`;
+    if (porHora.length) {
+      el.innerHTML = `<div class="add-sec-h"><h2>Sugestões das ${hh}</h2><span class="mudo">${porHora.length} ${porHora.length === 1 ? 'item' : 'itens'}</span></div>
+        <ul class="lista add-lista">${porHora.map(linhaAlimento).join('')}</ul>
+        <div class="add-sec-h" style="margin-top:10px"><h2>Recentes</h2></div>`;
+    } else {
+      el.innerHTML = `<div class="add-sec-h"><h2>Recentes</h2><span class="mudo">±1 h das ${hh}</span></div>`;
+    }
+  }
 
   const desenharLote = () => {
     const fatia = lista.slice(mostrados, mostrados + LOTE);
     res.insertAdjacentHTML('beforeend', fatia.map(linhaAlimento).join(''));
     mostrados += fatia.length;
   };
-  const daAba = () => {
-    const ids = { recentes: estado.config.recentes || [], favoritos: estado.config.favoritos || [] }[estado.abaAdicionar];
-    if (ids) return ids.map((id) => cat.porId.get(id)).filter(Boolean);
-    const l = estado.abaAdicionar === 'meus' ? cat.meus : cat.recFoods;
-    return [...l].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
-  };
-  const VAZIO = {
-    recentes: 'Os alimentos que você lançar aparecem aqui.',
-    favoritos: 'Toque em Favoritar na tela de quantidade para fixar um alimento aqui.',
-    meus: 'Crie alimentos (rótulos, suplementos) em "+ Novo alimento" ou importe um CSV em Configurações.',
-    receitas: 'Monte uma receita em "+ Nova receita" para lançar por porção ou por grama.',
-  };
-  const VAZIO_FIG = { recentes: 'relogio', favoritos: 'estrela', meus: 'caderno', receitas: 'caderno' };
-  const VAZIO_TIT = { recentes: 'Nada recente ainda', favoritos: 'Sem favoritos', meus: 'Nenhum alimento seu', receitas: 'Nenhuma receita' };
+
+  function redesenharLinhas() {
+    const buscando = !!q.value.trim();
+    desenharFavoritos(buscando);
+    desenharSugestoes(buscando);
+    res.innerHTML = lista.slice(0, mostrados).map(linhaAlimento).join('');
+  }
+
   const pesquisar = () => {
     ultimaBusca = q.value;
     const buscando = !!q.value.trim();
-    $$('[data-aba]', tela).forEach((b) => b.setAttribute('aria-pressed', !buscando && b.dataset.aba === estado.abaAdicionar));
+    if (buscando && estado.modoAdicionar !== 'buscar') {
+      estado.modoAdicionar = 'buscar';
+      atualizarAbas();
+    }
     if (buscando) {
       const prioridade = new Set([...cat.meus.map((f) => f.id), ...cat.recFoods.map((f) => f.id), ...(estado.config.recentes || [])]);
       lista = buscar(cat.indice, q.value, { limite: 500, prioridade, bonus, sinonimos: cat.porcoes?.sinonimos,
         escolha: estado.config.escolhas?.[normalizar(q.value)] });
       info.innerHTML = (pareceFrase(q.value) ? `<button type="button" class="btn bloco suave frase-btn" data-frase>${ic('sparkles')} Lançar como frase: “${esc(q.value.trim())}”</button>` : '')
-        + (lista.length ? `${lista.length} resultado(s)` : 'Nada encontrado. Tente outra palavra ou crie em "+ Novo alimento".');
+        + (lista.length ? `${lista.length} resultado(s)` : 'Nada encontrado. Tente outra palavra ou adicione em Biblioteca.');
     } else {
-      lista = daAba();
-      info.innerHTML = lista.length ? '' : estadoVazio(VAZIO_FIG[estado.abaAdicionar], VAZIO_TIT[estado.abaAdicionar], VAZIO[estado.abaAdicionar]);
+      lista = (estado.config.recentes || []).map((id) => cat.porId.get(id)).filter(Boolean);
+      info.innerHTML = lista.length ? '' : estadoVazio('relogio', 'Nada recente ainda', 'Busque um alimento abaixo ou use os favoritos e as abas do topo.');
     }
     res.innerHTML = ''; mostrados = 0;
+    desenharFavoritos(buscando);
     desenharSugestoes(buscando);
     desenharLote();
-    // busca online opcional (botão ou Enter quando não houver resultado local)
     $('#off', tela).hidden = !buscando;
     $('[data-off-buscar]', tela).innerHTML = `${ic('search', 'p')} <span>Buscar “<b>${esc(q.value.trim())}</b>” no Open Food Facts</span>`;
     $('#resoff', tela).innerHTML = '';
     offRes = [];
   };
-  let offRes = [];
+
+  function atualizarAbas() {
+    $$('[data-modo-add]', tela).forEach((b) => b.setAttribute('aria-selected', b.dataset.modoAdd === estado.modoAdicionar));
+    const ehBuscar = estado.modoAdicionar === 'buscar';
+    $('#add-painel-buscar', tela).hidden = !ehBuscar;
+    $('#add-painel-alt', tela).hidden = ehBuscar;
+    if (!ehBuscar) desenharAlt();
+  }
+
+  function desenharAlt() {
+    const box = $('#add-painel-alt', tela);
+    const modo = estado.modoAdicionar;
+    if (modo === 'codigo') {
+      box.innerHTML = `<div class="card add-alt-card">
+        <span class="add-alt-ico">${ICONES.codigo}</span>
+        <h2>Leitor de código de barras</h2>
+        <p class="mudo">Aponte a câmera para o código do produto. Se não existir no Open Food Facts, o app lê o rótulo.</p>
+        <button type="button" class="btn prim bloco" data-scan>Abrir câmera</button>
+      </div>`;
+      return;
+    }
+    if (modo === 'ia') {
+      box.innerHTML = `<div class="card add-alt-grid">
+        <button type="button" class="add-ia-tile" data-foto-ia>${ICONES.camera}<b>Foto do prato</b><small class="mudo">Estima itens e porções</small></button>
+        <button type="button" class="add-ia-tile" data-texto-ia>${ic('mic')}<b>Falar / texto</b><small class="mudo">Descreva o que comeu</small></button>
+        <button type="button" class="add-ia-tile" data-rotulo>${ic('tag')}<b>Ler rótulo</b><small class="mudo">Tabela nutricional</small></button>
+        ${temIAImagem ? `<button type="button" class="add-ia-tile" data-cardapio-ia>${ic('clipboard-list')}<b>Cardápio / receita</b><small class="mudo">Foto ou lista de itens</small></button>` : ''}
+      </div>`;
+      return;
+    }
+    if (modo === 'rapido') {
+      const refAtual = refs.find((r) => r.id === estado.refeicaoAlvo)?.nome || 'Refeição';
+      box.innerHTML = `<form class="card add-rap-form" id="form-rapido" novalidate>
+        <h2>Adição rápida · ${esc(refAtual)}</h2>
+        <label class="campo"><span>Descrição (opcional)</span><input type="text" name="nome" placeholder="Ex.: Almoço fora"></label>
+        <div class="grade2">
+          <label class="campo"><span>Calorias (kcal)</span><input type="text" inputmode="decimal" name="kcal" placeholder="0" required></label>
+          <label class="campo"><span>Proteína (g)</span><input type="text" inputmode="decimal" name="prot" placeholder="0"></label>
+          <label class="campo"><span>Carboidrato (g)</span><input type="text" inputmode="decimal" name="carb" placeholder="0"></label>
+          <label class="campo"><span>Gordura (g)</span><input type="text" inputmode="decimal" name="gord" placeholder="0"></label>
+        </div>
+        <p class="mudo" id="rap-aviso" style="margin:0"></p>
+        <p class="erro" id="rap-erro" style="margin:0"></p>
+        <button class="btn prim bloco">Registrar agora</button>
+      </form>`;
+      const form = $('#form-rapido', box);
+      const conferir = () => {
+        const av = avisoKcalMacros({
+          kcal: lerNumero(form.kcal.value), prot: lerNumero(form.prot.value) || 0,
+          carb: lerNumero(form.carb.value) || 0, gord: lerNumero(form.gord.value) || 0,
+        });
+        $('#rap-aviso', box).textContent = av || '';
+      };
+      form.oninput = conferir;
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        const kcal = lerNumero(form.kcal.value);
+        if (!(kcal >= 0 && kcal <= 10000)) { $('#rap-erro', box).textContent = 'Informe calorias válidas.'; return; }
+        const item = criarItemRapido({
+          nome: form.nome.value.trim() || 'Adição rápida',
+          kcal, prot: lerNumero(form.prot.value) || 0,
+          carb: lerNumero(form.carb.value) || 0, gord: lerNumero(form.gord.value) || 0,
+        });
+        const antes = await lerDia(estado.dataAtual);
+        const ref = refs.find((r) => r.id === estado.refeicaoAlvo);
+        await gravarDia(adicionarItem(antes, ref.id, ref.nome, item));
+        vibrar(12);
+        form.reset();
+        $('#rap-aviso', box).textContent = '';
+        $('#rap-erro', box).textContent = '';
+        aviso(`${item.nome} (${fmtKcal(item.n.kcal)} kcal) → ${ref.nome}`, { acao: async () => { await gravarDia(antes); aviso('Desfeito'); } });
+      };
+      return;
+    }
+    if (modo === 'biblioteca') {
+      const sub = estado.abaBiblioteca || 'meus';
+      const itens = [...(sub === 'meus' ? cat.meus : cat.recFoods)].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+      box.innerHTML = `<div class="acoes-rolar" style="margin:2px 0 8px">
+          <button type="button" class="btn peq suave" data-novo-alim>+ Novo alimento</button>
+          <a class="btn peq suave" href="#receita">+ Nova receita</a>
+          <button type="button" class="btn peq suave" data-salvas>${ic('star')} Refeições salvas</button>
+        </div>
+        <div class="seg" style="margin-bottom:8px">
+          <button type="button" data-bib-sub="meus" aria-pressed="${sub === 'meus'}">Meus alimentos (${cat.meus.length})</button>
+          <button type="button" data-bib-sub="receitas" aria-pressed="${sub === 'receitas'}">Receitas (${cat.recFoods.length})</button>
+        </div>
+        ${itens.length
+          ? `<ul class="lista add-lista">${itens.map(linhaAlimento).join('')}</ul>`
+          : estadoVazio('caderno', sub === 'meus' ? 'Nenhum alimento seu' : 'Nenhuma receita', sub === 'meus' ? 'Crie alimentos com rótulos ou suplementos.' : 'Monte uma receita para lançar por porção.')}`;
+    }
+  }
+
   async function buscarOFF() {
     const termo = q.value.trim();
     if (termo.length < 3) return aviso('Digite ao menos 3 letras.');
@@ -172,9 +381,54 @@ export async function render(tela) {
         : '<li class="mudo" style="padding:10px 0">Nada encontrado no Open Food Facts.</li>';
     } catch (e) {
       console.warn(e);
-      ul.innerHTML = '<li class="mudo" style="padding:10px 0">Open Food Facts indisponível (sem internet ou bloqueado). A base local continua funcionando.</li>';
+      ul.innerHTML = '<li class="mudo" style="padding:10px 0">Open Food Facts indisponível (sem internet ou bloqueado).</li>';
     }
   }
+
+  async function registrarLote() {
+    if (!lote.size) return;
+    const ref = refs.find((r) => r.id === estado.refeicaoAlvo);
+    const { count, kcal, itens } = resumoLote(lote.values());
+    const antes = await lerDia(estado.dataAtual);
+    await gravarDia(aplicarLoteNoDia(antes, ref.id, ref.nome, itens));
+    for (const { food } of lote.values()) registrarRecente(food.id);
+    const selN = count;
+    lote.clear();
+    vibrar(14);
+    atualizarTopoELote();
+    redesenharLinhas();
+    aviso(`${selN} ${selN === 1 ? 'alimento' : 'alimentos'} (${fmtKcal(kcal)} kcal) → ${ref.nome}`, {
+      acao: async () => { await gravarDia(antes); aviso('Desfeito'); },
+    });
+  }
+
+  async function lancar(food, { g, porcao, refId, planejado }) {
+    const ref = refs.find((r) => r.id === refId);
+    const item = criarItem(food, g, porcao);
+    if (planejado) item.planejado = true;
+    const antes = await lerDia(estado.dataAtual);
+    await gravarDia(adicionarItem(antes, refId, ref.nome, item));
+    estado.refeicaoAlvo = refId;
+    const sel = $('#ref-alvo');
+    if (sel) sel.value = refId;
+    registrarRecente(food.id);
+    vibrar(12);
+    aviso(`${food.nome} (${fmtKcal(item.n.kcal)} kcal) → ${ref.nome}${planejado ? ' (planejado)' : ''}`, {
+      acao: async () => { await gravarDia(antes); aviso('Desfeito'); },
+    });
+    if (!q.value.trim() && estado.modoAdicionar === 'buscar') pesquisar();
+  }
+
+  function abrir(food) {
+    folhaQuantidade(food, {
+      refId: estado.refeicaoAlvo,
+      aoMudarCatalogo: recarregar,
+      aoConfirmar: (qtd) => lancar(food, qtd),
+    });
+  }
+
+  const recarregar = async () => { cat = await catalogo(); pesquisar(); if (estado.modoAdicionar === 'biblioteca') desenharAlt(); };
+
   q.addEventListener('input', pesquisar);
   q.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && q.value.trim().length >= 3 && !lista.length) {
@@ -182,32 +436,93 @@ export async function render(tela) {
       buscarOFF();
     }
   });
-  onTrocouRef = () => { bonus = pesosBusca(diarios60, { refId: estado.refeicaoAlvo, hoje: chaveData() }); desenharSugestoes(!!q.value.trim()); };
+  onTrocouRef = () => {
+    bonus = pesosBusca(diarios60, { refId: estado.refeicaoAlvo, hoje: chaveData() });
+    desenharSugestoes(!!q.value.trim());
+    if (estado.modoAdicionar === 'rapido') desenharAlt();
+  };
   tela.addEventListener('trocou-ref', onTrocouRef);
-  pesquisar();
 
-  if (params.get('q')) {                                   // busca vinda de outra tela (ex.: trecho não reconhecido)
+  btnLote.onclick = registrarLote;
+
+  tela.onclick = (e) => {
+    const tab = e.target.closest('[data-modo-add]');
+    if (tab) {
+      const m = tab.dataset.modoAdd;
+      if (m === 'codigo') {
+        estado.modoAdicionar = 'codigo';
+        atualizarAbas();
+        abrirScanner({ aoAlimento: async (f) => { await recarregar(); abrir(f); } });
+        return;
+      }
+      estado.modoAdicionar = m;
+      atualizarAbas();
+      return;
+    }
+    const bib = e.target.closest('[data-bib-sub]');
+    if (bib) { estado.abaBiblioteca = bib.dataset.bibSub; desenharAlt(); return; }
+    if (e.target.closest('[data-foto-ia]')) return folhaFotoIA({ refId: estado.refeicaoAlvo, aoLancar: () => { location.hash = '#diario'; } });
+    if (e.target.closest('[data-cardapio-ia]')) return folhaCardapioIA({ refId: estado.refeicaoAlvo, aoLancar: () => { location.hash = '#diario'; } });
+    if (e.target.closest('[data-texto-ia]')) return folhaFrase({ refId: estado.refeicaoAlvo, aoLancar: () => { location.hash = '#diario'; } });
+    if (e.target.closest('[data-frase]')) return folhaFrase({ texto: q.value, refId: estado.refeicaoAlvo, aoLancar: () => { location.hash = '#diario'; } });
+    if (e.target.closest('[data-salvas]')) return folhaSalvas({ refId: estado.refeicaoAlvo, aoLancar: () => { location.hash = '#diario'; } });
+    if (e.target.closest('[data-rotulo]')) return folhaRotulo({ aoSalvar: async (f) => { await recarregar(); abrir(f); } });
+    if (e.target.closest('[data-novo-alim]')) return folhaAlimento(null, { aoSalvar: recarregar });
+    if (e.target.closest('[data-scan]')) return abrirScanner({ aoAlimento: async (f) => { await recarregar(); abrir(f); } });
+    if (e.target.closest('[data-off-buscar]')) return buscarOFF();
+
+    const offBtn = e.target.closest('[data-off]');
+    if (offBtn) {
+      return folhaAlimento(null, {
+        prefill: offRes[Number(offBtn.dataset.off)], titulo: 'Revisar e salvar',
+        nota: 'Dados do Open Food Facts: confira com o rótulo. Ao salvar, fica em Meus alimentos e funciona offline.',
+        aoSalvar: async (f) => { await recarregar(); abrir(f); },
+      });
+    }
+
+    const lt = e.target.closest('[data-lote]');
+    if (lt) {
+      e.stopPropagation();
+      const food = cat.porId.get(lt.dataset.lote);
+      alternarLote(food);
+      if (estado.modoAdicionar === 'biblioteca') desenharAlt();
+      return;
+    }
+
+    const b = e.target.closest('[data-id]');
+    if (!b) return;
+    const food = cat.porId.get(b.dataset.id);
+    if (!food) return;
+    if (q.value.trim()) lembrarEscolha(q.value, food.id);
+    abrir(food);
+  };
+
+  pesquisar();
+  atualizarAbas();
+  atualizarTopoELote();
+
+  if (params.get('q')) {
     history.replaceState(null, '', '#adicionar');
     q.value = params.get('q'); pesquisar();
   }
-  if (params.get('falar')) {                               // "+" › Falar, atalhos e rotinas do Android
+  if (params.get('falar')) {
     history.replaceState(null, '', '#adicionar');
     folhaFrase({ ditarJa: true, refId: estado.refeicaoAlvo, aoLancar: () => { location.hash = '#diario'; } });
   }
-  if (params.get('restaurante')) {                         // "+" › Restaurante
+  if (params.get('restaurante')) {
     history.replaceState(null, '', '#adicionar');
     import('./restaurante.js').then((m) => m.folhaRestaurante({ refId: estado.refeicaoAlvo, aoLancar: () => { location.hash = '#diario'; } }));
   }
   if (params.get('foto')) {
-    history.replaceState(null, '', '#adicionar');           // atalho do ícone: abre a foto do prato direto
+    history.replaceState(null, '', '#adicionar');
     folhaFotoIA({ refId: estado.refeicaoAlvo, aoLancar: () => { location.hash = '#diario'; } });
   }
   if (params.get('rotulo')) {
-    history.replaceState(null, '', '#adicionar');           // "+" › Ler rótulo
+    history.replaceState(null, '', '#adicionar');
     folhaRotulo({ aoSalvar: async (f) => { await recarregar(); abrir(f); } });
   }
   if (params.get('scan')) {
-    history.replaceState(null, '', '#adicionar');           // atalho do ícone: abre o leitor direto
+    history.replaceState(null, '', '#adicionar');
     abrirScanner({ aoAlimento: async (f) => { await recarregar(); abrir(f); } });
   }
 
@@ -219,100 +534,7 @@ export async function render(tela) {
     });
     obsMais.observe(sentinela);
   }
-
-  const recarregar = async () => { cat = await catalogo(); pesquisar(); };
-  tela.onclick = (e) => {
-    const ab = e.target.closest('[data-aba]');
-    if (ab) { estado.abaAdicionar = ab.dataset.aba; q.value = ''; return pesquisar(); }
-    if (e.target.closest('[data-foto-ia]')) return folhaFotoIA({ refId: estado.refeicaoAlvo, aoLancar: () => { location.hash = '#diario'; } });
-    if (e.target.closest('[data-cardapio-ia]')) return folhaCardapioIA({ refId: estado.refeicaoAlvo, aoLancar: () => { location.hash = '#diario'; } });
-    if (e.target.closest('[data-texto-ia]')) return folhaFrase({ refId: estado.refeicaoAlvo, aoLancar: () => { location.hash = '#diario'; } });
-    if (e.target.closest('[data-frase]')) return folhaFrase({ texto: q.value, refId: estado.refeicaoAlvo, aoLancar: () => { location.hash = '#diario'; } });
-    if (e.target.closest('[data-cesta-iniciar]')) return alternarSelecao(true);
-    if (e.target.closest('[data-cesta-sair]')) return alternarSelecao(false);
-    if (e.target.closest('[data-cesta-ok]')) {
-      if (!cesta.size) return aviso('Marque ao menos um alimento.');
-      const foods = [...cesta.values()];
-      alternarSelecao(false);
-      return folhaCesta(foods, { refId: estado.refeicaoAlvo, aoLancar: () => { location.hash = '#diario'; } });
-    }
-    if (e.target.closest('[data-salvas]')) return folhaSalvas({ refId: estado.refeicaoAlvo, aoLancar: () => { location.hash = '#diario'; } });
-    if (e.target.closest('[data-rotulo]')) return folhaRotulo({ aoSalvar: async (f) => { await recarregar(); abrir(f); } });
-    if (e.target.closest('[data-novo-alim]')) return folhaAlimento(null, { aoSalvar: recarregar });
-    const rp = e.target.closest('[data-rapido]');
-    if (rp) {
-      const food = cat.porId.get(rp.dataset.rapido), u = estado.config.ultimaQtd[food.id];
-      return lancar(food, { g: u.g, porcao: u.porcao, refId: estado.refeicaoAlvo });
-    }
-    if (e.target.closest('[data-scan]')) return abrirScanner({ aoAlimento: async (f) => { await recarregar(); abrir(f); } });
-    if (e.target.closest('[data-off-buscar]')) return buscarOFF();
-    const o = e.target.closest('[data-off]');
-    if (o) {
-      return folhaAlimento(null, {
-        prefill: offRes[Number(o.dataset.off)], titulo: 'Revisar e salvar',
-        nota: 'Dados do Open Food Facts (colaborativo): confira com o rótulo. Ao salvar, fica em Meus alimentos e funciona offline.',
-        aoSalvar: async (f) => { await recarregar(); abrir(f); },
-      });
-    }
-    const b = e.target.closest('[data-id]');
-    if (!b) return;
-    if (segurou) { segurou = false; return; }
-    const food = cat.porId.get(b.dataset.id);
-    if (modoSel) {
-      if (cesta.has(food.id)) cesta.delete(food.id); else cesta.set(food.id, food);
-      vibrar(8);
-      return redesenharLinhas();
-    }
-    // escolher um resultado ensina a busca ("arroz" → o arroz que você come: cozido, tipo 1…)
-    if (q.value.trim()) lembrarEscolha(q.value, food.id);
-    abrir(food);
-  };
-
-  // ---------- Cesta: segurar um resultado (ou "Vários de uma vez") marca vários ----------
-  let segurou = false, tSeg = null, xy = null;
-  function redesenharLinhas() {
-    res.innerHTML = lista.slice(0, mostrados).map(linhaAlimento).join('');
-    desenharSugestoes(!!q.value.trim());
-    const barra = $('.cesta-barra', tela);
-    barra.hidden = !modoSel;
-    $('#cesta-n', tela).textContent = `${cesta.size} selecionado(s)`;
-    $('[data-cesta-ok]', tela).textContent = cesta.size ? `Lançar ${cesta.size}` : 'Lançar';
-  }
-  function alternarSelecao(on) { modoSel = on; if (!on) cesta.clear(); redesenharLinhas(); }
-  // propriedades on* (não addEventListener): navegar() as zera ao trocar de tela
-  tela.onpointerdown = (e) => {
-    const b = e.target.closest('[data-id]');
-    if (!b || modoSel) return;
-    xy = [e.clientX, e.clientY];
-    tSeg = setTimeout(() => { segurou = true; vibrar(15); const f = cat.porId.get(b.dataset.id); cesta.set(f.id, f); alternarSelecao(true); }, 500);
-  };
-  tela.onpointermove = (e) => { if (tSeg && xy && Math.hypot(e.clientX - xy[0], e.clientY - xy[1]) > 10) { clearTimeout(tSeg); tSeg = null; } };
-  tela.onpointerup = tela.onpointercancel = () => { clearTimeout(tSeg); tSeg = null; };
-  tela.oncontextmenu = (e) => { if (e.target.closest('[data-id]')) e.preventDefault(); };
-
-  function abrir(food) {
-    folhaQuantidade(food, {
-      refId: estado.refeicaoAlvo,
-      aoMudarCatalogo: recarregar,
-      aoConfirmar: (q) => lancar(food, q),
-    });
-  }
-
-  async function lancar(food, { g, porcao, refId, planejado }) {
-    const ref = refs.find((r) => r.id === refId);
-    const item = criarItem(food, g, porcao);
-    if (planejado) item.planejado = true;
-    const antes = await lerDia(estado.dataAtual);
-    await gravarDia(adicionarItem(antes, refId, ref.nome, item));
-    estado.refeicaoAlvo = refId;
-    $('#ref-alvo').value = refId;
-    registrarRecente(food.id);
-    vibrar(12);
-    aviso(`${food.nome} (${fmtKcal(item.n.kcal)} kcal) → ${ref.nome}${planejado ? ' (planejado)' : ''}`, { acao: async () => { await gravarDia(antes); aviso('Desfeito'); } });
-    if (!q.value.trim() && estado.abaAdicionar === 'recentes') pesquisar();
-  }
 }
 
 const rotuloQtd = (u) => (u.porcao?.ml ? `${fmtNum(Math.round(u.porcao.qtd))} mL`
   : u.porcao && u.porcao.nome !== 'grama' ? `${fmtNum(u.porcao.qtd)} × ${u.porcao.nome}` : `${fmtNum(Math.round(u.g))} g`);
-

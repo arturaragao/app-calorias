@@ -1706,7 +1706,7 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
       throw new Error('graficoExercicioSVG sem pontos/tooltip interativos');
     }
     const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-    if (!sw.includes("const VERSAO = 'v45'")) throw new Error('sw.js não está em v45');
+    if (!sw.includes("const VERSAO = 'v46'")) throw new Error('sw.js não está em v46');
     if (/caches\.open\([^)]*midia/.test(sw) || sw.includes("resp.type === 'opaque'")) {
       throw new Error('sw.js ainda faz cache opaco pesado!');
     }
@@ -1938,6 +1938,129 @@ await Promise.all(pendentes);
   for (const [nome, fn] of pend) {
     try { await fn(); ok++; } catch (e) { falhas.push(`sync: ${nome}: ${e.message}`); }
   }
+}
+// ---------- v46: gráficos, lote, sugestões por horário e check-in semanal ----------
+{
+  const PR = await import('../js/progress.js');
+  const DR = await import('../js/diary.js');
+  const CK = await import('../js/checkin.js');
+
+  t('v46: interpolarLinear e tendenciaPeso preenchem dias sem pesagem', () => {
+    const interp = PR.interpolarLinear([
+      { data: '2026-12-01', y: 80 },
+      { data: '2026-12-03', y: 78 },
+    ]);
+    eq(interp.length, 3);
+    eq(interp[0].real, true);
+    eq(interp[1].data, '2026-12-02');
+    eq(interp[1].real, false);
+    eq(interp[1].y, 79);
+    eq(interp[2].real, true);
+
+    const tend = PR.tendenciaPeso([
+      { data: '2026-12-01', kg: 80 },
+      { data: '2026-12-04', kg: 77 },
+    ]);
+    eq(tend.length, 4);
+    eq(tend[0].real, true);
+    eq(tend[1].real, false);
+    eq(tend[2].real, false);
+    eq(tend[3].real, true);
+    if (!(tend[3].y < tend[0].y)) throw new Error('tendência deveria cair');
+  });
+
+  t('v46: mudancasJanela calcula 3, 7 e 14 dias', () => {
+    const serie = [];
+    for (let i = 0; i <= 20; i++) {
+      const d = String(i + 1).padStart(2, '0');
+      serie.push({ data: `2026-12-${d}`, y: 80 - i * 0.1 });
+    }
+    const m = PR.mudancasJanela(serie, [3, 7, 14], '2026-12-21');
+    eq(m.length, 3);
+    if (Math.abs(m[0].delta - (-0.3)) > 0.01) throw new Error('delta 3d inválido: ' + m[0].delta);
+    if (Math.abs(m[1].delta - (-0.7)) > 0.01) throw new Error('delta 7d inválido: ' + m[1].delta);
+    if (Math.abs(m[2].delta - (-1.4)) > 0.01) throw new Error('delta 14d inválido: ' + m[2].delta);
+    eq(m[0].pontos.length, 4);
+    eq(m[1].pontos.length, 8);
+    eq(m[2].pontos.length, 15);
+  });
+
+  t('v46: sugestoesPorHorario respeita janela ±1h, virada 23h–01h e últimos 30 dias', () => {
+    const ts = (data, h) => new Date(`${data}T${String(h).padStart(2, '0')}:15:00`).getTime();
+    const diarios = [
+      { data: '2026-12-19', refeicoes: { cafe: [
+        { foodId: 'ovo', ts: ts('2026-12-19', 9) },
+        { foodId: 'ovo', ts: ts('2026-12-19', 10) },
+        { foodId: 'banana', ts: ts('2026-12-19', 11) },
+        { foodId: 'arroz', ts: ts('2026-12-19', 13) }, // fora da janela de 10h
+        { foodId: 'cha', ts: ts('2026-12-19', 23) },
+      ] } },
+      { data: '2026-12-18', refeicoes: { cafe: [
+        { foodId: 'ovo', ts: ts('2026-12-18', 10) },
+        { foodId: 'leite', ts: ts('2026-12-18', 0) },
+        { foodId: 'cafe', ts: ts('2026-12-18', 1) },
+        { foodId: 'plan', planejado: true, ts: ts('2026-12-18', 10) },
+      ] } },
+      { data: '2026-10-01', refeicoes: { cafe: [ // fora dos 30 dias
+        { foodId: 'antigo', ts: ts('2026-10-01', 10) },
+      ] } },
+    ];
+    const r10 = DR.sugestoesPorHorario(diarios, 10, { janelaH: 1, diasMax: 30, hoje: '2026-12-20' });
+    eq(r10[0].foodId, 'ovo');
+    eq(r10[0].vezes, 3);
+    eq(r10.some((x) => x.foodId === 'banana'), true);
+    eq(r10.some((x) => x.foodId === 'arroz'), false);
+    eq(r10.some((x) => x.foodId === 'plan'), false);
+    eq(r10.some((x) => x.foodId === 'antigo'), false);
+
+    const r0 = DR.sugestoesPorHorario(diarios, 0, { janelaH: 1, diasMax: 30, hoje: '2026-12-20' });
+    eq(r0.some((x) => x.foodId === 'cha'), true);
+    eq(r0.some((x) => x.foodId === 'leite'), true);
+    eq(r0.some((x) => x.foodId === 'cafe'), true);
+  });
+
+  t('v46: resumoLote e aplicarLoteNoDia somam e gravam todos de uma vez', () => {
+    const f1 = { id: 'f1', nome: 'Whey', kcal: 400, prot: 80, carb: 10, gord: 4 };
+    const f2 = { id: 'f2', nome: 'Banana', kcal: 100, prot: 1, carb: 25, gord: 0 };
+    const r = DR.resumoLote([{ food: f1, g: 30, porcao: null }, { food: f2, g: 90, porcao: null }]);
+    eq(r.count, 2);
+    eq(Math.round(r.kcal), 210);
+    eq(Math.round(r.prot * 10) / 10, 24.9);
+    const d0 = DR.diaVazio('2026-12-20');
+    const d1 = DR.aplicarLoteNoDia(d0, 'lanche', 'Lanche', r.itens);
+    eq(d0.refeicoes.lanche, undefined);
+    eq(d1.refeicoes.lanche.length, 2);
+    eq(d1.nomes.lanche, 'Lanche');
+  });
+
+  t('v46: checkinDisponivel respeita dia configurado e semana resolvida', () => {
+    const ck = { semana: '2026-12-14', tdee: 2500 };
+    // 2026-12-14 = segunda (0), 2026-12-16 = quarta (2)
+    eq(CK.checkinDisponivel({ checkin: ck, feitos: [], hoje: '2026-12-14', diaConfig: 0 }), true);
+    eq(CK.checkinDisponivel({ checkin: ck, feitos: [], hoje: '2026-12-14', diaConfig: 2 }), false);
+    eq(CK.checkinDisponivel({ checkin: ck, feitos: [], hoje: '2026-12-16', diaConfig: 2 }), true);
+    eq(CK.checkinDisponivel({ checkin: ck, feitos: [{ semana: '2026-12-14' }], hoje: '2026-12-16', diaConfig: 0 }), false);
+    eq(CK.checkinDisponivel({ checkin: null, feitos: [], hoje: '2026-12-16', diaConfig: 0 }), false);
+  });
+
+  t('v46: serieGastoDiario gera faixa de variação ao redor do TDEE', () => {
+    const pesos = [];
+    const dias = [];
+    for (let i = 0; i < 32; i++) {
+      const dt = new Date('2026-11-19T12:00');
+      dt.setDate(dt.getDate() + i);
+      const ch = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+      pesos.push({ data: ch, kg: 80 - i * 0.05 });
+      dias.push({ data: ch, tot: { kcal: 2100 + (i % 3) * 100 } });
+    }
+    const tend = PR.tendenciaPeso(pesos);
+    const serie = PR.serieGastoDiario(dias, tend, '2026-12-20', { maxDias: 60, janela: 28 });
+    if (!serie.length) throw new Error('serieGastoDiario vazia');
+    const ult = serie.at(-1);
+    if (!(ult.low < ult.y && ult.y < ult.high && ult.spread >= 35)) {
+      throw new Error('faixa inválida: ' + JSON.stringify(ult));
+    }
+  });
 }
 
 // ---------- Resultado ----------

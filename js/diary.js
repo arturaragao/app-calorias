@@ -244,3 +244,76 @@ export function datasNoIntervalo(ini, fim, dias = [0, 1, 2, 3, 4, 5, 6]) {
   }
   return out;
 }
+
+// ---------- Sugestões por horário e registro em lote (v46) ----------
+
+/** Distância circular em horas (0–12) entre duas horas do dia (0–23). */
+const distHora = (a, b) => {
+  const d = Math.abs(a - b) % 24;
+  return Math.min(d, 24 - d);
+};
+
+/**
+ * Ranking dos alimentos mais registrados na janela de ±janelaH horas ao redor de `horaAtual`
+ * nos últimos `diasMax` dias. Usa o horário local do lançamento (item.ts); ignora planejados.
+ * Devolve [{ foodId, vezes, ultimoTs }].
+ */
+export function sugestoesPorHorario(diarios, horaAtual = new Date().getHours(), { janelaH = 1, diasMax = 30, hoje = null, limite = 6 } = {}) {
+  if (!Array.isArray(diarios) || !diarios.length) return [];
+  const hRef = ((Number(horaAtual) % 24) + 24) % 24;
+  let dataMin = null;
+  if (hoje) {
+    const dt = new Date(hoje + 'T12:00');
+    dt.setDate(dt.getDate() - diasMax);
+    dataMin = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  }
+  const mapa = new Map();
+  for (const d of diarios) {
+    if (!d?.refeicoes) continue;
+    if (dataMin && d.data && d.data < dataMin) continue;
+    if (hoje && d.data && d.data > hoje) continue;
+    for (const itens of Object.values(d.refeicoes)) {
+      for (const it of itens) {
+        if (!it?.foodId || it.planejado || !it.ts) continue;
+        const hItem = new Date(it.ts).getHours();
+        if (distHora(hItem, hRef) > janelaH) continue;
+        const reg = mapa.get(it.foodId) || { foodId: it.foodId, vezes: 0, ultimoTs: 0 };
+        reg.vezes++;
+        if (it.ts > reg.ultimoTs) reg.ultimoTs = it.ts;
+        mapa.set(it.foodId, reg);
+      }
+    }
+  }
+  return [...mapa.values()]
+    .sort((a, b) => b.vezes - a.vezes || b.ultimoTs - a.ultimoTs)
+    .slice(0, limite);
+}
+
+/**
+ * Soma nutrientes da seleção em lote e gera os itens prontos para gravar.
+ * selecao: Iterable/Array de { food, g, porcao? }.
+ */
+export function resumoLote(selecao) {
+  const arr = [...(selecao || [])];
+  const itens = [];
+  let kcal = 0, prot = 0, carb = 0, gord = 0;
+  for (const e of arr) {
+    if (!e?.food) continue;
+    const item = criarItem(e.food, e.g ?? 100, e.porcao ?? null);
+    itens.push(item);
+    kcal += item.n.kcal || 0;
+    prot += item.n.prot || 0;
+    carb += item.n.carb || 0;
+    gord += item.n.gord || 0;
+  }
+  return { count: itens.length, kcal, prot, carb, gord, itens };
+}
+
+/** Grava todos os itens do lote de uma vez na refeição alvo (puro: devolve novo dia). */
+export function aplicarLoteNoDia(dia, refId, refNome, itens) {
+  const d = structuredClone(dia);
+  if (!itens?.length) return d;
+  (d.refeicoes[refId] ||= []).push(...itens);
+  d.nomes[refId] = refNome;
+  return d;
+}

@@ -52,6 +52,12 @@ export async function render(tela) {
     <div class="card config-lista" style="padding:4px 16px">
       ${item('#perfil', I.perfil, 'Perfil', `${p.sexo === 'F' ? 'Mulher' : 'Homem'} · ${fmtNum(p.peso)} kg · ${fmtNum(p.altura)} cm`)}
       ${item('#metas', I.metas, 'Metas de dieta', `${fmtKcal(estado.metas.base.kcal)} kcal · ${estado.metas.modo === 'semana' ? 'por dia da semana' : 'todos os dias iguais'}`)}
+      <div class="linha-chave" style="padding:10px 0;border-top:1px solid var(--borda)">
+        <span>Dia do check-in semanal<small>Mostra o cartão no Diário a partir desse dia</small></span>
+        <select name="ck-dia" style="width:auto;min-height:44px">
+          ${[['0', 'Segunda'], ['1', 'Terça'], ['2', 'Quarta'], ['3', 'Quinta'], ['4', 'Sexta'], ['5', 'Sábado'], ['6', 'Domingo']].map(([v, r]) => `<option value="${v}" ${String(estado.config.checkinDia ?? 0) === v ? 'selected' : ''}>${r}</option>`).join('')}
+        </select>
+      </div>
     </div>
     <p class="secao">Treino</p>
     <div class="card" id="cfg-treino">
@@ -268,6 +274,12 @@ export async function render(tela) {
       estado.config.treino = { ...(estado.config.treino || {}), barraKg: kg };
       salvarConfig();
       aviso(`Barra: ${fmtNum(kg)} kg`);
+      return;
+    }
+    if (e.target.name === 'ck-dia') {
+      estado.config.checkinDia = Number(e.target.value) || 0;
+      salvarConfig();
+      aviso('Dia do check-in atualizado');
       return;
     }
     if (e.target.name === 'tr-preset-vol') {
