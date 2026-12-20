@@ -2063,6 +2063,137 @@ await Promise.all(pendentes);
   });
 }
 
+// ---------- v47: Ler rótulo (até 3 fotos), validação estrita, separação impresso × estimado e rascunho kv ----------
+{
+  const IA = await import('../js/ia.js');
+  const DR = await import('../js/diary.js');
+  const MC = await import('../js/micros.js');
+
+  t('v47: normalizarRotuloMulti rejeita números absurdos e preserva válidos', () => {
+    const r = IA.normalizarRotuloMulti(JSON.stringify({
+      nome: 'Presunto cozido',
+      marca: 'Exemplo',
+      porcao_g: 40,
+      porcao_desc: '2 fatias',
+      por_100g: { kcal: 5000, prot: 18, carb: -5, gord: 150, fibra: 0, sodio_mg: 980, gord_trans_g: 0.4 },
+      ingredientes: ['Carne suína', 'água', 'sal', 'nitrito de sódio (INS 250)', 'xarope de glicose', 'corante carmim'],
+      aditivos: [{ nome: 'Nitrito de sódio', codigo: 'INS 250' }],
+      nova: { grupo: 4, motivo: 'Embutido com aditivos industriais.' },
+      avaliacao: 'Consumo eventual; embutido com sódio alto e nitrito.',
+      micros_estimados: { ferro_mg: 1.2, calcio_mg: 99999, zinco_mg: -2, potassio_mg: 220 },
+    }));
+    eq(r.food.kcal, null);
+    eq(r.food.prot, 18);
+    eq(r.food.carb, null);
+    eq(r.food.gord, null);
+    eq(r.food.sodio_mg, 980);
+    eq(r.food.nova.grupo, 4);
+    eq(r.food.fonte, 'rotulo');
+    eq(r.descartados.includes('kcal'), true);
+    eq(r.descartados.includes('carb'), true);
+    eq(r.descartados.includes('gord'), true);
+    eq(r.descartados.includes('micro_calcio_mg'), true);
+    eq(r.descartados.includes('micro_zinco_mg'), true);
+    // Alertas baseados em evidência garantidos
+    const tits = r.alertas.map((a) => a.titulo.toLowerCase()).join(' | ');
+    if (!tits.includes('sódio')) throw new Error('faltou alerta de sódio: ' + tits);
+    if (!tits.includes('nitrito')) throw new Error('faltou alerta de nitrito: ' + tits);
+    if (!tits.includes('trans')) throw new Error('faltou alerta de gordura trans: ' + tits);
+    if (!tits.includes('açúcar') && !tits.includes('xarope')) throw new Error('faltou alerta de açúcar/xarope: ' + tits);
+    const corante = r.alertas.find((a) => /corante/i.test(a.titulo));
+    if (!corante || corante.evidencia !== 'fraca') throw new Error('alerta de corante deveria ter evidência fraca');
+    // Separação: microsEstimados separados e sem absurdos
+    eq(r.food.mic, undefined);
+    aprox(r.microsEstimados.ferro_mg, 1.2);
+    aprox(r.microsEstimados.potassio_mg, 220);
+    eq(r.microsEstimados.calcio_mg, undefined);
+    eq(r.microsEstimados.zinco_mg, undefined);
+  });
+
+  t('v47: normalizarRotuloMulti converte porção quando por_100g está vazio', () => {
+    const r = IA.normalizarRotuloMulti({
+      nome: 'Whey',
+      porcao_g: 30,
+      porcao_desc: '1 scoop',
+      base: 'porcao',
+      por_100g: {},
+      kcal: 120,
+      prot: 24,
+      carb: 3,
+      gord: 1.5,
+      sodio_mg: 60,
+    });
+    aprox(r.food.kcal, 400);
+    aprox(r.food.prot, 80);
+    eq(r.food.porcoes[0].g, 30);
+    eq(r.food.microsEstimados, null);
+  });
+
+  t('v47: separação dado impresso × estimado em criarItem e somarMicros', () => {
+    const impresso = { id: 't1', nome: 'Arroz', kcal: 128, prot: 2.5, carb: 28, gord: 0.2, fibra: 1.6, sodio_mg: 1, mic: { ferro_mg: 0.5, calcio_mg: 4 } };
+    const rotulo = {
+      id: 'c-rot', nome: 'Queijo rótulo', kcal: 300, prot: 20, carb: 2, gord: 24, fibra: 0, sodio_mg: 500,
+      mic: { calcio_mg: 600 },
+      microsEstimados: { calcio_mg: 999, ferro_mg: 0.8, potassio_mg: 90 },
+    };
+    const i1 = DR.criarItem(impresso, 100);
+    const i2 = DR.criarItem(rotulo, 100);
+    eq(i1.por100.micEstimado, undefined);
+    eq(i2.por100.mic.calcio_mg, 600);
+    eq(i2.por100.micEstimado.potassio_mg, 90);
+
+    const soImpresso = MC.somarMicros([i1]);
+    eq(soImpresso.temEstimativa, false);
+    aprox(soImpresso.tot.ferro_mg, 0.5);
+
+    const misto = MC.somarMicros([i1, i2]);
+    eq(misto.temEstimativa, true);
+    // cálcio do rótulo usa o impresso (600), nunca o estimado (999)
+    aprox(misto.tot.calcio_mg, 604);
+    eq(misto.estimados.calcio_mg, 0);
+    // ferro e potássio usam estimativa só onde falta dado impresso
+    aprox(misto.tot.ferro_mg, 1.3);
+    aprox(misto.estimados.ferro_mg, 0.8);
+    aprox(misto.tot.potassio_mg, 90);
+    aprox(misto.estimados.potassio_mg, 90);
+
+    const dist = MC.microsMaisDistantes([i1, i2], 'M', 30, 5);
+    eq(dist[0].temEstimativa, true);
+  });
+
+  t('v47: rascunho de rótulo salva, restaura e limpa em kv', async () => {
+    const mapa = new Map();
+    const store = {
+      get: async (s, k) => mapa.get(`${s}:${k}`),
+      put: async (s, k, v) => { mapa.set(`${s}:${k}`, structuredClone(v)); },
+      del: async (s, k) => { mapa.delete(`${s}:${k}`); },
+    };
+    eq(await IA.lerRascunhoRotulo(store), null);
+    eq(IA.rascunhoTemConteudo({ fotos: {}, campos: {} }), false);
+
+    const salvo = await IA.salvarRascunhoRotulo(store, {
+      etapa: 'revisao',
+      codigo: '7891000100103',
+      fotos: { tabela: 'data:image/jpeg;base64,AAA', frente: 'data:image/jpeg;base64,BBB', ingredientes: null },
+      campos: { nome: 'Iogurte natural', kcal: '61' },
+      resultado: { nova: { grupo: 1, motivo: 'Sem aditivos.' } },
+    });
+    eq(salvo.etapa, 'revisao');
+    eq(mapa.has(`kv:${IA.CHAVE_RASCUNHO_ROTULO}`), true);
+
+    const lido = await IA.lerRascunhoRotulo(store);
+    eq(lido.campos.nome, 'Iogurte natural');
+    eq(lido.fotos.tabela, 'data:image/jpeg;base64,AAA');
+    eq(lido.fotos.frente, 'data:image/jpeg;base64,BBB');
+    eq(lido.fotos.ingredientes, null);
+    eq(lido.resultado.nova.grupo, 1);
+    eq(IA.rascunhoTemConteudo(lido), true);
+
+    await IA.limparRascunhoRotulo(store);
+    eq(await IA.lerRascunhoRotulo(store), null);
+  });
+}
+
 // ---------- Resultado ----------
 await Promise.all(pendentes);
 console.log(`\n${ok} aprovados, ${falhas.length} reprovados`);

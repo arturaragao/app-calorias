@@ -50,7 +50,11 @@ export function criarItem(food, gramas, porcao = null) {
   return {
     id: uid(), ts: Date.now(), foodId: food.id, nome: food.nome, fonte: food.fonte || '',
     g: gramas, porcao, n, falta,
-    por100: { ...Object.fromEntries(NUTRIENTES.map((k) => [k, food[k] ?? null])), ...(food.mic ? { mic: food.mic } : {}) },
+    por100: {
+      ...Object.fromEntries(NUTRIENTES.map((k) => [k, food[k] ?? null])),
+      ...(food.mic ? { mic: food.mic } : {}),
+      ...(food.microsEstimados && Object.keys(food.microsEstimados).length ? { micEstimado: food.microsEstimados } : {}),
+    },
   };
 }
 

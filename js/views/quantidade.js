@@ -10,6 +10,7 @@ import { metaDoDia } from '../goals.js';
 import { abrirFolha, fecharFolha, esc, aviso, vibrar } from '../ui.js';
 import { ehFavorito, alternarFavorito, catalogo } from '../custom.js';
 import { folhaAlimento } from './alimento-form.js';
+import { seloNovaHtml, badgeAlertasHtml, blocoRotuloHtml } from './foto-ia.js';
 import { avaliarSuspeito } from '../inteligencia.js';
 import { contextoSuspeito } from './sugestao.js';
 import { chaveData, fmtKcal, fmtMacro, fmtNum, fmtG, lerNumero } from '../utils.js';
@@ -50,16 +51,22 @@ export async function folhaQuantidade(food, opcoes) {
   const futuro = data > chaveData();
   const iSel = Math.max(0, porcaoIni ? lista.findIndex((p) => p.nome === porcaoIni.nome) : 0);
   const antes = await restanteAntes(data, opcoes.descontar).catch(() => null);
+  const detRotulo = blocoRotuloHtml(food);
+  const selosRot = `${seloNovaHtml(food.nova, { compacto: true })}${badgeAlertasHtml(food.alertas)}`;
 
   const painel = abrirFolha(opcoes.titulo || food.nome, `
     <div class="qtd-topo">
-      <p class="mudo" style="margin:0;flex:1;min-width:0;font-size:var(--fs-12);line-height:1.25">${opcoes.titulo ? esc(food.nome) + ' · ' : ''}${esc(rotuloFonte(food))} · ${fmtKcal(food.kcal)} kcal/100g</p>
+      <p class="mudo" style="margin:0;flex:1;min-width:0;font-size:var(--fs-12);line-height:1.25">${opcoes.titulo ? esc(food.nome) + ' · ' : ''}${esc(rotuloFonte(food))}${food.marca ? ` · ${esc(food.marca)}` : ''} · ${fmtKcal(food.kcal)} kcal/100g</p>
       ${opcoes.semAcoes ? '' : `<div class="qtd-topo-acoes">
         <button type="button" class="btn peq" data-fav aria-pressed="${ehFavorito(food.id)}" aria-label="Favoritar">${ehFavorito(food.id) ? ic('star', 'cheio') : ic('star')}</button>
         ${String(food.id).startsWith('c-') ? '<button type="button" class="btn peq" data-editar-alim aria-label="Editar alimento">' + ic('notebook-pen', 'p') + '</button>'
           : String(food.id).startsWith('r-') ? '<button type="button" class="btn peq" data-editar-rec aria-label="Editar receita">' + ic('notebook-pen', 'p') + '</button>'
           : '<button type="button" class="btn peq" data-duplicar aria-label="Duplicar e editar">' + ic('copy', 'p') + '</button>'}</div>`}
     </div>
+    ${selosRot || detRotulo ? `<div class="qtd-rot-wrap">
+      ${selosRot ? `<div class="qtd-selos">${selosRot}</div>` : ''}
+      ${detRotulo ? `<details class="rot-detalhe"><summary>Qualidade, ingredientes e alertas</summary>${detRotulo}</details>` : ''}
+    </div>` : ''}
     ${falta.includes('kcal') ? `<div class="nota alerta" style="margin:4px 0"><p style="margin:0 0 6px"><b>Sem dados na ${esc(food.fonte || 'fonte')}</b>: use o rótulo ou busque no Open Food Facts.</p>
       <button type="button" class="btn peq" data-criar-rotulo>Criar pelo rótulo</button></div>`
       : falta.length ? '<p class="nota alerta" style="margin:4px 0;padding:6px 10px;font-size:var(--fs-12)">Alguns nutrientes não constam na fonte (contam como 0).</p>' : ''}
