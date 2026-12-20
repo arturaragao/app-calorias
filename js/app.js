@@ -2,7 +2,7 @@
 
 import { iniciarDB, db, db as bancoDados } from './db.js';
 import { estado, carregarEstado } from './state.js';
-import { $, $$, aviso, abrirFolha, fecharFolha, esqueleto, esc } from './ui.js';
+import { $, $$, aviso, abrirFolha, fecharFolha, esqueleto, esc, rascunhoPendente, reabrirPendente } from './ui.js';
 import { chaveData } from './utils.js';
 import { clientId, agendarPush, puxarSeMaisNovo, tokenValido, estadoDrive, backupDevido, obterToken, enviarBackup, baixarBackup } from './drive.js';
 import { montarBackup, importar, mesclarBackup } from './backup.js';
@@ -454,11 +454,24 @@ async function aplicarFixDuracao20261219() {
   } catch (e) { console.warn('fix-duracao-2026-12-19', e); }
 }
 
+// v48: se o app recarregou com uma folha aberta (quantidade, ler rótulo), carrega a tela dona dela e reabre com o rascunho.
+const DONOS_FOLHA = { 'folha-rotulo': () => import('./views/foto-ia.js'), 'folha-quantidade': () => import('./views/quantidade.js') };
+async function reabrirFolhaAposRecarga() {
+  try {
+    const p = await rascunhoPendente();
+    const dono = p?.id && Object.entries(DONOS_FOLHA).find(([pref]) => String(p.id).startsWith(pref));
+    if (!dono) return;
+    await dono[1]();
+    await reabrirPendente();
+  } catch (e) { console.warn('reabrir folha', e); }
+}
+
 async function iniciarAppPosAuth() {
   window.removeEventListener('hashchange', navegar);
   window.addEventListener('hashchange', navegar);
   await aplicarFixDuracao20261219();
   await navegar();
+  reabrirFolhaAposRecarga();
   registrarSW();
   atualizarIndicadorSync();
   atualizarIndicadorTreino();
