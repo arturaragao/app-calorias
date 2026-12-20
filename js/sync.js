@@ -6,6 +6,7 @@
 // com o servidor (envio agrupado, retentativa crescente) e traz as mudanças dos outros aparelhos (puxar por seq).
 
 import { STORES, sincronizavel } from './db.js';
+import { mesclavel, mesclarValores } from './mesclar.js';
 
 const LOTE = 400;                 // mudanças por envio
 const ESPERA_ENVIO = 400;         // agrupa gravações seguidas
@@ -144,6 +145,15 @@ export function criarSync({
     const mudouFila = async () => (await cru.get('outbox', k))?.ts !== ent?.ts;
     if (ent) {
       if (mesmo) { if (await mudouFila()) return false; await cru.del('outbox', k); return false; }   // já está igual no servidor
+      if (mesclavel(m.store) && !m.excluido && atual !== undefined) {
+        // dia do diário editado nos dois lados: mescla por id (nada se perde, item apagado não volta) e sobe o resultado
+        const mescl = localVence(ent.ts, aparelho, m.ts, m.aparelho) ? mesclarValores(atual, m.valor) : mesclarValores(m.valor, atual);
+        if (await mudouFila()) return false;
+        if (igual(mescl, atual)) return false;            // o remoto não trouxe nada novo: o local segue para subir
+        await cru.put(m.store, m.chave, mescl);
+        await cru.put('outbox', k, { store: ent.store, chave: ent.chave, ts: agora(), excluido: false });   // sem snap: o valor mesclado sobe
+        return true;
+      }
       if (localVence(ent.ts, aparelho, m.ts, m.aparelho)) return false;               // local mais novo: ele vai subir
       if (await mudouFila()) return false;
       // remoto mais novo: guarda a versão local na própria entrada para ela ir ao histórico do servidor (nada se perde)

@@ -1,5 +1,5 @@
 // sw.js — cache versionado leve (offline). Ao mudar arquivos, incremente VERSAO.
-const VERSAO = 'v46';   // manter igual a js/versao.js
+const VERSAO = 'v47';   // manter igual a js/versao.js
 const CACHE = `calorias-${VERSAO}`;
 const CACHE_DADOS = 'calorias-dados-v1';
 const ARQUIVOS_DADOS = new Set(['foods.json', 'porcoes.json']);
@@ -9,7 +9,7 @@ const ehArquivoDados = (u) => {
 };
 const ARQUIVOS = [
   './', 'index.html', 'css/app.css', 'css/treino.css', 'css/nutri.css', 'manifest.webmanifest', 'foods.json', 'porcoes.json',
-  'js/app.js', 'js/auth.js', 'js/worker-cli.js', 'js/db.js', 'js/diary.js', 'js/foods.js', 'js/goals.js', 'js/state.js', 'js/ui.js', 'js/utils.js',
+  'js/app.js', 'js/auth.js', 'js/worker-cli.js', 'js/db.js', 'js/diary.js', 'js/foods.js', 'js/goals.js', 'js/state.js', 'js/ui.js', 'js/rascunhos.js', 'js/utils.js',
   'js/exercicios.js', 'js/exercicios-midia.js', 'exercicios-repcount.json', 'js/treino.js', 'js/treino-pro.js', 'js/mapa-muscular.js', 'js/views/treino.js', 'js/views/corpo.js',
   'icons/corpo-anatomia.png',
   'js/nutri-plus.js', 'js/projetos.js', 'js/views/nutri.js', 'js/views/projeto-ui.js',
@@ -20,7 +20,7 @@ const ARQUIVOS = [
   'js/views/onboarding.js', 'js/views/config.js', 'js/views/progresso.js',
   'js/progress.js', 'js/backup.js', 'js/versao.js',
   'js/views/alimento-form.js', 'js/views/receita.js', 'js/views/fotos.js', 'js/views/importar.js',
-  'js/ia.js', 'js/coach-memoria.js', 'js/views/especialista-ui.js', 'js/drive.js', 'js/views/foto-ia.js', 'js/views/drive-ui.js', 'js/sync.js', 'js/sync-rede.js', 'js/views/sync-ui.js',
+  'js/ia.js', 'js/coach-memoria.js', 'js/views/especialista-ui.js', 'js/drive.js', 'js/views/foto-ia.js', 'js/views/drive-ui.js', 'js/sync.js', 'js/sync-rede.js', 'js/views/sync-ui.js', 'js/mesclar.js', 'js/sync-estado.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
   'icons/atalho-adicionar.png', 'icons/atalho-codigo.png', 'icons/atalho-peso.png', 'icons/atalho-foto.png', 'icons/atalho-falar.png', 'icons/atalho-agua.png',
   'js/views/relatorio-img.js', 'js/views/salvas.js',
@@ -36,7 +36,7 @@ const ARQUIVOS = [
 const CORE_SHELL = [
   './', 'index.html', 'css/app.css', 'css/treino.css', 'css/nutri.css',
   'manifest.webmanifest', 'icons/sprite.svg', 'icons/icon-192.png', 'icons/corpo-anatomia.png',
-  'js/app.js', 'js/auth.js', 'js/db.js', 'js/state.js', 'js/ui.js',
+  'js/app.js', 'js/auth.js', 'js/db.js', 'js/state.js', 'js/ui.js', 'js/rascunhos.js',
   'js/utils.js', 'js/versao.js', 'js/cores.js', 'js/icones.js',
 ];
 
@@ -44,7 +44,7 @@ self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(CACHE)
       .then((c) => c.addAll(CORE_SHELL.map((u) => new Request(u, { cache: 'reload' }))))
-      .then(() => self.skipWaiting())
+      // sem skipWaiting aqui: o SW novo espera a página pedir ('pular-espera') para não forçar recarga
   );
 });
 

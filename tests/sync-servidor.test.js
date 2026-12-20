@@ -5,7 +5,7 @@ import {
 } from '../worker/src/sync-logica.js';
 
 // Adaptador que imita SqlStorage: exec(q, ...p) -> { toArray(), one() }
-function novoSql() {
+export function novoSql() {
   const db = new DatabaseSync(':memory:');
   const sql = {
     exec(q, ...p) {

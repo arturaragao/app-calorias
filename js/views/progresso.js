@@ -34,31 +34,57 @@ const fk = (v) => fmtKcal(v);
 export const sinal = (v, f = f1) => (v > 0 ? '+' : v < 0 ? '−' : '') + f(Math.abs(v));
 const dd5 = (c) => fmtData(c).slice(0, 5);
 
+let memo = null;   // cálculos caros da última visita (ver a assinatura em render)
+let gerDesenho = 0;
+
+/** Roda as tarefas uma por vez, cada uma no seu turno (depois da pintura), parando se a tela mudou. */
+function fatiar(vivo, tarefas) {
+  let i = 0;
+  const ceder = (f) => { try { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); f(); }; c.port2.postMessage(0); } catch { setTimeout(f, 0); } };
+  const passo = () => {
+    // várias tarefas leves cabem no mesmo turno; ao passar de ~12 ms devolve o controle ao navegador
+    const t0 = performance.now();
+    do {
+      if (!vivo() || i >= tarefas.length) return;
+      try { tarefas[i++](); } catch (e) { console.error(e); }
+    } while (performance.now() - t0 < 12);
+    ceder(passo);
+  };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(passo, 0)); else setTimeout(passo, 0);
+}
+
 export async function render(tela, opts = {}) {
   const seqNav = tela?.dataset?.navSeq || '';
   if (!opts.semTopo) topo('<h1 class="esq">Progresso</h1>');
   estado.periodoProg ||= '30';
   const hoje = chaveData();
-  const pesos = await lerPesos();
+  const [pesos, pesosBrutos, diarioLinhas, dobras, circRows] = await Promise.all([lerPesos(), db.getAll('weights'), db.getAll('diary'), lerDobras(), db.getAll('circumferences')]);
   const pesoEm = (data) => {
     let kg = estado.perfil?.peso || 0;
     for (const p of pesos) { if (p.data <= data) kg = p.kg; else break; }
     return kg;
   };
-  // dias com algum item lançado (objetos do diário guardados para a "origem das calorias")
-  const todosDiarios = (await db.getAll('diary')).map(([, d]) => d);   // uma leitura só do banco
-  const brutos = todosDiarios.filter((d) => Object.values(d.refeicoes).some((l) => l.length));
-  const dias = brutos.map((d) => ({ data: d.data, tot: totalDia(d), meta: metaDoDia(estado.metas, d.data, pesoEm(d.data), { treino: ehTreino(d) }) }))
-    .sort((a, b) => (a.data < b.data ? -1 : 1));
-  const porData = new Map(dias.map((d) => [d.data, d]));
-  const anotEm = new Map(todosDiarios.filter((d) => d.tags?.length || d.nota).map((d) => [d.data, d]));
+  // v47: cálculos caros memorizados pela "assinatura" dos dados: o espelho do banco devolve a MESMA lista até a próxima
+  // gravação, então a 2ª visita (mesmas listas, metas e dia) reaproveita séries e tendência sem recalcular.
+  const assin = JSON.stringify([estado.metas, estado.perfil?.peso ?? null, hoje]);
+  if (!(memo && memo.diario === diarioLinhas && memo.pesos === pesosBrutos && memo.assin === assin)) {
+    // dias com algum item lançado (objetos do diário guardados para a "origem das calorias")
+    const todosDiarios = diarioLinhas.map(([, d]) => d);
+    const brutos = todosDiarios.filter((d) => Object.values(d.refeicoes).some((l) => l.length));
+    const dias = brutos.map((d) => ({ data: d.data, tot: totalDia(d), meta: metaDoDia(estado.metas, d.data, pesoEm(d.data), { treino: ehTreino(d) }) }))
+      .sort((a, b) => (a.data < b.data ? -1 : 1));
+    const tend = P.tendenciaPeso(pesos);
+    memo = { diario: diarioLinhas, pesos: pesosBrutos, assin, todosDiarios, brutos, dias, tend, serieGasto: null,
+      porData: new Map(dias.map((d) => [d.data, d])),
+      anotEm: new Map(todosDiarios.filter((d) => d.tags?.length || d.nota).map((d) => [d.data, d])),
+      tendEm: new Map(tend.map((p) => [p.data, p.y])),
+      serieTendCompleta: null };
+    const pesoRealEm = new Map(pesos.map((p) => [p.data, p.kg]));
+    memo.serieTendCompleta = tend.map((p) => ({ data: p.data, tend: p.y, y: p.y, real: p.real, kg: p.real ? (pesoRealEm.get(p.data) ?? p.y) : null }));
+  }
+  const M = memo, { todosDiarios, brutos, dias, porData, anotEm, tend, tendEm, serieTendCompleta } = M;
   const rotTag = (t) => ETIQUETAS.find(([id]) => id === t)?.[1] || t;
-  const tend = P.tendenciaPeso(pesos);
-  const tendEm = new Map(tend.map((p) => [p.data, p.y]));
-  const pesoRealEm = new Map(pesos.map((p) => [p.data, p.kg]));
-  const serieTendCompleta = tend.map((p) => ({ data: p.data, tend: p.y, y: p.y, real: p.real, kg: p.real ? (pesoRealEm.get(p.data) ?? p.y) : null }));
-  const serieGasto = P.serieGastoDiario(dias, tend, hoje, { maxDias: 365, janela: 28 });
-  const [dobras, circRows] = await Promise.all([lerDobras(), db.getAll('circumferences')]);
+  let serieGasto = M.serieGasto;           // null = ainda não calculada (vem numa fatia depois da pintura)
   let baseAlim = null;
   const circ = circRows.map(([data, v]) => ({ data, valores: v.valores })).sort((a, b) => (a.data < b.data ? -1 : 1));
   const defsCirc = estado.config.circDef || CIRC_PADRAO;
@@ -115,66 +141,95 @@ export async function render(tela, opts = {}) {
       <p class="mudo" style="text-align:center">Arraste o dedo sobre os gráficos para ver os valores.</p>
       ${botaoOrganizar('progresso')}`;
     aplicarLayout(tela, 'progresso');
-    montarInteligencia(tela, { baseAlim }).catch((e) => console.warn(e));
-    if (!baseAlim) {
-      carregarBase().then((b) => {
-        if (!b || !document.body.contains(tela)) return;
-        baseAlim = b;
-        const boxM = $('#c-micros-prog', tela);
-        if (boxM) boxM.innerHTML = microsPeriodo();
-        montarInteligencia(tela, { baseAlim }).catch(() => {});
-      }).catch(() => {});
-    }
-    // Resumo compacto de treino nos últimos 7 dias (link direto para #treino)
-    db.getAll('workouts').then((ws) => {
-      const box = $('#c-treino-sem', tela);
-      if (!box) return;
-      const lista = ws.map(([, v]) => v).filter(Boolean);
-      const ha7 = Date.now() - 7 * 86400000;
-      const ses7 = lista.filter((s) => (s.fimMs || s.inicioMs || 0) >= ha7);
-      const vol7 = ses7.reduce((s, w) => s + volumeSessao(w).volumeKg, 0);
-      const cat = montarCatalogo(estado.config.treino?.exerciciosCustom || []);
-      const fad = Object.values(calcularFadigaSubmusculos(lista, Date.now(), cat));
-      const rec = fad.length ? Math.round(fad.reduce((s, x) => s + x.recuperacao, 0) / fad.length) : 100;
-      box.innerHTML = `<div class="card-tit"><h2>${ic('dumbbell', 'p')} Treino na semana</h2><a class="btn texto peq" href="#treino">Abrir Treino</a></div>
-        ${ses7.length ? `<div class="sub-num num"><span><b>${ses7.length}</b> ${ses7.length === 1 ? 'treino' : 'treinos'}</span><span><b>${fmtNum(Math.round(vol7))} kg</b> volume</span><span><b>${rec}%</b> recuperação</span></div>`
-          : '<p class="mudo" style="margin:0">Sem treinos nos últimos 7 dias. Toque em Abrir Treino para iniciar ou ver o mapa de fadiga.</p>'}`;
-    }).catch(() => {});
-
-    // peso: pontos discretos da balança + linha suave de tendência (lilás #a78bfa) com scrubbing
-    const tendP = P.noPeriodo(serieTendCompleta, n, hoje);
-    const scrubPesoEl = $('#scrub-peso', tela);
-    graficoTendenciaMacro($('#g-peso', tela), tendP, {
-      unidade: 'kg', alvo: estado.config.alvo?.peso ?? null, cor: '#a78bfa',
-      aoInspecionar: (pt) => {
-        if (!scrubPesoEl) return;
-        scrubPesoEl.textContent = pt
-          ? `${dd5(pt.data)} · ${f1(pt.tend)} kg${pt.real && pt.kg != null ? ` (bal. ${f1(pt.kg)})` : ' (interpolado)'}`
-          : 'Arraste no gráfico';
-      },
-    });
-    // gasto estimado (TDEE): linha cobre/pêssego (#e8956a) + faixa sombreada de variação/confiança
-    const gastoP = P.noPeriodo(serieGasto, n, hoje);
-    const scrubGastoEl = $('#scrub-gasto', tela);
-    if ($('#g-gasto', tela)) {
-      graficoGastoMacro($('#g-gasto', tela), gastoP, {
-        cor: '#e8956a',
-        aoInspecionar: (pt) => {
-          if (!scrubGastoEl) return;
-          scrubGastoEl.textContent = pt
-            ? `${dd5(pt.data)} · ${fk(pt.y)} (${fk(pt.low)}–${fk(pt.high)})`
-            : 'Arraste no gráfico';
-        },
-      });
-    }
-    graficoBarras($('#g-sem', tela), P.semanas(dP).map((s) => ({
-      rotulo: dd5(s.inicio), y: s.kcal, meta: s.meta,
-      dica: `Semana de ${fmtData(s.inicio)}: média ${fk(s.kcal)} kcal (meta ${fk(s.meta)}) · ${s.n} dia(s)`,
-    })), { unidade: 'kcal', cor: '#1a8cff' });
-    desenharCalendario(); desenharRelatorio(); desenharOrigem(n);
-    grafComp(n); grafCirc(n);
     ligar(n);
+    // v47: a tela já está pintada (cabeçalho, números-chave e cartões); gráficos e blocos pesados entram um por turno
+    const minha = ++gerDesenho;
+    const vivo = () => minha === gerDesenho && !(seqNav && tela.dataset.navSeq !== seqNav);
+    fatiar(vivo, [
+      // peso: pontos discretos da balança + linha suave de tendência (lilás #a78bfa) com scrubbing
+      () => {
+        const tendP = P.noPeriodo(serieTendCompleta, n, hoje);
+        const scrubPesoEl = $('#scrub-peso', tela);
+        graficoTendenciaMacro($('#g-peso', tela), tendP, {
+          unidade: 'kg', alvo: estado.config.alvo?.peso ?? null, cor: '#a78bfa',
+          aoInspecionar: (pt) => {
+            if (!scrubPesoEl) return;
+            scrubPesoEl.textContent = pt
+              ? `${dd5(pt.data)} · ${f1(pt.tend)} kg${pt.real && pt.kg != null ? ` (bal. ${f1(pt.kg)})` : ' (interpolado)'}`
+              : 'Arraste no gráfico';
+          },
+        });
+      },
+      // gasto estimado (TDEE): série calculada aqui (1ª vez) e cartão completado; linha cobre/pêssego + faixa de variação
+      () => {
+        if (!serieGasto) { serieGasto = M.serieGasto = P.serieGastoDiario(dias, tend, hoje, { maxDias: 365, janela: 28 }); preencherGasto(); }
+      },
+      () => {
+        const gastoP = P.noPeriodo(serieGasto || [], n, hoje);
+        const scrubGastoEl = $('#scrub-gasto', tela);
+        if ($('#g-gasto', tela)) {
+          graficoGastoMacro($('#g-gasto', tela), gastoP, {
+            cor: '#e8956a',
+            aoInspecionar: (pt) => {
+              if (!scrubGastoEl) return;
+              scrubGastoEl.textContent = pt
+                ? `${dd5(pt.data)} · ${fk(pt.y)} (${fk(pt.low)}–${fk(pt.high)})`
+                : 'Arraste no gráfico';
+            },
+          });
+        }
+      },
+      () => graficoBarras($('#g-sem', tela), P.semanas(dP).map((s) => ({
+        rotulo: dd5(s.inicio), y: s.kcal, meta: s.meta,
+        dica: `Semana de ${fmtData(s.inicio)}: média ${fk(s.kcal)} kcal (meta ${fk(s.meta)}) · ${s.n} dia(s)`,
+      })), { unidade: 'kcal', cor: '#1a8cff' }),
+      () => desenharCalendario(),
+      () => desenharRelatorio(),
+      () => { const boxM = $('#c-micros-prog', tela); if (boxM) boxM.innerHTML = microsPeriodo(); },
+      () => desenharOrigem(n),
+      () => grafComp(n),
+      () => grafCirc(n),
+      () => montarInteligencia(tela, { baseAlim }).catch((e) => console.warn(e)),
+      () => {
+        if (!baseAlim) {
+          carregarBase().then((b) => {
+            if (!b || !document.body.contains(tela)) return;
+            baseAlim = b;
+            const boxM = $('#c-micros-prog', tela);
+            if (boxM) boxM.innerHTML = microsPeriodo();
+            montarInteligencia(tela, { baseAlim }).catch(() => {});
+          }).catch(() => {});
+        }
+      },
+      // Resumo compacto de treino nos últimos 7 dias (link direto para #treino)
+      () => db.getAll('workouts').then((ws) => {
+        const box = $('#c-treino-sem', tela);
+        if (!box) return;
+        const lista = ws.map(([, v]) => v).filter(Boolean);
+        const ha7 = Date.now() - 7 * 86400000;
+        const ses7 = lista.filter((s) => (s.fimMs || s.inicioMs || 0) >= ha7);
+        const vol7 = ses7.reduce((s, w) => s + volumeSessao(w).volumeKg, 0);
+        const cat = montarCatalogo(estado.config.treino?.exerciciosCustom || []);
+        const fad = Object.values(calcularFadigaSubmusculos(lista, Date.now(), cat));
+        const rec = fad.length ? Math.round(fad.reduce((s, x) => s + x.recuperacao, 0) / fad.length) : 100;
+        box.innerHTML = `<div class="card-tit"><h2>${ic('dumbbell', 'p')} Treino na semana</h2><a class="btn texto peq" href="#treino">Abrir Treino</a></div>
+          ${ses7.length ? `<div class="sub-num num"><span><b>${ses7.length}</b> ${ses7.length === 1 ? 'treino' : 'treinos'}</span><span><b>${fmtNum(Math.round(vol7))} kg</b> volume</span><span><b>${rec}%</b> recuperação</span></div>`
+            : '<p class="mudo" style="margin:0">Sem treinos nos últimos 7 dias. Toque em Abrir Treino para iniciar ou ver o mapa de fadiga.</p>'}`;
+      }).catch(() => {}),
+    ]);
   };
+
+  /** Completa o cartão de gasto quando a série (cara) fica pronta: faixa de variação e "Mudanças no gasto". */
+  function preencherGasto() {
+    const velho = tela.querySelector('[data-bloco="gasto"]');
+    if (!velho) return;
+    const t = document.createElement('template');
+    t.innerHTML = cardGasto();
+    const novo = t.content.firstElementChild;
+    novo.hidden = velho.hidden;
+    velho.replaceWith(novo);
+    novo.after(...t.content.children);
+  }
 
   // ---------- Peso (estilo MacroFactor) ----------
   function blocoMudancas(titulo, subtitulo, serie, { cor, un, f, detalhe }) {
@@ -253,7 +308,7 @@ export async function render(tela, opts = {}) {
   // ---------- Gasto real ----------
   function cardGasto() {
     const g = P.tdeeAdaptativo(dias, tend, hoje);
-    const p = estado.perfil;
+    const p = estado.perfil, sg = serieGasto || [];
     const mc = metaCalorica({ ...p, idade: idadePerfil(p) });
     if (!g) {
       const ini = somarDias(hoje, -27);
@@ -268,9 +323,9 @@ export async function render(tela, opts = {}) {
     const atual = m.modo === 'semana' ? m.semana.reduce((s, c) => s + c.kcal, 0) / 7 : m.base.kcal;
     const emGramas = (m.modo === 'semana' ? m.semana : [m.base]).some((c) => c.macroModo !== 'pct');
     const dif = sug - atual;
-    const ultG = serieGasto.at(-1);
+    const ultG = sg.at(-1);
     const obj = p.objetivo === 'perder' ? `perder ${f2(p.ritmo)} kg/semana` : p.objetivo === 'ganhar' ? `ganhar ${f2(p.ritmo)} kg/semana` : 'manter o peso';
-    const cardMud = blocoMudancas('Mudanças no gasto', 'Janela curta', serieGasto, {
+    const cardMud = blocoMudancas('Mudanças no gasto', 'Janela curta', sg, {
       cor: '#e8956a', un: 'kcal', f: fk,
       detalhe: (x) => (x.pontos.at(-1)?.spread ? `±${fk(x.pontos.at(-1).spread)} faixa` : ''),
     });
@@ -418,7 +473,7 @@ export async function render(tela, opts = {}) {
         <span>C <b>${fmtNum(Math.round(mm.pct.carb))}%</b></span><span>G <b>${fmtNum(Math.round(mm.pct.gord))}%</b></span>
         ${pesoRef ? `<span>Proteína <b>${f1(mm.consumo.prot / pesoRef)} g/kg</b></span>` : ''}</div>
       <p class="mudo" style="margin-bottom:0">Base: ${mm.n} dia(s) com registro.</p>
-      <div id="c-micros-prog">${microsPeriodo()}</div></div>`;
+      <div id="c-micros-prog"></div></div>`;
   }
 
   function microsPeriodo() {

@@ -410,6 +410,27 @@ t('Drive: backup devido só se conectado, automático, alterado e após o interv
   eq(backupDevido({ ...st, conectado: false }, 101 * H, 130 * H), false, 'desconectado');
   eq(backupDevido({ conectado: true, auto: true, ultimo: 0 }, 5, 6, 0), true, 'nunca enviado');
 });
+const { corDaBolinha, precisaSessaoWorker } = await import('../js/sync-estado.js');
+t('Sync: cor da bolinha (verde, amarela, vermelha, cinza)', () => {
+  eq(corDaBolinha({ estado: 'ok', ultimoOk: 1, pendentes: 0 }, 'novo').status, 'ok');
+  eq(corDaBolinha({ estado: 'pendente', pendentes: 3 }, 'novo').status, 'sincronizando');
+  eq(corDaBolinha({ estado: 'pendente', pendentes: 3 }, 'novo').txt, 'Sincronizando… 3 pendentes');
+  eq(corDaBolinha({ estado: 'conectando' }, 'novo').status, 'sincronizando');
+  eq(corDaBolinha({ estado: 'erro' }, 'novo').status, 'erro');
+  eq(corDaBolinha({ estado: 'erro' }, 'novo').txt, 'Erro: toque para tentar');
+  eq(corDaBolinha({ estado: 'ok' }, 'antigo').status, 'erro', 'modo antigo = sem servidor');
+  eq(corDaBolinha(null, 'antigo').status, 'erro');
+  eq(corDaBolinha({ estado: 'ok' }, 'novo', false).status, 'offline');
+  eq(corDaBolinha({ estado: 'offline' }, 'novo').status, 'offline');
+});
+t('Sync: precisa obter a sessão do Worker sozinho?', () => {
+  const D = 24 * 3600 * 1000, agora = 1e12, url = 'https://w.exemplo';
+  eq(precisaSessaoWorker({ url, sessao: null, agora }), true, 'sem sessão');
+  eq(precisaSessaoWorker({ url, sessao: { token: 'x', exp: agora + 5 * D }, agora }), true, 'vence em 5 dias');
+  eq(precisaSessaoWorker({ url, sessao: { token: 'x', exp: agora + 20 * D }, agora }), false, 'sessão boa');
+  eq(precisaSessaoWorker({ url: '', sessao: null, agora }), false, 'sem Worker');
+  eq(precisaSessaoWorker({ url, sessao: null, agora, loginFeito: false }), false, 'sem login');
+});
 t('Drive: corpo multipart com metadados e conteúdo', () => {
   const { partes, tipo } = montarMultipart({ name: 'a.json' }, '{"x":1}', 'B');
   eq(tipo, 'multipart/related; boundary=B');
@@ -1706,7 +1727,7 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
       throw new Error('graficoExercicioSVG sem pontos/tooltip interativos');
     }
     const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-    if (!sw.includes("const VERSAO = 'v46'")) throw new Error('sw.js não está em v46');
+    if (!sw.includes("const VERSAO = 'v47'")) throw new Error('sw.js não está em v47');
     if (/caches\.open\([^)]*midia/.test(sw) || sw.includes("resp.type === 'opaque'")) {
       throw new Error('sw.js ainda faz cache opaco pesado!');
     }
@@ -1935,6 +1956,8 @@ await Promise.all(pendentes);
   };
   await testesServidor(ta, eqProfundo);
   await testesCliente(ta, eqProfundo);
+  const { testes: testesMesclar } = await import('./sync-mesclar.test.js');
+  await testesMesclar(ta, eqProfundo);
   for (const [nome, fn] of pend) {
     try { await fn(); ok++; } catch (e) { falhas.push(`sync: ${nome}: ${e.message}`); }
   }
@@ -2060,6 +2083,66 @@ await Promise.all(pendentes);
     if (!(ult.low < ult.y && ult.y < ult.high && ult.spread >= 35)) {
       throw new Error('faixa inválida: ' + JSON.stringify(ult));
     }
+  });
+
+  t('v47: serieGastoDiario (janelas por busca binária) dá o mesmo que o cálculo direto', () => {
+    const pesos = [], dias = [];
+    for (let i = 0; i < 90; i++) {
+      const ch = new Date(Date.UTC(2026, 8, 20 + i)).toISOString().slice(0, 10);
+      pesos.push({ data: ch, kg: 82 - i * 0.04 });
+      if (i % 7 !== 3) dias.push({ data: ch, tot: { kcal: 1900 + ((i * 37) % 5) * 120 } });
+    }
+    const tend = PR.tendenciaPeso(pesos), hoje = '2026-12-20';
+    const serie = PR.serieGastoDiario(dias, tend, hoje, { maxDias: 60, janela: 28 });
+    if (serie.length < 30) throw new Error('série curta: ' + serie.length);
+    for (const p of serie) {
+      const de = new Date(Date.parse(p.data + 'T00:00:00Z') - 27 * 86400000).toISOString().slice(0, 10);
+      const ds = dias.filter((d) => d.data >= de && d.data <= p.data);
+      const g = PR.tdeeAdaptativo(ds, tend.filter((x) => x.data >= de && x.data <= p.data), p.data, 28);
+      if (!g || Math.round(g.tdee) !== p.y) throw new Error('TDEE diferente em ' + p.data);
+      const jan = dias.filter((d) => d.data >= g.ini && d.data <= g.fim);
+      const dv = jan.length > 2 ? Math.sqrt(jan.reduce((s, d) => s + (d.tot.kcal - g.mediaKcal) ** 2, 0) / jan.length) : 180;
+      const sp = Math.round(Math.max(35, Math.min(240, 35 + (1 - Math.min(1, g.cobertura)) * 180 + dv * 0.14)));
+      if (sp !== p.spread) throw new Error(`faixa diferente em ${p.data}: ${sp} x ${p.spread}`);
+    }
+  });
+}
+
+// ---------- Rascunhos e recarga segura ----------
+{
+  const RS = await import('../js/rascunhos.js');
+  const mem = new Map();
+  RS.usarBackend({ get: async (k) => (mem.has(k) ? mem.get(k) : null), set: async (k, v) => { mem.set(k, v); } });
+  const livre = { folhaAberta: false, focoEmCampo: false, treinoAtivo: false, formularioSujo: false, voltouHaMs: 60000 };
+  t('podeRecarregar: tela livre', () => eq(RS.podeRecarregar(livre), true));
+  t('podeRecarregar: bloqueia por folha/foco/treino/form sujo', () => {
+    for (const k of ['folhaAberta', 'focoEmCampo', 'treinoAtivo', 'formularioSujo']) eq(RS.podeRecarregar({ ...livre, [k]: true }), false, k);
+  });
+  t('podeRecarregar: bloqueia < 10 s após voltar, libera em 10 s', () => {
+    eq(RS.podeRecarregar({ ...livre, voltouHaMs: 9999 }), false);
+    eq(RS.podeRecarregar({ ...livre, voltouHaMs: 10000 }), true);
+    eq(RS.podeRecarregar({ ...livre, voltouHaMs: Infinity }), true);
+  });
+  t('rascunho: salva, lê, expira em 24 h e apaga', async () => {
+    const t0 = 1_000_000;
+    await RS.salvarRascunho('a', { x: '1' }, t0);
+    eq(JSON.stringify(await RS.lerRascunho('a', t0 + 1000)), '{"x":"1"}');
+    eq(await RS.lerRascunho('a', t0 + RS.TTL_RASCUNHO + 1), null);
+    eq(mem.get('rascunho:a'), null, 'vencido apagado');
+    await RS.salvarRascunho('b', { y: 2 }, t0);
+    await RS.apagarRascunho('b');
+    eq(await RS.lerRascunho('b', t0), null);
+  });
+  t('rascunho: folha aberta pendente e foto', async () => {
+    await RS.marcarFolhaAberta({ id: 'f', rota: '#/dia', titulo: 'T' }, 5000);
+    eq((await RS.rascunhoPendente(6000)).id, 'f');
+    await RS.limparFolhaAberta();
+    eq(await RS.rascunhoPendente(6000), null);
+    await RS.salvarRascunhoFoto('BLOB', { n: 1 }, 5000);
+    eq((await RS.lerRascunhoFoto(6000)).blob, 'BLOB');
+    eq(await RS.lerRascunhoFoto(5000 + RS.TTL_RASCUNHO + 1), null);
+    await RS.apagarRascunhoFoto();
+    eq(await RS.lerRascunhoFoto(6000), null);
   });
 }
 

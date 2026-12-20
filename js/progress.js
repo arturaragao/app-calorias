@@ -192,12 +192,19 @@ export function serieGastoDiario(dias, tend, hoje, { maxDias = 180, janela = 28 
   if (!dias?.length || !tend?.length) return [];
   const dataInicio = somarDias(hoje, -maxDias + 1);
   const datas = tend.map((p) => p.data).filter((d) => d >= dataInicio && d <= hoje);
+  // v47: janelas por busca binária em cópias ordenadas (antes cada dia filtrava as listas inteiras: O(dias × histórico),
+  // ~300 ms na aba Corpo com CPU de celular). O resultado é o mesmo: tdeeAdaptativo recebe só a fatia da janela.
+  const porData = (a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0);
+  const tOrd = [...tend].sort(porData), dOrd = [...dias].sort(porData);
+  const primeiro = (arr, d) => { let lo = 0, hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; if (arr[m].data < d) lo = m + 1; else hi = m; } return lo; };
+  const fatia = (arr, de, ate) => arr.slice(primeiro(arr, de), primeiro(arr, somarDias(ate, 1)));
   const out = [];
   for (const data of datas) {
-    const g = tdeeAdaptativo(dias, tend, data, janela);
+    const de = somarDias(data, -(janela - 1));
+    const g = tdeeAdaptativo(fatia(dOrd, de, data), fatia(tOrd, de, data), data, janela);
     if (!g) continue;
     // Faixa de variação honesta: combina incerteza de cobertura + volatilidade recente de kcal
-    const janD = dias.filter((d) => d.data >= g.ini && d.data <= g.fim);
+    const janD = fatia(dOrd, g.ini, g.fim);   // mesma janela de antes, por busca binária (não varre o histórico a cada dia)
     const med = g.mediaKcal;
     const desvioKcal = janD.length > 2
       ? Math.sqrt(janD.reduce((s, d) => s + (d.tot.kcal - med) ** 2, 0) / janD.length)

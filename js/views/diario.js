@@ -138,9 +138,9 @@ function anelMacro(cls, nome, v, m, tam) {
     <span class="mac-falta num">${falta >= 0 ? `faltam <b>${fmtG(falta)} g</b>` : `<b>+${fmtG(-falta)} g</b> acima`}</span></div>`;
 }
 
-function cartaoHeroi({ tot, restante, frac, C }) {
+/** Páginas do carrossel. `so1`: só a 1ª (a que aparece); as outras entram logo depois da pintura (completarHeroi). */
+function paginasHeroi({ tot, restante, frac, C }, so1 = false) {
   const p = estado.perfil || {};
-  const micros = microsMaisDistantes(Object.values(dia.refeicoes).flat(), p.sexo, idadePerfil(p) || 30, 3);
   const pag1 = `<div class="resumo">
       <div class="anel ${restante < 0 ? 'excesso' : ''}">
         <svg viewBox="0 0 150 150" aria-hidden="true"><defs><linearGradient id="grad-anel" x1="0" y1="0" x2="1" y2="1">
@@ -155,6 +155,8 @@ function cartaoHeroi({ tot, restante, frac, C }) {
     <div class="equacao num"><div><b>${fmtKcal(meta.kcal)} <small>kcal</small></b><span>Meta</span></div>
       <div><b>${fmtKcal(tot.kcal)} <small>kcal</small></b><span>Consumido</span></div>
       <div><b style="${restante < 0 ? 'color:var(--alerta)' : ''}">${restante < 0 ? '+' + fmtKcal(-restante) : fmtKcal(restante)} <small>kcal</small></b><span>${restante < 0 ? 'Acima' : 'Restante'}</span></div></div>`;
+  if (so1) return [pag1, '', ''];
+  const micros = microsMaisDistantes(Object.values(dia.refeicoes).flat(), p.sexo, idadePerfil(p) || 30, 3);
   const pag2 = `<div class="macros-grandes">${anelMacro('prot', 'Proteína', tot.prot, meta.prot, 112)}
       <div class="macros-dir">${anelMacro('carb', 'Carboidrato', tot.carb, meta.carb, 76)}${anelMacro('gord', 'Gordura', tot.gord, meta.gord, 76)}</div></div>`;
   const q = qualidadeDia(tot, meta, Object.values(dia.refeicoes).flat().filter((i) => !i.planejado), { sexo: p.sexo, idade: idadePerfil(p) || 30 });
@@ -163,12 +165,23 @@ function cartaoHeroi({ tot, restante, frac, C }) {
       ${micros.map((m) => barra('micro', m.nome, m.val, m.ref, m.un, (x) => fmtMicro(x))).join('')}
       ${micros[0].cobertura < 0.8 ? '<p class="mudo" style="margin:4px 0 0;font-size:var(--fs-12)">Parcial: há itens sem micronutrientes (adição rápida, rótulo).</p>' : ''}`
       : '<p class="mudo" style="margin:12px 0 0">Micronutrientes aparecem quando houver alimentos da TACO/TBCA no dia.</p>'}`;
+  return [pag1, pag2, pag3];
+}
+
+function cartaoHeroi(ctx, so1 = false) {
   const pg = lerPagina();
+  const pags = paginasHeroi(ctx, so1);
   return `<section class="card heroi" data-bloco="resumo" aria-roledescription="carrossel" aria-label="Resumo do dia">
-    <div class="heroi-pags">${[pag1, pag2, pag3].map((h, i) => `<div class="heroi-pag" data-detalhe data-pag="${i}" role="button" tabindex="0"
+    <div class="heroi-pags">${pags.map((h, i) => `<div class="heroi-pag" data-detalhe data-pag="${i}" role="button" tabindex="0"
       aria-label="${PAGINAS[i]}. Toque para ver os detalhes do dia.">${h}</div>`).join('')}</div>
     <div class="heroi-pontos" role="tablist">${PAGINAS.map((n, i) => `<button type="button" role="tab" data-ir-pag="${i}" aria-label="${n}" aria-selected="${i === pg}"></button>`).join('')}</div>
   </section>`;
+}
+
+/** Preenche as páginas 2 e 3 do carrossel (fora da tela até o usuário deslizar). */
+function completarHeroi(ctx) {
+  const pags = paginasHeroi(ctx);
+  tela.querySelectorAll('.heroi-pag').forEach((el, i) => { if (i > 0) el.innerHTML = pags[i]; });
 }
 
 /** Posiciona o carrossel na última página vista e lembra a página ao deslizar. */
@@ -196,37 +209,25 @@ async function mudarDia(chave) {
   await desenhar();
 }
 
-async function desenhar() {
-  const seqNav = tela?.dataset?.navSeq || '';
-  desenharTopo();
-  const [diaLido, peso, fotosLidas, dias, bk, ativos, agua, ontem, recentes, workouts] = await Promise.all([
-    lerDia(estado.dataAtual),
-    pesoAtual(),
-    contagemDoDia(estado.dataAtual).catch(() => ({})),
-    estado.config.dobras?.lembrete !== false ? diasDesdeUltima().catch(() => null) : null,
-    diasSemBackup().catch(() => ({ dias: 0 })),
-    datasComRegistro(),
-    db.get('water', estado.dataAtual),
-    lerDia(somarDias(estado.dataAtual, -1)),
-    diariosRecentes(30).catch(() => []),
-    db.getAll('workouts').catch(() => []),
-  ]);
-  if (seqNav && tela.dataset.navSeq !== seqNav) return;
-  dia = diaLido;
-  treinouNoDia = diaTeveTreino(dia, estado.dataAtual, workouts);
-  meta = metaDoDia(estado.metas, estado.dataAtual, peso, { treino: treinouNoDia });
-  alvoProtRef = alvoProteinaRefeicao(peso);
-  fotosCont = fotosLidas;
-  const tot = totalDia(dia);
-  const restante = meta.kcal - tot.kcal;
-  const frac = meta.kcal > 0 ? Math.min(tot.kcal / meta.kcal, 1) : 0;
-  const C = 2 * Math.PI * 64;
-  const refs = refeicoesDoDia(dia, estado.config.refeicoes);
-  const diaSemItens = !Object.values(dia.refeicoes).some((l) => l.length);
-  if (anelAntes && anelAntes.data !== estado.dataAtual) anelAntes = null;
-  const ehHoje = estado.dataAtual === chaveData();
-  const ag = { ...AGUA_PADRAO, ...(estado.config.agua || {}) }, mlAgua = totalAgua(agua);
-  chips = {};
+// v47: o que não aparece no 1º quadro (fotos, chips "Ontem/De sempre", pontos de aderência da semana, avisos de backup/dobras,
+// páginas 2 e 3 do resumo) é lido e desenhado depois da pintura; a última leitura do mesmo dia é reaproveitada para não piscar.
+let secundario = null, usado = null, gerDiario = 0;
+const aposPintar = (f) => requestAnimationFrame(() => setTimeout(f, 0));
+
+function htmlNotas(bk, dias, ehHoje) {
+  return `${bk.dias > 30 && ehHoje ? `<a class="nota" data-sec href="#config">${ic('save', 'p')} ${bk.nunca ? `Você usa o app há ${bk.dias} dias sem backup` : `Último backup há ${bk.dias} dias`} — tocar para exportar.</a>` : ''}
+    ${dias > 30 && ehHoje ? `<a class="nota" data-sec href="#registros?aba=dobras">${ic('ruler', 'p')} Última avaliação de dobras há ${dias} dias — tocar para registrar.</a>` : ''}`;
+}
+
+function htmlRefeicoes(refs, diaSemItens) {
+  return `${diaSemItens ? '' : `<div class="seg seg-modo" role="group" aria-label="Modo de visualização">
+        <button type="button" data-modo="ref" aria-pressed="${modoVista() === 'ref'}">${ic('utensils', 'p')} Por refeição</button>
+        <button type="button" data-modo="tempo" aria-pressed="${modoVista() === 'tempo'}">${ic('clock', 'p')} Linha do tempo</button></div>`}
+      ${modoVista() === 'tempo' && !diaSemItens ? linhaDoTempoHtml(refs) : blocoRefeicoes(refs)}`;
+}
+
+function calcularChips(refs, ontem, recentes) {
+  const out = {};
   const vazias = refs.filter((r) => !(dia.refeicoes[r.id] || []).length);
   if (vazias.length) {
     const anteriores = recentes.filter((d) => d.data < estado.dataAtual);
@@ -234,28 +235,61 @@ async function desenhar() {
       const deOntem = ontem.refeicoes[r.id] || [];
       const sempre = refeicaoDeSempre(anteriores, r.id);
       const igual = sempre.length && sempre.length === deOntem.length && sempre.every((it) => deOntem.some((o) => o.foodId === it.foodId));
-      chips[r.id] = { ontem: deOntem.length, sempre: igual ? [] : sempre };
+      out[r.id] = { ontem: deOntem.length, sempre: igual ? [] : sempre };
     }
   }
+  return out;
+}
+
+async function desenhar() {
+  const seqNav = tela?.dataset?.navSeq || '';
+  const minha = ++gerDiario;
+  desenharTopo();
+  // só o necessário para o 1º quadro, numa leitura só
+  const [diaLido, peso, ativos, agua, workouts] = await Promise.all([
+    lerDia(estado.dataAtual),
+    pesoAtual(),
+    datasComRegistro(),
+    db.get('water', estado.dataAtual),
+    db.getAll('workouts').catch(() => []),
+  ]);
+  if (seqNav && tela.dataset.navSeq !== seqNav) return;
+  if (minha !== gerDiario) return;
+  dia = diaLido;
+  treinouNoDia = diaTeveTreino(dia, estado.dataAtual, workouts);
+  meta = metaDoDia(estado.metas, estado.dataAtual, peso, { treino: treinouNoDia });
+  alvoProtRef = alvoProteinaRefeicao(peso);
+  const ehHoje = estado.dataAtual === chaveData();
+  const sec = secundario && secundario.data === estado.dataAtual && secundario.ehHoje === ehHoje
+    ? secundario : { data: estado.dataAtual, ehHoje, sits: {}, fotos: {}, chips: {}, notas: '' };
+  usado = sec;
+  fotosCont = sec.fotos;
+  chips = sec.chips;
+  const tot = totalDia(dia);
+  const restante = meta.kcal - tot.kcal;
+  const frac = meta.kcal > 0 ? Math.min(tot.kcal / meta.kcal, 1) : 0;
+  const C = 2 * Math.PI * 64;
+  const refs = refeicoesDoDia(dia, estado.config.refeicoes);
+  const diaSemItens = !Object.values(dia.refeicoes).some((l) => l.length);
+  if (anelAntes && anelAntes.data !== estado.dataAtual) anelAntes = null;
+  const ag = { ...AGUA_PADRAO, ...(estado.config.agua || {}) }, mlAgua = totalAgua(agua);
   const restMacros = { kcal: restante, prot: meta.prot - tot.prot, carb: meta.carb - tot.carb, gord: meta.gord - tot.gord };
   agoraRestante = restMacros;
-  const sits = await situacoesSemana(somarDias(estado.dataAtual, -diaSemana(estado.dataAtual)), ativos, peso);
-  if (seqNav && tela.dataset.navSeq !== seqNav) return;
   // itens novos desde o último desenho do mesmo dia entram deslizando
   const idsAgora = new Set(Object.values(dia.refeicoes).flat().map((i) => i.id));
   novos = idsAntes?.data === estado.dataAtual ? new Set([...idsAgora].filter((id) => !idsAntes.ids.has(id))) : new Set();
   idsAntes = { data: estado.dataAtual, ids: idsAgora };
+  const ctxHeroi = { tot, restante, frac, C };
   tela.innerHTML = `
-    ${faixaSemana(ativos, sits)}
+    ${faixaSemana(ativos, sec.sits)}
     <div class="diario-acoes" data-bloco="acoes">
       <a class="btn prim" href="#adicionar">${ic('plus', 'p')} Registrar alimento</a>
       <button type="button" class="btn suave" data-acoes aria-label="Mais ações rápidas">${ic('zap', 'p')} Ações</button>
     </div>
     ${ehHoje ? htmlFaixaProjeto(peso) : ''}
     ${ehHoje && pendenteToque() ? '<button class="nota" data-drive>' + ic('cloud-upload', 'p') + ' Backup diário no Google Drive pendente — tocar para enviar.</button>' : ''}
-    ${bk.dias > 30 && ehHoje ? `<a class="nota" href="#config">${ic('save', 'p')} ${bk.nunca ? `Você usa o app há ${bk.dias} dias sem backup` : `Último backup há ${bk.dias} dias`} — tocar para exportar.</a>` : ''}
-    ${dias > 30 && ehHoje ? `<a class="nota" href="#registros?aba=dobras">${ic('ruler', 'p')} Última avaliação de dobras há ${dias} dias — tocar para registrar.</a>` : ''}
-    ${cartaoHeroi({ tot, restante, frac, C })}
+    ${sec.notas}
+    ${cartaoHeroi(ctxHeroi, true)}
     ${ehHoje && restante >= 50 ? `<section class="card agora-card" data-bloco="agora" aria-live="polite">${esqueleto(['', ''])}</section>` : ''}
     ${faixaEtiquetas()}
     ${ehHoje ? '<section class="card checkin-card" data-bloco="checkin" hidden></section>' : ''}
@@ -267,25 +301,24 @@ async function desenhar() {
     </section>
     ${ehHoje && estado.config.jejum?.ativo ? '<section class="card jejum-card" data-bloco="jejum" aria-live="polite"></section>' : ''}
     ${diaSemItens ? estadoVazio('prato', ehHoje ? 'Nada lançado hoje ainda' : 'Nada lançado neste dia', 'Toque no + de uma refeição (ou segure o + central) para lançar; deslize para os lados para trocar o dia.') : ''}
-    <div data-bloco="refeicoes">
-      ${diaSemItens ? '' : `<div class="seg seg-modo" role="group" aria-label="Modo de visualização">
-        <button type="button" data-modo="ref" aria-pressed="${modoVista() === 'ref'}">${ic('utensils', 'p')} Por refeição</button>
-        <button type="button" data-modo="tempo" aria-pressed="${modoVista() === 'tempo'}">${ic('clock', 'p')} Linha do tempo</button></div>`}
-      ${modoVista() === 'tempo' && !diaSemItens ? linhaDoTempoHtml(refs) : blocoRefeicoes(refs)}</div>
+    <div data-bloco="refeicoes">${htmlRefeicoes(refs, diaSemItens)}</div>
     ${diaSemItens ? `<button class="btn bloco suave" data-bloco="copiar" data-copiar-dia>${ICONES.copiar} Copiar o dia anterior</button>` : ""}
     <a class="btn bloco suave" data-bloco="plano" href="#plano">${ic('calendar-days')} Planejar a semana</a>
     ${botaoOrganizar('diario')}`;
   aplicarLayout(tela, 'diario');
-  ligarHeroi();
   animarAnel(anelAntes, { restante, frac, C });
   anelAntes = { restante, frac, data: estado.dataAtual };
   tela.onclick = clique;
   tela.onkeydown = (e) => { if (e.key === 'Enter' && e.target.matches('[data-detalhe], [data-painel-ref]')) e.target.click(); };
   ligarDeslizar();
-  if (ehHoje && restante >= 50) {
-    const ocioso = window.requestIdleCallback || ((f) => setTimeout(f, 400));
-    ocioso(() => { if (tela?.isConnected && tela.querySelector('.agora-card')) desenharAgora(restMacros); });
-  }
+  const vivo = () => minha === gerDiario && tela?.isConnected && !(seqNav && tela.dataset.navSeq !== seqNav);
+  // depois da pintura: páginas 2–3 do resumo, carrossel, e as leituras que não aparecem no topo
+  aposPintar(() => {
+    if (!vivo()) return;
+    completarHeroi(ctxHeroi);
+    ligarHeroi();
+    setTimeout(() => completarDiario(vivo, { ativos, peso, ehHoje, restMacros }), 0);
+  });
   if (ehHoje && estado.config.jejum?.ativo) desenharJejum();
   if (ehHoje) import('./checkin-ui.js').then((m) => m.cartaoCheckin(tela.querySelector('.checkin-card'), desenhar)).catch(() => {});
   if (estado.config.tourVisto) setTimeout(() => (location.hash.slice(1) || 'diario').startsWith('diario') && talvezDica([
@@ -295,6 +328,48 @@ async function desenhar() {
     { chave: 'painel', el: tela.querySelector('[data-painel-ref]'), texto: 'Toque no nome da refeição para ver o painel dela.' },
     { chave: 'trocar-dia', el: tela.querySelector('.semana'), texto: 'Deslize para os lados (fora dos itens) para trocar o dia.' },
   ]), 700);
+}
+
+/** 2ª etapa do desenho: lê o que não aparece no topo e atualiza só os pedaços afetados (sem refazer a tela). */
+async function completarDiario(vivo, { ativos, peso, ehHoje, restMacros }) {
+  if (!vivo()) return;
+  const data = estado.dataAtual;
+  const [fotosLidas, dias, bk, ontem, recentes, sits] = await Promise.all([
+    contagemDoDia(data).catch(() => ({})),
+    estado.config.dobras?.lembrete !== false ? diasDesdeUltima().catch(() => null) : null,
+    diasSemBackup().catch(() => ({ dias: 0 })),
+    lerDia(somarDias(data, -1)),
+    diariosRecentes(30).catch(() => []),
+    situacoesSemana(somarDias(data, -diaSemana(data)), ativos, peso),
+  ]);
+  if (!vivo() || estado.dataAtual !== data) return;
+  const refs = refeicoesDoDia(dia, estado.config.refeicoes);
+  const novoChips = calcularChips(refs, ontem, recentes);
+  const novo = { data, ehHoje, sits, fotos: fotosLidas, chips: novoChips, notas: htmlNotas(bk, dias, ehHoje) };
+  const antes = usado;
+  secundario = novo; usado = novo; fotosCont = novo.fotos; chips = novo.chips;
+  const mudou = (k) => JSON.stringify(antes[k]) !== JSON.stringify(novo[k]);
+  const molde = (html) => { const t = document.createElement('template'); t.innerHTML = html; return t.content; };
+  if (mudou('sits')) {
+    const el = tela.querySelector('.semana');
+    if (el) { const n = molde(faixaSemana(ativos, sits)).firstElementChild; n.hidden = el.hidden; el.replaceWith(n); }
+  }
+  if (mudou('notas')) {
+    tela.querySelectorAll('[data-sec]').forEach((e) => e.remove());
+    tela.querySelector('.heroi')?.before(molde(novo.notas));
+  }
+  if (mudou('fotos') || mudou('chips')) {
+    const box = tela.querySelector('[data-bloco="refeicoes"]');
+    if (box) {
+      const guardaNovos = novos; novos = new Set();       // não repete a animação de entrada dos itens recém-lançados
+      box.innerHTML = htmlRefeicoes(refs, !Object.values(dia.refeicoes).some((l) => l.length));
+      novos = guardaNovos;
+    }
+  }
+  if (ehHoje && restMacros.kcal >= 50) {
+    const ocioso = window.requestIdleCallback || ((f) => setTimeout(f, 400));
+    ocioso(() => { if (vivo() && tela.querySelector('.agora-card')) desenharAgora(restMacros); }, { timeout: 1500 });
+  }
 }
 
 // ---------- Jejum intermitente (opcional, Ajustes › Atalhos, rotinas e jejum) ----------

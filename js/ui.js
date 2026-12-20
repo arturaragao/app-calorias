@@ -2,6 +2,7 @@
 
 import { escapeHtml, fmtNum, lerNumero } from './utils.js';
 import { ic } from './icones.js';
+import { salvarRascunho, lerRascunho, apagarRascunho, marcarFolhaAberta, limparFolhaAberta, rascunhoPendente } from './rascunhos.js';
 
 export const $ = (sel, raiz = document) => raiz.querySelector(sel);
 export const $$ = (sel, raiz = document) => [...raiz.querySelectorAll(sel)];
@@ -29,7 +30,59 @@ export function topo(html) { $('#topo').innerHTML = html; }
 // Fechar por código faz history.back(); se outra folha abrir antes desse "voltar" chegar,
 // o pushState espera por ele (senão o popstate fecharia a folha nova).
 let aoFechar = null, voltaPendente = false, empilharDepois = false;
-export function abrirFolha(titulo, corpoHtml, { fechar, foco = true } = {}) {
+
+// Rascunho automático dos campos da folha (IndexedDB, local; apagado ao fechar a folha por qualquer caminho).
+// Se o app for recarregado/morto com a folha aberta, o rascunho e a rota ficam guardados.
+let rascId = null, rascTimer = null, rascInicial = null;
+const CAMPOS = 'input:not([type=hidden]):not([type=file]):not([type=password]),select,textarea';
+const chaveCampo = (el, i) => `${el.name || el.id || '#' + i}${el.type === 'radio' ? '=' + el.value : ''}`;
+function lerCampos(painel) {
+  const o = {};
+  $$(CAMPOS, painel).forEach((el, i) => { o[chaveCampo(el, i)] = el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value; });
+  return o;
+}
+function pintarCampos(painel, dados) {
+  $$(CAMPOS, painel).forEach((el, i) => {
+    const k = chaveCampo(el, i);
+    if (!(k in dados)) return;
+    if (el.type === 'checkbox' || el.type === 'radio') el.checked = !!dados[k]; else el.value = dados[k];
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+const igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+/** Há folha aberta com campos alterados e ainda não concluídos? (usado para não recarregar o app) */
+export function formularioSujo() {
+  const p = $('#folha .painel');
+  return !!(p && rascInicial && !$('#folha').hidden && !igual(lerCampos(p), rascInicial));
+}
+function salvarAgora() {
+  clearTimeout(rascTimer); rascTimer = null;
+  const p = $('#folha .painel');
+  if (!rascId || !p || $('#folha').hidden || !rascInicial) return;
+  const dados = lerCampos(p);
+  // guarda também o estado inicial: só restaura na MESMA folha do MESMO item (títulos iguais não se misturam)
+  if (!igual(dados, rascInicial)) salvarRascunho(rascId, { base: rascInicial, campos: dados });
+}
+const agendarSalvar = () => { clearTimeout(rascTimer); rascTimer = setTimeout(salvarAgora, 300); };
+document.addEventListener('input', (e) => { if (e.target.closest?.('#folha')) agendarSalvar(); });
+document.addEventListener('change', (e) => { if (e.target.closest?.('#folha')) agendarSalvar(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') salvarAgora(); });
+window.addEventListener('pagehide', salvarAgora);
+
+// Telas podem registrar como reabrir uma folha (por id); reabrirPendente() usa isso após recarga.
+const reabridores = new Map();
+export const registrarReabridor = (id, fn) => reabridores.set(id, fn);
+export { rascunhoPendente };
+/** Reabre a folha que estava aberta quando o app recarregou (se a tela registrou como). Devolve true se reabriu. */
+export async function reabrirPendente() {
+  const p = await rascunhoPendente();
+  const fn = p && reabridores.get(p.id);
+  if (!fn) return false;
+  fn();
+  return true;
+}
+
+export function abrirFolha(titulo, corpoHtml, { fechar, foco = true, id } = {}) {
   const f = $('#folha');
   if (f.hidden) {
     if (voltaPendente) empilharDepois = true; else history.pushState({ folha: true }, '');
@@ -42,11 +95,32 @@ export function abrirFolha(titulo, corpoHtml, { fechar, foco = true } = {}) {
   // foco: false evita abrir o teclado sozinho (ex.: leitor de código de barras)
   if (foco) setTimeout(() => f.querySelector('input:not([type=hidden]),select,button.prim')?.focus({ preventScroll: true }), 50);
   else document.activeElement?.blur?.();
-  return f.querySelector('.painel');
+  const painel = f.querySelector('.painel');
+  clearTimeout(rascTimer); rascTimer = null;
+  rascId = null; rascInicial = null;
+  if ($$(CAMPOS, painel).length) {
+    const meuId = rascId = id || `${titulo}@${location.hash || location.pathname}`;
+    rascInicial = lerCampos(painel);
+    marcarFolhaAberta({ id: meuId, rota: location.hash || location.pathname, titulo });
+    lerRascunho(meuId).then((salvo) => {
+      if (!salvo || rascId !== meuId || f.hidden || f.querySelector('.painel') !== painel) return;
+      if (!salvo.campos || !igual(salvo.base, rascInicial)) return;   // rascunho de outro item com o mesmo título: ignora
+      pintarCampos(painel, salvo.campos);
+      const faixa = document.createElement('div');
+      faixa.className = 'mudo';
+      faixa.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin:4px 0 8px;font-size:.85rem';
+      faixa.innerHTML = '<span>Rascunho recuperado</span><button type="button" style="min-height:44px;min-width:44px;padding:0 12px">Descartar</button>';
+      faixa.querySelector('button').onclick = () => { pintarCampos(painel, rascInicial); apagarRascunho(meuId); faixa.remove(); };
+      painel.querySelector('h2')?.after(faixa);
+    });
+  }
+  return painel;
 }
 export function fecharFolha(daHistoria = false) {
   const f = $('#folha');
   if (f.hidden) return;
+  if (rascId) { apagarRascunho(rascId); limparFolhaAberta(); }   // concluir ou cancelar: rascunho não serve mais
+  clearTimeout(rascTimer); rascTimer = null; rascId = null; rascInicial = null;
   f.hidden = true; f.innerHTML = '';
   aoFechar?.(); aoFechar = null;
   if (!daHistoria && history.state?.folha) { voltaPendente = true; history.back(); }

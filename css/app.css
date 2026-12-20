@@ -1020,10 +1020,24 @@ label.linha:has(> input[type=checkbox]) { min-height: 48px; }
 .nav-sync:hover { background: var(--sup2); color: var(--txt); }
 .nav-sync-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--txt2); flex: none; }
 .nav-sync[data-status="ok"] .nav-sync-dot { background: var(--ok); }
-.nav-sync[data-status="sincronizando"] .nav-sync-dot { background: var(--acento); }
+.nav-sync[data-status="sincronizando"] .nav-sync-dot { background: var(--alerta); }
 .nav-sync[data-status="pendente"] .nav-sync-dot,
 .nav-sync[data-status="expirado"] .nav-sync-dot { background: var(--alerta); }
+.nav-sync[data-status="erro"] .nav-sync-dot { background: var(--perigo); }
 .nav-sync[data-status="offline"] .nav-sync-dot { background: var(--txt2); }
+
+/* Bolinha de sincronização no topo (celular): área de toque 44 px, bolinha de 12 px. Verde ok, amarela sincronizando, vermelha erro, cinza offline. */
+.sync-dot {
+  position: fixed; z-index: 6; top: calc(6px + env(safe-area-inset-top)); right: 6px; width: 44px; height: 44px;
+  display: flex; align-items: center; justify-content: center; padding: 0; border: 0; background: none; cursor: pointer;
+}
+.sync-dot span { width: 12px; height: 12px; border-radius: 50%; background: var(--txt2); transition: background .25s; }
+.sync-dot[data-status="ok"] span { background: var(--ok); }
+.sync-dot[data-status="sincronizando"] span { background: var(--alerta); }
+.sync-dot[data-status="erro"] span { background: var(--perigo); }
+body:has(.nav[hidden]) .sync-dot { display: none; }
+@media (max-width: 959px) { body:has(.nav:not([hidden])) .topo { padding-right: 52px; } }
+@media (min-width: 960px) { .sync-dot { display: none; } }
 
 /* ---------- Layout adaptativo para computador (>= 960 px) ---------- */
 @media (min-width: 960px) {

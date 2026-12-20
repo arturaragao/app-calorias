@@ -1,6 +1,8 @@
 // db.js — armazenamento: IndexedDB com fallback para localStorage e migração de esquema.
 // API mínima: get/put/del/getAll por "store". As stores já existem para as próximas etapas.
 
+import { mesclavel, marcarApagados } from './mesclar.js';
+
 export const SCHEMA_VERSION = 4;
 const DB_NOME = 'app-calorias';
 const DB_VERSION = 4;
@@ -11,7 +13,7 @@ const TODAS = [...STORES, ...STORES_LOCAIS];
 // Chaves de kv que NÃO sincronizam (estado só deste aparelho). `treinoAtivo` sincroniza de propósito.
 export const KV_LOCAIS = ['meta', 'syncMeta', 'drive', 'fileId', 'driveToken', 'driveFalhouEm', 'dietaWorkerSessao', 'dietaWorkerUrl', 'dietaAparelho', 'dietaAuth', 'escalaFonte', 'dicasVistas', 'tema', 'vibrar'];
 /** Esta (store, chave) entra na sincronização? Fotos, stores locais e chaves locais de kv ficam fora. */
-export const sincronizavel = (store, chave) => STORES.includes(store) && store !== 'photos' && !(store === 'kv' && KV_LOCAIS.includes(chave));
+export const sincronizavel = (store, chave) => STORES.includes(store) && store !== 'photos' && !(store === 'kv' && (KV_LOCAIS.includes(chave) || String(chave).startsWith('rascunho:')));   // rascunhos ficam só no aparelho
 
 // ---------- Migração (pura, testável) ----------
 // Cada função recebe o "estado" { kv: {chave: valor}, ... } e devolve o estado na versão seguinte.
@@ -86,8 +88,42 @@ function abrirIDB() {
   });
 }
 
+// v47: espelho em memória por store (write-through). Antes, toda gravação descartava o cache da store e cada
+// troca de aba relia o IndexedDB (leituras de 1 ms viravam 150–1100 ms na fila do banco/tela). Agora a primeira
+// leitura carrega a store inteira; gravações atualizam o espelho na hora (com cópia, como o IndexedDB faria) e
+// avisam outras abas pelo BroadcastChannel, que descartam o espelho daquela store.
+export function criarEspelho() {
+  const mem = new Map();     // store -> Map(chave -> valor)
+  const lista = new Map();   // store -> [[k, v]] memorizado até a próxima gravação
+  const gen = new Map();     // store -> contador de gravações (descarta carga que cruzou com gravação)
+  const copia = (s, v) => (s === 'photos' || v === undefined ? v : structuredClone(v));
+  return {
+    tem: (s) => mem.has(s),
+    get: (s, k) => copia(s, mem.get(s).get(k)),
+    getAll(s) {
+      if (!lista.has(s)) lista.set(s, [...mem.get(s).entries()]);
+      return lista.get(s);
+    },
+    geracao: (s) => gen.get(s) || 0,
+    carregado(s, g, entradas) { if ((gen.get(s) || 0) === g) { mem.set(s, new Map(entradas)); lista.delete(s); } },
+    gravou(s, k, v, apagar = false) {
+      gen.set(s, (gen.get(s) || 0) + 1);
+      lista.delete(s);
+      const m = mem.get(s);
+      if (!m) return;
+      if (apagar) m.delete(k); else m.set(k, copia(s, v));
+    },
+    trocou(s, entradas) { gen.set(s, (gen.get(s) || 0) + 1); lista.delete(s); if (mem.has(s)) mem.set(s, new Map(entradas.map(([k, v]) => [k, copia(s, v)]))); },
+    descartar(s) { gen.set(s, (gen.get(s) || 0) + 1); mem.delete(s); lista.delete(s); },
+  };
+}
+
 function idbBackend(db) {
-  const allCache = new Map();
+  const esp = criarEspelho();
+  const carregando = new Map();
+  let canal = null;
+  try { canal = new BroadcastChannel('dieta-db'); canal.onmessage = (ev) => { if (ev.data?.store) esp.descartar(ev.data.store); }; } catch {}
+  const avisar = (s) => { try { canal?.postMessage({ store: s }); } catch {} };
   const tx = (store, modo, fn) => new Promise((ok, erro) => {
     const t = db.transaction(store, modo);
     const r = fn(t.objectStore(store));
@@ -95,22 +131,50 @@ function idbBackend(db) {
     t.onerror = () => erro(t.error);
     t.onabort = () => erro(t.error || new Error('Transação abortada'));
   });
+  /** Carrega a store inteira para o espelho (uma vez; chamadas simultâneas compartilham a mesma leitura). */
+  // Uma leitura em andamento só é compartilhada se nenhuma gravação aconteceu desde que começou (senão estaria velha).
+  function carregar(s) {
+    if (esp.tem(s)) return Promise.resolve(null);
+    const g = esp.geracao(s);
+    const atual = carregando.get(s);
+    if (atual && atual.g === g) return atual.p;
+    const p = tx(s, 'readonly', (o) => {
+      const rk = o.getAllKeys(), rv = o.getAll();
+      return { get result() { return [rk.result, rv.result]; } };
+    }).then(([keys, vals]) => {
+      const entradas = keys.map((k, i) => [k, vals[i]]);
+      esp.carregado(s, g, entradas);
+      return { g, entradas };
+    }).finally(() => { if (carregando.get(s)?.p === p) carregando.delete(s); });
+    carregando.set(s, { g, p });
+    return p;
+  }
   return {
     tipo: 'indexeddb',
-    get: (s, k) => tx(s, 'readonly', (o) => o.get(k)),
-    put: (s, k, v) => tx(s, 'readwrite', (o) => o.put(v, k)).then(() => { allCache.delete(s); return v; }),
-    del: (s, k) => tx(s, 'readwrite', (o) => o.delete(k)).then(() => { allCache.delete(s); }),
+    async get(s, k) {
+      if (esp.tem(s)) return esp.get(s, k);
+      if (s !== 'photos') carregar(s).catch(() => {});   // aquece a store (fotos não: Blobs ficariam todos na memória)
+      return tx(s, 'readonly', (o) => o.get(k));
+    },
+    put: (s, k, v) => tx(s, 'readwrite', (o) => o.put(v, k)).then(() => { esp.gravou(s, k, v); avisar(s); return v; }),
+    del: (s, k) => tx(s, 'readwrite', (o) => o.delete(k)).then(() => { esp.gravou(s, k, undefined, true); avisar(s); }),
     replaceStore: (s, entries) => tx(s, 'readwrite', (o) => {
       o.clear();
       for (const [k, v] of entries) o.put(v, k);
-    }).then(() => { allCache.delete(s); }),
+    }).then(() => { esp.trocou(s, entries); avisar(s); }),
     async getAll(s) {
-      if (s !== 'photos' && allCache.has(s)) return allCache.get(s);
+      // só devolve leitura sem gravação no meio; com gravações seguidas, tenta de novo (máx. 4) e por fim lê direto
+      for (let i = 0; i < 4; i++) {
+        if (esp.tem(s)) return esp.getAll(s);
+        const r = await carregar(s);
+        if (esp.tem(s)) return esp.getAll(s);
+        if (r && r.g === esp.geracao(s)) return r.entradas;
+      }
       const [keys, vals] = await Promise.all([tx(s, 'readonly', (o) => o.getAllKeys()), tx(s, 'readonly', (o) => o.getAll())]);
-      const out = keys.map((k, i) => [k, vals[i]]);
-      if (s !== 'photos') allCache.set(s, out);
-      return out;
+      return keys.map((k, i) => [k, vals[i]]);
     },
+    /** Carrega as stores em segundo plano (abertura do app), para a 1ª troca de aba já ler da memória. */
+    aquecer: (stores) => Promise.all(stores.map((s) => carregar(s).catch(() => {}))),
   };
 }
 
@@ -177,7 +241,10 @@ export function marcarAlteracoes(b, { agora = () => Date.now() } = {}) {
     }
     if (algum) { try { b.aoOutbox?.(); } catch {} }
   };
-  b.put = async (s, k, v) => { const r = await cru.put(s, k, v); await registrar(s, [[k, false]]); if (!ehEspelhoAtivo(s, k)) marca(); return r; };
+  // stores mescláveis (dia do diário): grava junto as marcas de exclusão dos itens que sumiram (ver mesclar.js)
+  b.put = async (s, k, v) => {
+    if (mesclavel(s) && sincronizavel(s, k)) v = marcarApagados(await cru.get(s, k), v, agora());
+    const r = await cru.put(s, k, v); await registrar(s, [[k, false]]); if (!ehEspelhoAtivo(s, k)) marca(); return r; };
   b.del = async (s, k) => { const r = await cru.del(s, k); await registrar(s, [[k, true]]); if (!ehEspelhoAtivo(s, k)) marca(); return r; };
   if (cru.replaceStore) b.replaceStore = async (s, entries) => {
     const antes = sincronizavel(s, '') || s === 'kv' ? (await cru.getAll(s)).map(([k]) => k) : [];

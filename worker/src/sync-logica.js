@@ -3,6 +3,8 @@
 //   sql.exec(query, ...params) -> cursor com .toArray() e .one()
 // Opcional: sql.transacao(fn) (no DO: ctx.storage.transactionSync). Padrão: chama fn direto.
 
+import { mesclavel, mesclarValores } from '../../js/mesclar.js';
+
 const MAX_MUDANCAS = 400;
 const HIST_POR_CHAVE = 30;
 const HIST_DIAS = 120;
@@ -60,6 +62,11 @@ function recebidaVence(nova, atual) {
   return nova.aparelho > atual.aparelho;
 }
 
+// Mescla por id de item só quando as duas versões são valores de uma store mesclável (nenhuma é exclusão).
+function mesclaveis(nova, atual) {
+  return mesclavel(nova.store) && !nova.excluido && !atual.excluido && nova.valor != null && atual.valor != null;
+}
+
 // ---------- Validação ----------
 function validar({ aparelho, mudancas }) {
   if (typeof aparelho !== 'string' || !aparelho) throw new ErroSync('aparelho ausente');
@@ -104,11 +111,23 @@ export function aplicarMudancas(sql, corpo, agora = Date.now()) {
       } else if (recebidaVence(nova, atual)) {
         paraHistorico(sql, atual, 'substituido', agora);
         seq += 1;
+        let valor = nova.valor;
+        if (mesclaveis(nova, atual)) valor = JSON.stringify(mesclarValores(JSON.parse(nova.valor), JSON.parse(atual.valor)));
         sql.exec('UPDATE registros SET valor=?, excluido=?, ts=?, aparelho=?, seq=? WHERE store=? AND chave=?',
-          nova.valor, excluido, nova.ts, aparelho, seq, nova.store, nova.chave);
+          valor, excluido, nova.ts, aparelho, seq, nova.store, nova.chave);
         avisar = true;
       } else {
         paraHistorico(sql, nova, 'conflito', agora);
+        if (mesclaveis(nova, atual)) {
+          // a perdedora pode ter itens que a vencedora não tem: mescla (ts/aparelho do vencedor ficam) e manda todos puxarem
+          const antes = JSON.parse(atual.valor);
+          const mescl = mesclarValores(antes, JSON.parse(nova.valor));
+          if (JSON.stringify(mescl) !== JSON.stringify(antes)) {
+            seq += 1;
+            sql.exec('UPDATE registros SET valor=?, seq=? WHERE store=? AND chave=?', JSON.stringify(mescl), seq, nova.store, nova.chave);
+            avisar = true;
+          }
+        }
       }
       ok.push(m.op);
     }

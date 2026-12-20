@@ -4,10 +4,12 @@ import { iniciarDB, db, db as bancoDados } from './db.js';
 import { estado, carregarEstado } from './state.js';
 import { $, $$, aviso, abrirFolha, fecharFolha, esqueleto, esc } from './ui.js';
 import { chaveData } from './utils.js';
-import { clientId, agendarPush, puxarSeMaisNovo, sincronizarAgora, statusSync, horaUltimoSync, renovarNoClique, estadoDrive, backupDevido, obterToken, enviarBackup, baixarBackup } from './drive.js';
+import { clientId, agendarPush, puxarSeMaisNovo, tokenValido, estadoDrive, backupDevido, obterToken, enviarBackup, baixarBackup } from './drive.js';
 import { montarBackup, importar, mesclarBackup } from './backup.js';
 import { syncNovoDisponivel, iniciarSyncReal, syncInstancia } from './sync-rede.js';
-import { abrirDetalhesSync, rotuloSync } from './views/sync-ui.js';
+import { abrirDetalhesSync } from './views/sync-ui.js';
+import { corDaBolinha, precisaSessaoWorker } from './sync-estado.js';
+import { lerWorkerUrl, lerSessaoWorker, autenticarWorker } from './worker-cli.js';
 import { carregarBase } from './foods.js';
 import { exigeLogin, lerSessaoAuth, renderTelaLogin } from './auth.js';
 import { aplicarCores } from './cores.js';
@@ -115,28 +117,55 @@ export async function navegar() {
 // ---------- Service worker com aviso de atualização ----------
 function registrarSW() {
   if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
-  // Atualização automática: o SW novo assume sozinho (skipWaiting) e o app recarrega.
-  // Procura versão nova ao abrir e sempre que o app volta ao primeiro plano.
+  // Versão nova: o SW novo ESPERA. A página só pede 'pular-espera' quando é seguro (nada em andamento,
+  // fora dos 10 s após voltar da câmera) ou quando a pessoa toca na faixa "Nova versão".
   const tinhaControle = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.register('./sw.js').then((reg) => {
-    if (reg.waiting) reg.waiting.postMessage('pular-espera');
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
-  }).catch((e) => console.warn('SW não registrado', e));
-  let recarregou = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!tinhaControle || recarregou) return;          // 1ª instalação não precisa recarregar
-    recarregou = true;
-    try { sessionStorage.setItem('atualizado', '1'); } catch {}
-    // não interrompe uma folha aberta nem um treino em andamento: espera terminar
+  let esperando = null, aplicando = false, oculto = 0;
+  const estadoTela = async (voltouHaMs) => {
+    const { podeRecarregar } = await import('./rascunhos.js');
+    const { formularioSujo } = await import('./ui.js');
+    const a = document.activeElement;
     const treinoEmCurso = () => { try { return !!localStorage.getItem('treinoAtivo'); } catch { return false; } };
-    if (treinoEmCurso()) {
-      aviso('Nova versão pronta — será aplicada ao concluir o treino.', { ms: 6000 });
-      const esperarFim = () => (!treinoEmCurso() && $('#folha').hidden ? location.reload() : setTimeout(esperarFim, 4000));
-      esperarFim();
-      return;
-    }
-    const recarregar = () => ($('#folha').hidden && !treinoEmCurso() ? location.reload() : setTimeout(recarregar, 1500));
-    recarregar();
+    const treinoAtivo = treinoEmCurso();
+    return podeRecarregar({
+      folhaAberta: !$('#folha').hidden,
+      focoEmCampo: !!a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable),
+      treinoAtivo, formularioSujo: formularioSujo(), voltouHaMs,
+    });
+  };
+  const aplicar = () => { if (esperando && !aplicando) { aplicando = true; esperando.postMessage('pular-espera'); } };
+  const faixa = () => {
+    if ($('#faixa-atualizar')) return;
+    const b = document.createElement('button');
+    b.id = 'faixa-atualizar'; b.type = 'button';
+    b.textContent = 'Nova versão, toque para atualizar';
+    b.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(76px + env(safe-area-inset-bottom,0px));z-index:60;min-height:44px;padding:0 18px;border-radius:22px;border:0;background:#4a4a55;color:#fff;font:inherit;font-size:.9rem;box-shadow:0 2px 10px rgba(0,0,0,.25)';
+    b.onclick = () => { b.remove(); aplicar(); };
+    document.body.appendChild(b);
+  };
+  const novaVersao = (w) => {
+    if (!tinhaControle || !w) return;
+    esperando = w;
+    faixa();                                           // discreta; só recarrega quando tocada (ou na reabertura, se livre)
+  };
+  navigator.serviceWorker.register('./sw.js').then((reg) => {
+    if (reg.waiting) novaVersao(reg.waiting);
+    reg.addEventListener('updatefound', () => {
+      const w = reg.installing;
+      w?.addEventListener('statechange', () => { if (w.state === 'installed') novaVersao(w); });
+    });
+    document.addEventListener('visibilitychange', async () => {
+      if (document.visibilityState === 'hidden') { oculto = Date.now(); return; }
+      reg.update().catch(() => {});
+      // reaberto depois de um bom tempo (não é viagem à câmera) e tela livre: aplica sozinho
+      if (esperando && oculto && Date.now() - oculto >= 120000 && await estadoTela(Infinity)) aplicar();
+      oculto = 0;
+    });
+  }).catch((e) => console.warn('SW não registrado', e));
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!tinhaControle || !aplicando) return;          // só recarrega se a própria página pediu
+    try { sessionStorage.setItem('atualizado', '1'); } catch {}
+    location.reload();
   });
   try {
     if (sessionStorage.getItem('atualizado')) { sessionStorage.removeItem('atualizado'); aviso('App atualizado'); }
@@ -210,36 +239,20 @@ async function iniciar() {
 let syncListenersLigados = false;
 let timerIntervaloSync = null;
 
-const SYNC_ROTULO = {
-  ok: 'Sincronizado',
-  sincronizando: 'Sincronizando…',
-  pendente: 'Pendente',
-  expirado: 'Tocar p/ sync',
-  offline: 'Offline',
-};
-
 // Com Worker + sessão, o sync novo (WebSocket, js/sync.js) é o meio de sincronizar e o Drive vira só backup diário.
-// Sem Worker/sessão, ou se o servidor responder 503, vale o comportamento antigo do Drive.
+// Sem sessão do Worker o app tenta obtê-la sozinho (token do Drive -> autenticarWorker); o Drive antigo é só reserva.
 let modoNovo = false;
 
+/** Estado do indicador (menu lateral no PC e bolinha no topo no celular): mesma regra pura, corDaBolinha. */
 function atualizarIndicadorSync() {
-  const btn = $('#btn-sync-nav');
-  if (!btn) return;
-  if (modoNovo && syncInstancia()) {
-    const r = rotuloSync(syncInstancia().estado());
+  const r = corDaBolinha(syncInstancia()?.estado?.(), modoNovo && syncInstancia() ? 'novo' : 'antigo', navigator.onLine !== false);
+  for (const btn of $$('#btn-sync-nav, #btn-sync-dot')) {
     btn.dataset.status = r.status;
-    const t = $('#nav-sync-txt');
-    if (t) t.textContent = r.txt;
-    return;
+    btn.setAttribute('aria-label', r.txt);
   }
-  const st = statusSync();
-  btn.dataset.status = st;
-  const txt = $('#nav-sync-txt');
-  if (!txt) return;
-  const h = horaUltimoSync();
-  txt.textContent = st === 'ok' && h ? `Sync · ${h}` : (SYNC_ROTULO[st] || 'Sync');
+  const t = $('#nav-sync-txt');
+  if (t) t.textContent = r.txt;
 }
-
 let redesenhoPendente = false;
 const campoComFoco = () => { const a = document.activeElement; return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
 document.addEventListener('focusout', () => setTimeout(() => {
@@ -260,10 +273,17 @@ async function aoAtualizarRemoto() {
 /** Uma mesclagem com o backup do Drive antes da primeira subida (nada que só estava lá se perde). */
 async function mesclarComDrive() {
   if (!estadoDrive().conectado) return;
-  const token = await obterToken();
-  if (!token) return;
-  const { obj } = await baixarBackup(token);
-  await importar(mesclarBackup(await montarBackup(false), obj), { preservarTreinoAtivo: true });
+  let cancelado = false;
+  const trabalho = (async () => {
+    const token = await obterToken();
+    if (!token) return;
+    const { obj } = await baixarBackup(token);
+    if (cancelado) return;
+    await importar(mesclarBackup(await montarBackup(false), obj), { preservarTreinoAtivo: true });
+  })();
+  trabalho.catch(() => {});
+  // 15 s no máximo: se o Drive demorar, segue sem ele (a mesclagem acontece na próxima vez)
+  await Promise.race([trabalho, new Promise((ok) => setTimeout(() => { cancelado = true; ok(); }, 15000))]);
 }
 
 /** No modo novo o Drive guarda só uma cópia por dia (arquivo inteiro). */
@@ -274,6 +294,66 @@ async function backupDiarioDrive() {
     const token = await obterToken();
     if (token) await enviarBackup(token);
   } catch (e) { console.warn('Backup diário no Drive:', e?.message || e); }
+}
+
+let obtendoSessao = null, ultimaTentativaSessao = 0;
+/**
+ * Obtém a sessão do Worker sozinho (token do Drive -> autenticarWorker) e liga o sync novo.
+ * `interativo` só em toque do usuário (pode abrir o login do Google). Devolve true se o sync novo ficou ligado.
+ */
+function garantirSessaoWorker({ interativo = false } = {}) {
+  if (obtendoSessao) return obtendoSessao;
+  ultimaTentativaSessao = Date.now();
+  obtendoSessao = (async () => {
+    const token = tokenValido() || await obterToken({ interativo });
+    if (!token) return false;
+    await autenticarWorker({ accessToken: token });
+    if (!syncNovoDisponivel()) return false;
+    if (!modoNovo) ligarSyncNovo();
+    atualizarIndicadorSync();
+    return true;
+  })().finally(() => { obtendoSessao = null; });
+  return obtendoSessao;
+}
+
+/** Ao abrir / voltar ao primeiro plano / ficar online: renova a sessão se faltar ou estiver para vencer (no máximo 1 tentativa por minuto). */
+async function tentarSessaoSozinho() {
+  if (!precisaSessaoWorker({ url: lerWorkerUrl(), sessao: lerSessaoWorker(), agora: Date.now(), loginFeito: !!lerSessaoAuth() })) return;
+  if (Date.now() - ultimaTentativaSessao < 60000) return;
+  try { if (await garantirSessaoWorker()) return; } catch (e) { console.warn('sessão do Worker:', e?.message || e); }
+  // reserva: sem como obter a sessão, o Drive antigo ainda traz o que o outro aparelho enviou
+  if (!modoNovo && tokenValido()) puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto }).catch(() => {});
+}
+
+/** Toque no indicador: sempre faz algo e mostra o resultado. */
+async function aoTocarSync() {
+  try {
+    const s = modoNovo ? syncInstancia() : null;
+    if (s) {
+      aviso('Sincronizando…', { ms: 1500 });
+      await s.sincronizarAgora();
+      atualizarIndicadorSync();
+      const n = s.estado();
+      aviso(n.estado === 'ok' ? 'Tudo sincronizado.' : corDaBolinha(n, 'novo').txt, { ms: 4000 });
+      return;
+    }
+    aviso('Conectando ao servidor…', { ms: 2500 });
+    if (await garantirSessaoWorker({ interativo: true })) aviso('Conectado. Sincronizando…', { ms: 3000 });
+    else aviso('Não foi possível conectar: entre com o Google de novo.', { ms: 6000 });
+  } catch (e) {
+    atualizarIndicadorSync();
+    aviso(e?.message || 'Não foi possível sincronizar.', { ms: 6000 });
+  }
+}
+
+/** Toque curto sincroniza; toque longo (0,6 s) abre os detalhes. */
+function ligarToqueSync(btn) {
+  let timer = null, longo = false;
+  const cancelar = () => { clearTimeout(timer); timer = null; };
+  btn.onpointerdown = () => { longo = false; cancelar(); timer = setTimeout(() => { longo = true; if (modoNovo) abrirDetalhesSync(); }, 600); };
+  btn.onpointerup = btn.onpointerleave = btn.onpointercancel = cancelar;
+  btn.oncontextmenu = (ev) => ev.preventDefault();
+  btn.onclick = () => { if (longo) { longo = false; return; } aoTocarSync(); };
 }
 
 function ligarSyncNovo() {
@@ -292,6 +372,8 @@ function ligarSyncNovo() {
 function aquecerAppEmOcioso() {
   const ocioso = window.requestIdleCallback || ((f) => setTimeout(f, 1500));
   ocioso(() => {
+    // espelho em memória das stores usadas pelas abas: a 1ª troca já lê da memória (v47)
+    bancoDados.aquecer?.(['kv', 'diary', 'water', 'weights', 'workouts', 'routines', 'skinfolds', 'circumferences', 'pantry', 'customFoods', 'recipes', 'evaluations']);
     for (const r of ['adicionar', 'treino']) {
       carregarModulo(r).catch(() => {});
     }
@@ -387,49 +469,21 @@ async function iniciarAppPosAuth() {
     window.addEventListener('dieta-mudou', () => { if (!modoNovo) agendarPush(); });
     window.addEventListener('dieta-sync-status', atualizarIndicadorSync);
     window.addEventListener('dieta-treino-ativo', atualizarIndicadorTreino);
-    window.addEventListener('focus', () => { if (!modoNovo) puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto }).catch(() => {}); });
-    window.addEventListener('online', () => {
-      atualizarIndicadorSync();
-      if (!modoNovo) puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto, forcar: true }).catch(() => {});
-    });
+    window.addEventListener('focus', () => { if (!modoNovo) tentarSessaoSozinho(); });
+    window.addEventListener('online', () => { atualizarIndicadorSync(); tentarSessaoSozinho(); });
     window.addEventListener('offline', atualizarIndicadorSync);
     document.addEventListener('visibilitychange', () => {
-      if (modoNovo) return;                                  // o sync novo cuida da visibilidade sozinho
       if (document.visibilityState === 'visible') {
         atualizarIndicadorTreino();
         verificarTreinoEsquecido();
-        puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto }).catch(() => {});
+        tentarSessaoSozinho();                                 // modo novo: só renova se a sessão estiver vencendo
       } else {
         notificarTreinoEsquecidoSePermitido();
-        puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto, forcar: true }).catch(() => {});
+        if (!modoNovo && tokenValido()) puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto, forcar: true }).catch(() => {});
       }
     });
-    // Renovação silenciosa no próximo toque caso o token OAuth tenha expirado (padrão Rádio)
-    document.addEventListener('click', () => {
-      if (modoNovo) return;
-      renovarNoClique({ aoAtualizar: aoAtualizarRemoto }).catch(() => {});
-    }, { passive: true });
-    const btnSync = $('#btn-sync-nav');
-    if (btnSync) {
-      btnSync.onclick = async () => {
-        if (modoNovo) { abrirDetalhesSync(); return; }
-        try {
-          const r = await sincronizarAgora({ interativo: true, aoAtualizar: aoAtualizarRemoto });
-          if (!r?.atualizado && !r?.semToken) aviso('Tudo sincronizado.');
-        } catch (e) {
-          aviso(e?.message || 'Não foi possível sincronizar.');
-        }
-      };
-    }
-    if (!timerIntervaloSync) {
-      timerIntervaloSync = setInterval(() => {
-        if (!modoNovo && document.visibilityState === 'visible' && navigator.onLine !== false) {
-          puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto }).catch(() => {});
-        }
-      }, 25000);
-    }
+    for (const btnSync of $$('#btn-sync-nav, #btn-sync-dot')) ligarToqueSync(btnSync);
   }
-
   // Checa novidades do outro aparelho logo após abrir (sem disputar CPU com a primeira pintura)
   if (syncNovoDisponivel()) ligarSyncNovo();
   else setTimeout(() => puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto, forcar: true }).catch(() => {}), 1800);

@@ -53,11 +53,19 @@ export async function testarWorker() {
 export async function autenticarWorker({ accessToken, idToken }) {
   const url = lerWorkerUrl();
   if (!url) return null;
-  const r = await fetch(`${url}/auth/google`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ accessToken, idToken }),
-  });
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 15000);          // a primeira sincronização nunca fica pendurada
+  let r;
+  try {
+    r = await fetch(`${url}/auth/google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accessToken, idToken }),
+      signal: ctl.signal,
+    });
+  } catch (e) {
+    throw new Error(e?.name === 'AbortError' ? 'O servidor demorou demais para responder (15 s).' : (e?.message || 'Sem conexão com o servidor.'));
+  } finally { clearTimeout(timer); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.sessionToken) throw new Error(j.erro || 'Falha ao autenticar no Worker.');
   salvarSessaoWorker(j.sessionToken, j.exp);

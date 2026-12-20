@@ -2,6 +2,7 @@
 // com as regras de conflito da spec (mais novo vence, empate pelo aparelho maior, perdedor vai ao histórico, tombstone).
 import { criarBackendMemoria, migrar, KV_LOCAIS, SCHEMA_VERSION } from '../js/db.js';
 import { criarSync, localVence } from '../js/sync.js';
+import { mesclavel, mesclarValores } from '../js/mesclar.js';
 
 const clone = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
 const macrotarefa = () => new Promise((ok) => setTimeout(ok, 0));
@@ -14,10 +15,18 @@ function servidorFalso() {
     const k = `${m.store}|${m.chave}`, at = registros.get(k);
     const novo = { store: m.store, chave: m.chave, valor: clone(m.valor), excluido: !!m.excluido, ts: m.ts, aparelho: ap };
     const vence = !at || m.ts > at.ts || (m.ts === at.ts && ap > at.aparelho);
+    const mescla = at && mesclavel(m.store) && !novo.excluido && !at.excluido;   // igual ao servidor real (sync-logica.js)
     if (vence) {
       if (at) historico.push({ ...at, motivo: 'substituido' });
+      if (mescla) novo.valor = mesclarValores(novo.valor, clone(at.valor));
       registros.set(k, { ...novo, seq: ++seq });
-    } else historico.push({ ...novo, motivo: 'conflito' });
+    } else {
+      historico.push({ ...novo, motivo: 'conflito' });
+      if (mescla) {
+        const m2 = mesclarValores(clone(at.valor), novo.valor);
+        if (JSON.stringify(m2) !== JSON.stringify(at.valor)) registros.set(k, { ...at, valor: m2, seq: ++seq });
+      }
+    }
   }
   return {
     registros, historico, get seq() { return seq; }, get enviosRecebidos() { return enviosRecebidos; },
@@ -148,15 +157,15 @@ export async function testes(t, eq) {
     const r = { t: 100 }, srv = servidorFalso(), A = novoAparelho('A', srv, r), B = novoAparelho('B', srv, r);
     await A.sync.iniciar(); await B.sync.iniciar();
     A.rede.on = false;
-    await editar(A, r, 1000, 'diary', 'x', { v: 'A' });
-    await editar(B, r, 2000, 'diary', 'x', { v: 'B' }); await B.sync.enviar();
+    await editar(A, r, 1000, 'weights', 'x', { v: 'A' });
+    await editar(B, r, 2000, 'weights', 'x', { v: 'B' }); await B.sync.enviar();
     A.rede.on = true;
     await A.sync.puxar();                                   // remoto mais novo: grava o remoto, guarda o local na fila
-    eq(await val(A, 'diary', 'x'), { v: 'B' });
-    eq(await fila(A), ['diary|x']);
+    eq(await val(A, 'weights', 'x'), { v: 'B' });
+    eq(await fila(A), ['weights|x']);
     await A.sync.enviar();
     eq(await fila(A), []);
-    eq(srv.registros.get('diary|x').valor, { v: 'B' });
+    eq(srv.registros.get('weights|x').valor, { v: 'B' });
     eq(srv.historico.some((h) => h.valor?.v === 'A'), true);
   });
 
@@ -323,4 +332,38 @@ export async function testes(t, eq) {
     eq(srv.registros.has('weights|c'), true); eq(srv.registros.has('weights|ruim'), false);
     eq((await A.db.cru.get('syncMeta', 'rejeitados')).length, 1);
     eq(tamanhos[0], 4); eq(tamanhos.includes(2), true);
-  });}
+  });
+
+  const dia = (...itens) => ({ data: '2026-12-20', nomes: {}, refeicoes: { almoco: itens } });
+  const item = (id, ts = 50) => ({ id, ts, nome: id });
+  const ids = (v) => (v?.refeicoes?.almoco || []).map((i) => i.id).sort();
+
+  t('v48 2 aparelhos offline adicionam itens diferentes no mesmo dia: ambos convergem com os 2 itens', async () => {
+    const r = { t: 100 }, srv = servidorFalso(), A = novoAparelho('A', srv, r), B = novoAparelho('B', srv, r);
+    await A.sync.iniciar(); await B.sync.iniciar();
+    A.rede.on = false; B.rede.on = false;
+    await editar(A, r, 1000, 'diary', 'd', dia(item('a1', 1000)));
+    await editar(B, r, 2000, 'diary', 'd', dia(item('b1', 2000)));
+    A.rede.on = true; await A.sync.sincronizarAgora();
+    B.rede.on = true; await B.sync.sincronizarAgora();
+    r.t = 3000; await A.sync.sincronizarAgora(); await B.sync.sincronizarAgora(); await A.sync.sincronizarAgora();
+    eq(ids(await val(A, 'diary', 'd')), ['a1', 'b1']); eq(ids(await val(B, 'diary', 'd')), ['a1', 'b1']);
+    eq(ids(srv.registros.get('diary|d').valor), ['a1', 'b1']);
+    eq(await fila(A), []); eq(await fila(B), []);
+  });
+
+  t('v48 um aparelho apaga o item X enquanto o outro adiciona Y: convergem sem X e com Y', async () => {
+    const r = { t: 100 }, srv = servidorFalso(), A = novoAparelho('A', srv, r), B = novoAparelho('B', srv, r);
+    await A.sync.iniciar(); await B.sync.iniciar();
+    await editar(A, r, 200, 'diary', 'd', dia(item('x', 200), item('k', 200)));
+    await A.sync.enviar(); await macrotarefa();
+    eq(ids(await val(B, 'diary', 'd')), ['k', 'x']);
+    A.rede.on = false; B.rede.on = false;
+    await editar(A, r, 1000, 'diary', 'd', dia(item('k', 200)));                                    // A apaga X
+    await editar(B, r, 2000, 'diary', 'd', dia(item('x', 200), item('k', 200), item('y', 2000)));   // B adiciona Y
+    for (const ap of [A, B]) { ap.rede.on = true; await ap.sync.sincronizarAgora(); }
+    r.t = 3000; await A.sync.sincronizarAgora(); await B.sync.sincronizarAgora(); await A.sync.sincronizarAgora();
+    eq(ids(await val(A, 'diary', 'd')), ['k', 'y']); eq(ids(await val(B, 'diary', 'd')), ['k', 'y']);
+    eq(ids(srv.registros.get('diary|d').valor), ['k', 'y']);
+  });
+}

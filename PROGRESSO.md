@@ -1,6 +1,12 @@
 # PROGRESSO
 
-**Etapa atual:** v46 (**Dieta** — 5 melhorias estilo MacroFactor: gráficos com faixa e scrubbing, registro em lote, sugestões por horário + favoritos redondos, busca em pílula embaixo no celular e check-in semanal em 2 passos).
+**Etapa atual:** v47 (**Dieta** — velocidade, sync que não se perde, mesclagem por item, sem recarregar sozinho; ramo v47-cc; falta rodar worker/publicar.ps1 para a mesclagem valer no servidor).
+
+**Dieta v47 — Velocidade, sync sem perda e sem recarregar sozinho (v47, 2026-12-20)**
+- **Velocidade:** espelho do IndexedDB em memória; Diário e Corpo pintam antes e completam depois. Medido (CPU 4×, 365 dias, 250 treinos, aba já visitada): Diário pinta 300–366 → 110–145 ms; leituras do banco no Diário ~680 → ~85 ms; maior travamento do Corpo ~230 → ~60 ms.
+- **Sync:** sessão do Worker obtida sozinha (causa das mudanças do notebook que não chegavam ao celular); bolinha de status no topo; mesclagem por item do diário (cliente e servidor) com marca de exclusão.
+- **Recarregamento:** atualização só com tela livre ou no toque de "Nova versão"; rascunho das folhas no IndexedDB.
+- **Para ativar no servidor:** rodar `worker/publicar.ps1`.
 
 **Dieta v46 — Melhorias estilo MacroFactor (v46, 2026-12-20)**
 - **Gráficos (`js/progress.js`, `js/chart.js`, `js/views/progresso.js`):** Tendência de peso (lilás `#a78bfa`) com pontos discretos da balança apenas nos dias reais (interpolação linear só para desenhar a linha de tendência), topo com `Tendência média` grande e cápsulas `Balança`/`Diferença`, seletor `1S 1M 3M 6M 1A Tudo` em pílula e scrubbing por `pointer events` (dedo e mouse). Gasto estimado (cobre/pêssego `#e8956a`) com faixa sombreada de variação/confiança e cursor vertical. Novos cartões `Mudanças de peso` e `Mudanças no gasto` com janelas de 3, 7 e 14 dias e mini-gráfico (sparkline).
