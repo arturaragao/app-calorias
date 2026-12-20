@@ -220,7 +220,9 @@ export function migrarMetas(metas, peso = 0, massaMagra = null) {
 
 /** Resolve um conjunto em valores efetivos (kcal e gramas) usando o peso (e massa magra opcional). */
 export function resolverConjunto(c, peso, opts = {}) {
-  const massaMagra = Number(opts?.massaMagra ?? opts) > 0 && typeof opts === 'object' ? Number(opts.massaMagra) : null;
+  // massa magra: a informada agora ou a guardada no conjunto ao salvar (o Diário não lê as dobras)
+  const mmBruta = Number((opts && typeof opts === 'object' ? opts.massaMagra : null) ?? c.massaMagraRef);
+  const massaMagra = mmBruta > 0 ? mmBruta : null;
   const protBase = c.protBase === 'massa_magra' && massaMagra > 0 ? 'massa_magra' : 'peso';
   const k = Math.max(0, Number(c.kcal) || 0);
   let prot = 0, gord = 0;

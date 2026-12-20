@@ -4,6 +4,9 @@
 
 import { db } from '../db.js';
 import { estado, salvarMetas, salvarConfig, pesoAtual } from '../state.js';
+
+/** Guarda a massa magra da última avaliação nos conjuntos, para o Diário calcular a proteína igual a esta tela. */
+const comMassaMagra = (m, mm) => (mm > 0 ? { ...m, base: { ...m.base, massaMagraRef: mm }, semana: (m.semana || []).map((c) => ({ ...c, massaMagraRef: mm })) } : m);
 import { ic } from '../icones.js';
 import {
   resolverConjunto, gramasParaPct,
@@ -282,7 +285,7 @@ function desenhar() {
     m.treinoExtra = Math.round(v);
     const salvo = structuredClone(estado.metas);
     salvo.treinoExtra = m.treinoExtra;
-    await salvarMetas(registrarHistorico(salvo, chaveData()));
+    await salvarMetas(registrarHistorico(comMassaMagra(salvo, dobraRecente?.mMagra), chaveData()));
     aviso(m.treinoExtra ? `Dia de treino: +${m.treinoExtra} kcal (vale a partir de hoje)` : 'Dia de treino sem extra de calorias');
   };
 
@@ -307,7 +310,7 @@ function desenhar() {
     }
     sincronizarCarb(m.base);
     m.semana.forEach(sincronizarCarb);
-    await salvarMetas(registrarHistorico(m, chaveData()));
+    await salvarMetas(registrarHistorico(comMassaMagra(m, dobraRecente?.mMagra), chaveData()));
     aviso('Metas salvas');
     location.hash = '#diario';
   };
