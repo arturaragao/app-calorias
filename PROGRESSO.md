@@ -1,6 +1,8 @@
 # PROGRESSO
 
-**Etapa atual:** v47 (**Dieta** — velocidade, sync que não se perde, mesclagem por item, sem recarregar sozinho; ramo v47-cc; falta rodar worker/publicar.ps1 para a mesclagem valer no servidor).
+**Etapa atual:** v48 (**Dieta** — botão + fixo na busca, g/mL por padrão, % ultraprocessados, aviso de sódio, plantas/semana, micronutrientes por equivalente TBCA/TACO, reabrir folha após recarga).
+
+**Dieta v48 (2026-12-20)** — Antigravity (2 tarefas) + Duet: + fixo em coluna de 44 px e nome com reticências; unidade padrão g/mL; % kcal de ultraprocessados (NOVA), aviso ao passar de 2.000 mg de sódio, contador de plantas distintas na semana (meta 30); equivalente TBCA/TACO para micronutrientes (impresso > equivalente > estimado por IA, com origem visível); reabrir folha de quantidade/rótulo após recarga. 281 testes.
 
 **Dieta v47 — Velocidade, sync sem perda e sem recarregar sozinho (v47, 2026-12-20)**
 - **Velocidade:** espelho do IndexedDB em memória; Diário e Corpo pintam antes e completam depois. Medido (CPU 4×, 365 dias, 250 treinos, aba já visitada): Diário pinta 300–366 → 110–145 ms; leituras do banco no Diário ~680 → ~85 ms; maior travamento do Corpo ~230 → ~60 ms.
