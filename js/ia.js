@@ -474,7 +474,7 @@ Link: ${url}`;
     let status = 0, j = {}, usouWorker = false;
     if (usaWorker) {
       try {
-        const resp = await chamarGeminiPeloWorker(modelo, { contents: payloadObj.contents, generationConfig: payloadObj.generationConfig });
+        const resp = await chamarGeminiPeloWorker(modelo, payloadObj);
         if (resp) { status = resp.status; j = resp.json || {}; usouWorker = true; }
       } catch (e) {
         if (!chave) throw new Error(e?.message || 'Não foi possível falar com o Worker Cloudflare.');

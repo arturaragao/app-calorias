@@ -14,7 +14,8 @@ const MODELOS_PERMITIDOS = new Set([
 ]);
 const SESSAO_DIAS = 90;
 export const MAX_CORPO_GEMINI_BYTES = 8 * 1024 * 1024;
-export const CHAVES_GEMINI_PERMITIDAS = new Set(['contents', 'generationConfig', 'systemInstruction']);
+export const CHAVES_GEMINI_PERMITIDAS = new Set(['contents', 'generationConfig', 'systemInstruction', 'tools']);
+export const TOOLS_GEMINI_PERMITIDAS = new Set(['url_context', 'google_search']);
 const COTA_PADRAO_DIA = 400;
 const COTA_TTL_SEG = 2 * 86400;
 const enc = new TextEncoder();
@@ -39,6 +40,11 @@ export function validarPayloadGemini(payload) {
   }
   if (!Array.isArray(payload.contents) || !payload.contents.length) {
     return { ok: false, erro: 'Campo contents obrigatório.' };
+  }
+  if (payload.tools !== undefined) {
+    const ok = Array.isArray(payload.tools) && payload.tools.length <= 2
+      && payload.tools.every((t) => t && typeof t === 'object' && Object.keys(t).length === 1 && TOOLS_GEMINI_PERMITIDAS.has(Object.keys(t)[0]));
+    if (!ok) return { ok: false, erro: 'Ferramenta não permitida no payload.' };
   }
   return { ok: true };
 }

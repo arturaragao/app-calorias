@@ -1845,7 +1845,8 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
     eq(WK.origemPermitida('https://arturaragao.github.io'), 'https://arturaragao.github.io');
     eq(WK.origemPermitida('https://malicioso.com'), '');
     eq(WK.validarPayloadGemini({ contents: [{ parts: [{ text: 'oi' }] }], generationConfig: {}, systemInstruction: {} }).ok, true);
-    eq(WK.validarPayloadGemini({ contents: [{ parts: [{ text: 'oi' }] }], tools: [] }).ok, false);
+    eq(WK.validarPayloadGemini({ contents: [{ parts: [{ text: 'oi' }] }], tools: [{ functionDeclarations: [] }] }).ok, false);
+    eq(WK.validarPayloadGemini({ contents: [{ parts: [{ text: 'oi' }] }], tools: [{ url_context: {} }] }).ok, true);
     eq(WK.validarPayloadGemini({ contents: [{ parts: [{ text: 'oi' }] }], extra: 1 }).ok, false);
     eq(WK.validarPayloadGemini({ contents: [] }).ok, false);
     eq(WC.workerUrlValida('https://dieta-api.exemplo.workers.dev'), true);
