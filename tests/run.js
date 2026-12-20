@@ -1727,7 +1727,7 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
       throw new Error('graficoExercicioSVG sem pontos/tooltip interativos');
     }
     const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-    if (!sw.includes("const VERSAO = 'v49'")) throw new Error('sw.js não está em v49');
+    if (!sw.includes("const VERSAO = 'v50'")) throw new Error('sw.js não está em v50');
     if (/caches\.open\([^)]*midia/.test(sw) || sw.includes("resp.type === 'opaque'")) {
       throw new Error('sw.js ainda faz cache opaco pesado!');
     }
@@ -2808,6 +2808,14 @@ t('v49: colar histórico lê blocos de dobras e medidas', async () => {
   eq(B.sitioPorNome('Abdominal inferior'), null);
   eq(r.medidas[0].data, '2026-01-09'); eq(r.medidas[0].linhas[1].v, 33.5); eq(r.erros.length, 1);
   eq(B.circPorNome('Braço D relaxado', B.CIRC_PADRAO), 'bracoDRel'); eq(B.circPorNome('Coxa D (junto ao glúteo)', B.CIRC_PADRAO), 'coxaD');
+});
+
+
+t('v50: service worker procura só no cache do Dieta, sem varrer os caches do Rádio e do Pato', async () => {
+  const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+  if (/caches\.match\(/.test(sw) || /ignoreSearch/.test(sw.replace(/\/\/.*$/gm, ''))) throw new Error('sw.js ainda usa caches.match global ou ignoreSearch');
+  const A = await import('../js/armazenamento.js');
+  eq(A.donoDoNome('calorias-v50'), 'Dieta'); eq(A.donoDoNome('bcbr-img'), 'Rádio'); eq(A.donoDoNome('pato-v3'), 'Pato'); eq(A.donoDoNome('xyz'), 'Outros sites');
 });
 
 // ---------- Resultado ----------

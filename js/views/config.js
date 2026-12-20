@@ -347,6 +347,7 @@ export async function render(tela) {
       idResumo: 'cfg-sum-arm',
       aberto: !!abertos.arm,
       corpo: `<p class="mudo" id="arm" style="margin-top:0">…</p>
+      <button class="btn bloco" data-medir-arm style="margin-bottom:8px">Ver o que ocupa espaço</button><div id="arm-det"></div>
       <button class="btn perigo bloco" data-apagar-tudo>Apagar todos os dados</button>`,
     })}
     <p class="secao">Sistema</p>
@@ -597,6 +598,20 @@ export async function render(tela) {
         infoBackup(tela);
       } catch (err) { console.error(err); aviso('Falha ao exportar: ' + err.message); }
       b.disabled = false;
+      return;
+    }
+    if ('medirArm' in b.dataset) {
+      b.disabled = true; b.textContent = 'Medindo…';
+      try {
+        const { medirArmazenamento } = await import('../armazenamento.js');
+        const { STORES } = await import('../db.js');
+        const r = await medirArmazenamento(db, STORES);
+        const mb = (x) => `${fmtNum(Math.round((x / 1048576) * 10) / 10)} MB`;
+        const linhas = Object.entries(r.porDono).sort((a, c) => c[1] - a[1]).map(([d, x]) => `<tr><td>${esc(d)}</td><td>${mb(x)}</td></tr>`).join('');
+        $('#arm-det', tela).innerHTML = `<table class="tabela num"><tr><th>Site</th><th>Espaço</th></tr>${linhas}</table>
+          <p class="mudo">O endereço arturaragao.github.io é dividido por todos os seus sites, por isso o total inclui o Rádio e o Pato. O Dieta não apaga dados dos outros sites.</p>`;
+      } catch (err) { $('#arm-det', tela).textContent = 'Não consegui medir: ' + err.message; }
+      b.disabled = false; b.textContent = 'Ver o que ocupa espaço';
       return;
     }
     if ('apagarTudo' in b.dataset) {

@@ -390,3 +390,7 @@
 ## v49 (20/12/2026)
 - Registros › Dobras e Medidas: botão "Colar histórico" importa avaliações antigas por texto (blocos por data, Picanha = lombar, dobras extras guardadas sem entrar no cálculo, peso mais próximo até 10 dias, desfazer). Dados pessoais ficam só no aparelho/sincronização, nunca no repositório.
 - Servidor: aceita o ID OAuth público do app além do do servidor (corrige "Token do Google inválido").
+
+## v50 (20/12/2026)
+- Velocidade: o service worker procurava cada arquivo com `caches.match(..., {ignoreSearch})`, que varre TODOS os caches do endereço arturaragao.github.io (o Rádio e o Pato guardam milhares de imagens ali). Agora abre só o cache do Dieta e procura a chave exata, sem a parte `?v=`.
+- Configurações › Armazenamento: botão "Ver o que ocupa espaço" separa o total por site (Dieta, Rádio, Pato, outros). O Dieta nunca apaga dados dos outros sites.

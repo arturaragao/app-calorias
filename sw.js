@@ -1,5 +1,5 @@
 // sw.js — cache versionado leve (offline). Ao mudar arquivos, incremente VERSAO.
-const VERSAO = 'v49';   // manter igual a js/versao.js
+const VERSAO = 'v50';   // manter igual a js/versao.js
 const CACHE = `calorias-${VERSAO}`;
 const CACHE_DADOS = 'calorias-dados-v1';
 const ARQUIVOS_DADOS = new Set(['foods.json', 'porcoes.json']);
@@ -15,7 +15,7 @@ const ARQUIVOS = [
   'js/nutri-plus.js', 'js/projetos.js', 'js/views/nutri.js', 'js/views/projeto-ui.js',
   'js/custom.js', 'js/csv.js', 'js/photos.js', 'js/off.js', 'js/views/scanner.js',
   'js/body.js', 'js/chart.js', 'js/views/registros.js', 'js/views/reg-peso.js', 'js/views/reg-agua.js',
-  'js/views/reg-medidas.js', 'js/views/reg-dobras.js', 'js/views/importar-medidas.js',
+  'js/views/reg-medidas.js', 'js/views/reg-dobras.js', 'js/views/importar-medidas.js', 'js/armazenamento.js',
   'js/views/diario.js', 'js/views/adicionar.js', 'js/views/quantidade.js', 'js/views/metas.js',
   'js/views/onboarding.js', 'js/views/config.js', 'js/views/progresso.js',
   'js/progress.js', 'js/backup.js', 'js/versao.js',
@@ -62,13 +62,13 @@ async function aquecerCache() {
   const faltam = [];
   for (const u of ARQUIVOS) {
     const dest = ehArquivoDados(u) ? cDados : c;
-    if (!(await dest.match(u, { ignoreSearch: true }))) faltam.push(u);
+    if (!(await dest.match(new URL(u, self.registration.scope).href))) faltam.push(u);
   }
   for (let i = 0; i < faltam.length; i += 3) {
     await Promise.allSettled(faltam.slice(i, i + 3).map(async (u) => {
       try {
         const r = await fetch(u);
-        if (r && r.ok) await (ehArquivoDados(u) ? cDados : c).put(u, r);
+        if (r && r.ok) await (ehArquivoDados(u) ? cDados : c).put(new URL(u, self.registration.scope).href, r);
       } catch {}
     }));
     await new Promise((r) => setTimeout(r, 150));
@@ -102,19 +102,22 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   // Respostas opacas cross-origin (ex.: repcountapp.com) sofrem padding de ~7 MB cada no Chromium e inflam o armazenamento.
   // Cache-first apenas para arquivos da própria origem; dados (foods.json/porcoes.json) ficam em CACHE_DADOS persistente.
+  // Abre o cache DO DIETA pelo nome e procura a chave exata (sem ?v=). Nunca usar caches.match com ignoreSearch:
+  // o endereço é dividido com o Rádio e o Pato, cujos caches têm milhares de imagens, e a busca varria todos eles.
   const nomeCache = ehArquivoDados(url.pathname) ? CACHE_DADOS : CACHE;
-  e.respondWith(
-    caches.match(e.request, { ignoreSearch: true }).then((r) => {
-      if (r) return r;
-      return fetch(e.request).then((resp) => {
-        if (resp && resp.ok) {
-          const copia = resp.clone();
-          caches.open(nomeCache).then((c) => c.put(e.request, copia)).catch(() => {});
-        }
-        return resp;
-      }).catch(() => (e.request.mode === 'navigate' ? caches.match('index.html') : Response.error()));
-    })
-  );
+  const chave = e.request.mode === 'navigate' ? new URL('index.html', self.registration.scope).href : url.origin + url.pathname;
+  e.respondWith((async () => {
+    const c = await caches.open(nomeCache);
+    const r = await c.match(chave);
+    if (r) return r;
+    try {
+      const resp = await fetch(e.request);
+      if (resp && resp.ok && resp.type === 'basic') c.put(chave, resp.clone()).catch(() => {});
+      return resp;
+    } catch {
+      return (await (await caches.open(CACHE)).match(new URL('index.html', self.registration.scope).href)) || Response.error();
+    }
+  })());
 });
 
 self.addEventListener('notificationclick', (e) => {
