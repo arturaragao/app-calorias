@@ -52,7 +52,7 @@ export function folhaCopiarDias(origem, { refId = null, nomeRef = '', aoTerminar
     vibrar(15);
     fecharFolha();
     await aoTerminar?.();
-    aviso(`Copiado para ${ds.length} dia(s)${planejado ? ' (planejado)' : ''}`, { ms: 7000, acao: async () => {
+    aviso(`Copiado para ${ds.length} dia(s)${planejado ? ' (planejado)' : ''}`, { acao: async () => {
       for (const d of antes) await gravarDia(d);
       aoTerminar?.();
     } });

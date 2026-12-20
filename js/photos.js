@@ -12,14 +12,31 @@ export function dimensoes(w, h, max = LADO_MAX) {
   return { w: Math.round(w * s), h: Math.round(h * s) };
 }
 
-export async function comprimir(arquivo) {
+export async function comprimir(arquivo, { max = LADO_MAX, qualidade = QUALIDADE } = {}) {
   const img = await createImageBitmap(arquivo, { imageOrientation: 'from-image' }).catch(() => createImageBitmap(arquivo));
-  const { w, h } = dimensoes(img.width, img.height);
+  const { w, h } = dimensoes(img.width, img.height, max);
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   c.getContext('2d').drawImage(img, 0, 0, w, h);
   img.close?.();
-  return new Promise((ok, erro) => c.toBlob((b) => (b ? ok(b) : erro(new Error('Falha ao comprimir'))), 'image/jpeg', QUALIDADE));
+  return new Promise((ok, erro) => c.toBlob((b) => (b ? ok(b) : erro(new Error('Falha ao comprimir'))), 'image/jpeg', qualidade));
+}
+
+/** Comprime e devolve como data URL JPEG (útil para guardar rascunho em kv entre recarregamentos). */
+export async function comprimirDataUrl(arquivo, opcoes = { max: 1600, qualidade: 0.8 }) {
+  const blob = await comprimir(arquivo, opcoes);
+  return new Promise((ok, erro) => {
+    const r = new FileReader();
+    r.onload = () => ok({ blob, dataUrl: String(r.result), tamanho: blob.size });
+    r.onerror = () => erro(new Error('Falha ao converter imagem'));
+    r.readAsDataURL(blob);
+  });
+}
+
+/** Converte data URL em Blob para enviar à IA ou gerar miniatura. */
+export async function dataUrlParaBlob(dataUrl) {
+  const r = await fetch(dataUrl);
+  return r.blob();
 }
 
 const chave = (data, refId) => `${data}|${refId}`;

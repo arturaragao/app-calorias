@@ -3,7 +3,7 @@
 import { estado, lerDia, gravarDia, pesoAtual, datasComRegistro } from '../state.js';
 import { ic } from '../icones.js';
 import { db } from '../db.js';
-import { totalAgua, AGUA_PADRAO } from './reg-agua.js';
+import { totalAgua, AGUA_PADRAO, metaAguaAtual } from './reg-agua.js';
 import { aplicarLayout, botaoOrganizar } from '../layout.js';
 import { metaDoDia } from '../goals.js';
 import { totalDia, totalRefeicao, refeicoesDoDia, removerItem, alterarQuantidade, substituirItem,
@@ -27,7 +27,7 @@ const sob = (mod, nome) => async (...a) => (await import(mod))[nome](...a);
 const detalheDia = sob('./detalhe-dia.js', 'detalheDia'), painelRefeicao = sob('./detalhe-dia.js', 'painelRefeicao');
 const abrirScanner = sob('./scanner.js', 'abrirScanner'), folhaQuantidade = sob('./quantidade.js', 'folhaQuantidade');
 const folhaFotos = sob('./fotos.js', 'folhaFotos'), enviarAgora = sob('./drive-ui.js', 'enviarAgora');
-const folhaFotoIA = sob('./foto-ia.js', 'folhaFotoIA'), folhaCardapioIA = sob('./foto-ia.js', 'folhaCardapioIA');
+const folhaFotoIA = sob('./foto-ia.js', 'folhaFotoIA'), folhaCardapioIA = sob('./foto-ia.js', 'folhaCardapioIA'), folhaRotulo = sob('./foto-ia.js', 'folhaRotulo');
 const folhaSalvarRefeicao = sob('./salvas.js', 'folhaSalvarRefeicao'), folhaSalvas = sob('./salvas.js', 'folhaSalvas');
 const talvezTour = () => { if (!estado.config.tourVisto) import('./tour.js').then((m) => m.talvezTour()); };
 const diasDesdeUltima = () => import('./reg-dobras.js').then((m) => m.diasDesdeUltima());
@@ -161,8 +161,8 @@ function paginasHeroi({ tot, restante, frac, C }, so1 = false) {
       <div class="macros-dir">${anelMacro('carb', 'Carboidrato', tot.carb, meta.carb, 76)}${anelMacro('gord', 'Gordura', tot.gord, meta.gord, 76)}</div></div>`;
   const q = qualidadeDia(tot, meta, Object.values(dia.refeicoes).flat().filter((i) => !i.planejado), { sexo: p.sexo, idade: idadePerfil(p) || 30 });
   const pag3 = `${q ? `<div class="q-linha"><span>Qualidade do dia <span class="mudo">(heurística)</span></span><b class="q-${q.faixa.replace('ó', 'o').replace('é', 'e')}">${q.faixa} · ${q.nota}</b></div>` : ''}${barra('fibra', 'Fibra', tot.fibra, meta.fibra)}${barra('sodio', 'Sódio (limite)', tot.sodio_mg, meta.sodio, 'mg', fmtKcal)}
-    ${micros.length ? `<p class="secao" style="margin:12px 0 6px">Mais longe da referência hoje</p>
-      ${micros.map((m) => barra('micro', m.nome, m.val, m.ref, m.un, (x) => fmtMicro(x))).join('')}
+    ${micros.length ? `<p class="secao" style="margin:12px 0 6px">Mais longe da referência hoje${micros[0].temEstimativa ? ` <span class="micro-est-tag">${ic('sparkles', 'p')} inclui estimativas</span>` : ''}</p>
+      ${micros.map((m) => barra(m.estimado ? 'micro est' : 'micro', m.nome, m.val, m.ref, m.un, (x) => fmtMicro(x))).join('')}
       ${micros[0].cobertura < 0.8 ? '<p class="mudo" style="margin:4px 0 0;font-size:var(--fs-12)">Parcial: há itens sem micronutrientes (adição rápida, rótulo).</p>' : ''}`
       : '<p class="mudo" style="margin:12px 0 0">Micronutrientes aparecem quando houver alimentos da TACO/TBCA no dia.</p>'}`;
   return [pag1, pag2, pag3];
@@ -246,13 +246,15 @@ async function desenhar() {
   const minha = ++gerDiario;
   desenharTopo();
   // só o necessário para o 1º quadro, numa leitura só
-  const [diaLido, peso, ativos, agua, workouts] = await Promise.all([
+  const [diaLido, peso, ativos, agua, workouts, rascRotulo] = await Promise.all([
     lerDia(estado.dataAtual),
     pesoAtual(),
     datasComRegistro(),
     db.get('water', estado.dataAtual),
     db.getAll('workouts').catch(() => []),
+    db.get('kv', 'rascunhoRotulo').catch(() => null),
   ]);
+  const temRascRotulo = !!(rascRotulo && (rascRotulo.fotos?.frente || rascRotulo.fotos?.tabela || rascRotulo.fotos?.ingredientes || rascRotulo.resultado));
   if (seqNav && tela.dataset.navSeq !== seqNav) return;
   if (minha !== gerDiario) return;
   dia = diaLido;
@@ -272,7 +274,7 @@ async function desenhar() {
   const refs = refeicoesDoDia(dia, estado.config.refeicoes);
   const diaSemItens = !Object.values(dia.refeicoes).some((l) => l.length);
   if (anelAntes && anelAntes.data !== estado.dataAtual) anelAntes = null;
-  const ag = { ...AGUA_PADRAO, ...(estado.config.agua || {}) }, mlAgua = totalAgua(agua);
+  const ag = metaAguaAtual(estado.config, estado.perfil, peso, { treino: treinouNoDia }), mlAgua = totalAgua(agua);
   const restMacros = { kcal: restante, prot: meta.prot - tot.prot, carb: meta.carb - tot.carb, gord: meta.gord - tot.gord };
   agoraRestante = restMacros;
   // itens novos desde o último desenho do mesmo dia entram deslizando
@@ -287,6 +289,11 @@ async function desenhar() {
       <button type="button" class="btn suave" data-acoes aria-label="Mais ações rápidas">${ic('zap', 'p')} Ações</button>
     </div>
     ${ehHoje ? htmlFaixaProjeto(peso) : ''}
+    ${ehHoje && temRascRotulo ? `<button type="button" class="nota rot-draft-banner" data-continuar-rotulo>
+      <span class="rot-draft-ico">${ic('file-text', 'p')}</span>
+      <span class="rot-draft-txt"><b>Continuar rótulo</b><small>${rascRotulo.etapa === 'revisao' ? 'Revisão pendente' : 'Fotos salvas em rascunho'}</small></span>
+      <span class="rot-draft-acao">Abrir</span>
+    </button>` : ''}
     ${ehHoje && pendenteToque() ? '<button class="nota" data-drive>' + ic('cloud-upload', 'p') + ' Backup diário no Google Drive pendente — tocar para enviar.</button>' : ''}
     ${sec.notas}
     ${cartaoHeroi(ctxHeroi, true)}
@@ -296,7 +303,8 @@ async function desenhar() {
     <section class="card agua-card" data-bloco="agua" aria-label="Água">
       <div class="gota">${ICONES.gota}</div>
       <div class="info"><b class="num">${fmtNum(mlAgua)} <span class="mudo">/ ${fmtNum(ag.metaMl)} ml</span></b>
-        <div class="trilho"><div class="enche" style="width:${Math.min(100, (mlAgua / ag.metaMl) * 100)}%"></div></div></div>
+        <div class="trilho"><div class="enche" style="width:${Math.min(100, (mlAgua / ag.metaMl) * 100)}%"></div></div>
+        <a href="#registros?aba=agua" class="agua-meta-info">${esc(ag.explicacao)}</a></div>
       <button class="btn peq suave" data-agua aria-label="Adicionar 1 copo de ${ag.copoMl} ml">+ ${fmtNum(ag.copoMl)} ml</button>
     </section>
     ${ehHoje && estado.config.jejum?.ativo ? '<section class="card jejum-card" data-bloco="jejum" aria-live="polite"></section>' : ''}
@@ -580,6 +588,7 @@ async function clique(e) {
   if (ir) return mudarDia(ir.dataset.ir);
   if (e.target.closest('[data-agua]')) return adicionarAgua();
   if (e.target.closest('[data-abrir-projeto]')) return folhaProjeto(desenhar);
+  if (e.target.closest('[data-continuar-rotulo]')) return folhaRotulo({ continuar: true, aoSalvar: () => desenhar() });
   if (e.target.closest('[data-acoes]')) { const m = await import('./acoes.js'); return m.folhaAcoes(); }
   const pg = e.target.closest('[data-ir-pag]');
   if (pg) { const box = tela.querySelector('.heroi-pags'); return box.scrollTo({ left: Number(pg.dataset.irPag) * box.clientWidth, behavior: 'smooth' }); }

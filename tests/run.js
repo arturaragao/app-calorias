@@ -2146,6 +2146,360 @@ await Promise.all(pendentes);
   });
 }
 
+// ---------- v47: Ler rótulo (até 3 fotos), validação estrita, separação impresso × estimado e rascunho kv ----------
+{
+  const IA = await import('../js/ia.js');
+  const DR = await import('../js/diary.js');
+  const MC = await import('../js/micros.js');
+
+  t('v47: normalizarRotuloMulti rejeita números absurdos e preserva válidos', () => {
+    const r = IA.normalizarRotuloMulti(JSON.stringify({
+      nome: 'Presunto cozido',
+      marca: 'Exemplo',
+      porcao_g: 40,
+      porcao_desc: '2 fatias',
+      por_100g: { kcal: 5000, prot: 18, carb: -5, gord: 150, fibra: 0, sodio_mg: 980, gord_trans_g: 0.4 },
+      ingredientes: ['Carne suína', 'água', 'sal', 'nitrito de sódio (INS 250)', 'xarope de glicose', 'corante carmim'],
+      aditivos: [{ nome: 'Nitrito de sódio', codigo: 'INS 250' }],
+      nova: { grupo: 4, motivo: 'Embutido com aditivos industriais.' },
+      avaliacao: 'Consumo eventual; embutido com sódio alto e nitrito.',
+      micros_estimados: { ferro_mg: 1.2, calcio_mg: 99999, zinco_mg: -2, potassio_mg: 220 },
+    }));
+    eq(r.food.kcal, null);
+    eq(r.food.prot, 18);
+    eq(r.food.carb, null);
+    eq(r.food.gord, null);
+    eq(r.food.sodio_mg, 980);
+    eq(r.food.nova.grupo, 4);
+    eq(r.food.fonte, 'rotulo');
+    eq(r.descartados.includes('kcal'), true);
+    eq(r.descartados.includes('carb'), true);
+    eq(r.descartados.includes('gord'), true);
+    eq(r.descartados.includes('micro_calcio_mg'), true);
+    eq(r.descartados.includes('micro_zinco_mg'), true);
+    // Alertas baseados em evidência garantidos
+    const tits = r.alertas.map((a) => a.titulo.toLowerCase()).join(' | ');
+    if (!tits.includes('sódio')) throw new Error('faltou alerta de sódio: ' + tits);
+    if (!tits.includes('nitrito')) throw new Error('faltou alerta de nitrito: ' + tits);
+    if (!tits.includes('trans')) throw new Error('faltou alerta de gordura trans: ' + tits);
+    if (!tits.includes('açúcar') && !tits.includes('xarope')) throw new Error('faltou alerta de açúcar/xarope: ' + tits);
+    const corante = r.alertas.find((a) => /corante/i.test(a.titulo));
+    if (!corante || corante.evidencia !== 'fraca') throw new Error('alerta de corante deveria ter evidência fraca');
+    // Separação: microsEstimados separados e sem absurdos
+    eq(r.food.mic, undefined);
+    aprox(r.microsEstimados.ferro_mg, 1.2);
+    aprox(r.microsEstimados.potassio_mg, 220);
+    eq(r.microsEstimados.calcio_mg, undefined);
+    eq(r.microsEstimados.zinco_mg, undefined);
+  });
+
+  t('v47: normalizarRotuloMulti converte porção quando por_100g está vazio', () => {
+    const r = IA.normalizarRotuloMulti({
+      nome: 'Whey',
+      porcao_g: 30,
+      porcao_desc: '1 scoop',
+      base: 'porcao',
+      por_100g: {},
+      kcal: 120,
+      prot: 24,
+      carb: 3,
+      gord: 1.5,
+      sodio_mg: 60,
+    });
+    aprox(r.food.kcal, 400);
+    aprox(r.food.prot, 80);
+    eq(r.food.porcoes[0].g, 30);
+    eq(r.food.microsEstimados, null);
+  });
+
+  t('v47: separação dado impresso × estimado em criarItem e somarMicros', () => {
+    const impresso = { id: 't1', nome: 'Arroz', kcal: 128, prot: 2.5, carb: 28, gord: 0.2, fibra: 1.6, sodio_mg: 1, mic: { ferro_mg: 0.5, calcio_mg: 4 } };
+    const rotulo = {
+      id: 'c-rot', nome: 'Queijo rótulo', kcal: 300, prot: 20, carb: 2, gord: 24, fibra: 0, sodio_mg: 500,
+      mic: { calcio_mg: 600 },
+      microsEstimados: { calcio_mg: 999, ferro_mg: 0.8, potassio_mg: 90 },
+    };
+    const i1 = DR.criarItem(impresso, 100);
+    const i2 = DR.criarItem(rotulo, 100);
+    eq(i1.por100.micEstimado, undefined);
+    eq(i2.por100.mic.calcio_mg, 600);
+    eq(i2.por100.micEstimado.potassio_mg, 90);
+
+    const soImpresso = MC.somarMicros([i1]);
+    eq(soImpresso.temEstimativa, false);
+    aprox(soImpresso.tot.ferro_mg, 0.5);
+
+    const misto = MC.somarMicros([i1, i2]);
+    eq(misto.temEstimativa, true);
+    // cálcio do rótulo usa o impresso (600), nunca o estimado (999)
+    aprox(misto.tot.calcio_mg, 604);
+    eq(misto.estimados.calcio_mg, 0);
+    // ferro e potássio usam estimativa só onde falta dado impresso
+    aprox(misto.tot.ferro_mg, 1.3);
+    aprox(misto.estimados.ferro_mg, 0.8);
+    aprox(misto.tot.potassio_mg, 90);
+    aprox(misto.estimados.potassio_mg, 90);
+
+    const dist = MC.microsMaisDistantes([i1, i2], 'M', 30, 5);
+    eq(dist[0].temEstimativa, true);
+  });
+
+  t('v47: rascunho de rótulo salva, restaura e limpa em kv', async () => {
+    const mapa = new Map();
+    const store = {
+      get: async (s, k) => mapa.get(`${s}:${k}`),
+      put: async (s, k, v) => { mapa.set(`${s}:${k}`, structuredClone(v)); },
+      del: async (s, k) => { mapa.delete(`${s}:${k}`); },
+    };
+    eq(await IA.lerRascunhoRotulo(store), null);
+    eq(IA.rascunhoTemConteudo({ fotos: {}, campos: {} }), false);
+
+    const salvo = await IA.salvarRascunhoRotulo(store, {
+      etapa: 'revisao',
+      codigo: '7891000100103',
+      fotos: { tabela: 'data:image/jpeg;base64,AAA', frente: 'data:image/jpeg;base64,BBB', ingredientes: null },
+      campos: { nome: 'Iogurte natural', kcal: '61' },
+      resultado: { nova: { grupo: 1, motivo: 'Sem aditivos.' } },
+    });
+    eq(salvo.etapa, 'revisao');
+    eq(mapa.has(`kv:${IA.CHAVE_RASCUNHO_ROTULO}`), true);
+
+    const lido = await IA.lerRascunhoRotulo(store);
+    eq(lido.campos.nome, 'Iogurte natural');
+    eq(lido.fotos.tabela, 'data:image/jpeg;base64,AAA');
+    eq(lido.fotos.frente, 'data:image/jpeg;base64,BBB');
+    eq(lido.fotos.ingredientes, null);
+    eq(lido.resultado.nova.grupo, 1);
+    eq(IA.rascunhoTemConteudo(lido), true);
+
+    await IA.limparRascunhoRotulo(store);
+    eq(await IA.lerRascunhoRotulo(store), null);
+  });
+}
+
+// ---------- v47: IA de saúde (princípios, distribuição, água EFSA, exames e análise crítica) ----------
+{
+  const IA = await import('../js/ia.js');
+  const D = await import('../js/diary.js');
+  const NP = await import('../js/nutri-plus.js');
+  const CM = await import('../js/coach-memoria.js');
+
+  t('v47 saúde: princípios únicos em todos os prompts de IA', () => {
+    const p = IA.PRINCIPIOS_SAUDE_IA;
+    const termos = [
+      'Guia Alimentar', '2 g/dia', 'saturada', 'trans', '25–38 g/dia',
+      '30 tipos', '1,6–2,2 g/kg/dia', '0,3–0,4 g/kg', 'crononutrição', 'fermentados', 'EFSA',
+      'sem moralismo', 'LDL',
+    ];
+    for (const termo of termos) {
+      if (!p.toLowerCase().includes(termo.toLowerCase())) throw new Error(`Falta princípio: ${termo}`);
+    }
+    const pChef = IA.montarPromptChef({
+      restante: { kcal: 900, prot: 60, carb: 90, gord: 25 },
+      metaRefeicao: { kcal: 700, prot: 45, carb: 70, gord: 20 },
+      distribuicao: { cafe: 0.25, almoco: 0.35, lanche: 0.2, jantar: 0.2 },
+      despensa: [{ nome: 'Frango', status: 'tem' }, { nome: 'Aveia', status: 'acabou' }],
+      refeicao: 'Almoço',
+      exames: ['LDL acima da faixa: 155 mg/dL'],
+    });
+    if (!pChef.includes('PRINCÍPIOS FIXOS') || !pChef.includes('Frango') || pChef.includes('Aveia') || !pChef.includes('700 kcal')) {
+      throw new Error('Prompt do Chef incompleto');
+    }
+    const pAgora = IA.montarPromptComerAgora({
+      dossie: { exames: { ultimos: { ldl: { valor: 155 } } } },
+      despensa: [{ nome: 'Ovos', status: 'tem' }],
+      restante: { kcal: 600, prot: 40, carb: 60, gord: 18 },
+      refeicao: 'Jantar',
+    });
+    if (!pAgora.includes('PRINCÍPIOS FIXOS') || !pAgora.includes('Ovos') || !pAgora.includes('155')) {
+      throw new Error('Prompt de O que comer agora incompleto');
+    }
+    const pComp = IA.montarPromptCompras({
+      despensa: [{ nome: 'Iogurte natural', categoria: 'Laticínios', status: 'tem' }],
+      exames: ['LDL acima da faixa'],
+    });
+    if (!pComp.includes('PRINCÍPIOS FIXOS') || !pComp.includes('Iogurte natural') || !pComp.includes('LDL')) {
+      throw new Error('Prompt de Compras incompleto');
+    }
+  });
+
+  t('v47 saúde: distribuição por refeição (25/35/20/20 + ceia opcional) e porções', () => {
+    eq(D.DIST_PADRAO.cafe, 25);
+    eq(D.DIST_PADRAO.almoco, 35);
+    eq(D.DIST_PADRAO.lanche, 20);
+    eq(D.DIST_PADRAO.jantar, 20);
+    eq(D.DIST_PADRAO.ceia, 0);
+    const refs = D.REFEICOES_PADRAO;
+    const dist = D.distribuicaoRefeicoes(refs);
+    aprox(dist.cafe, 0.25);
+    aprox(dist.almoco, 0.35);
+    aprox(dist.lanche, 0.2);
+    aprox(dist.jantar, 0.2);
+    aprox(dist.ceia, 0);
+    const prox1 = D.proximaRefeicao(D.diaVazio('2026-12-20'), refs, { hora: 12, dist });
+    eq(prox1.id, 'almoco');
+    const diaComAlmoco = { data: '2026-12-20', refeicoes: { almoco: [{ id: '1', n: { kcal: 500 } }] } };
+    const prox2 = D.proximaRefeicao(diaComAlmoco, refs, { hora: 12, dist });
+    eq(prox2.id, 'lanche');
+    const alvo = D.alvoRefeicao({ kcal: 2000, prot: 160, carb: 200, gord: 60 }, refs, dist, 'almoco');
+    eq(alvo.pct, 35);
+    eq(alvo.cheia.kcal, 700);
+    aprox(alvo.cheia.prot, 56);
+    aprox(alvo.cheia.carb, 70);
+    aprox(alvo.cheia.gord, 21);
+  });
+
+  t('v47 saúde: meta de água EFSA com ~20% alimentos, peso, treino e calor', () => {
+    const h = NP.metaAguaEFSA({ sexo: 'M', pesoKg: 70 });
+    eq(h.totalMl, 2500);
+    eq(h.alimentosMl, 500);
+    eq(h.metaBebidaMl, 2000);
+    const m = NP.metaAguaEFSA({ sexo: 'F', pesoKg: 60 });
+    eq(m.totalMl, 2000);
+    eq(m.alimentosMl, 400);
+    eq(m.metaBebidaMl, 1600);
+    const hTC = NP.metaAguaEFSA({ sexo: 'M', pesoKg: 80, treino: true, calor: true });
+    if (!(hTC.metaBebidaMl > h.metaBebidaMl)) throw new Error('Esperava meta maior com peso/treino/calor');
+    eq(hTC.ajusteTreinoMl, 500);
+    eq(hTC.ajusteCalorMl, 400);
+    if (!hTC.explicacao.includes('EFSA') || !hTC.explicacao.includes('20%')) throw new Error('Falta explicação EFSA');
+  });
+
+  t('v47 saúde: cadastro, validação, alertas e série de exames (20 analitos)', () => {
+    eq(NP.ANALITOS_EXAMES.length, 20);
+    eq(NP.normalizarRegistroExame({ data: '2026-13-40', valores: { ldl: '120' } }).ok, false);
+    eq(NP.normalizarRegistroExame({ data: '2026-12-20', valores: {} }).ok, false);
+    eq(NP.normalizarRegistroExame({ data: '2026-12-20', valores: { ldl: '9999' } }).ok, false);
+    eq(NP.normalizarRegistroExame({ data: '2026-12-20', valores: { ldl: { valor: '120', refMin: '150', refMax: '100' } } }).ok, false);
+
+    const ex1 = NP.normalizarRegistroExame({
+      data: '2026-06-01',
+      valores: {
+        ldl: { valor: '148', unidade: 'mg/dL', refMin: null, refMax: 130 },
+        vitamina_d: { valor: '17', unidade: 'ng/mL', refMin: 20, refMax: 60 },
+      },
+    }, 'M');
+    eq(ex1.ok, true);
+    const ex2 = NP.normalizarRegistroExame({
+      data: '2026-12-10',
+      valores: {
+        ldl: { valor: '162', unidade: 'mg/dL', refMin: null, refMax: 130 },
+        hba1c: { valor: '5,3', unidade: '%', refMin: 4, refMax: 5.6 },
+      },
+    }, 'M');
+    eq(ex2.ok, true);
+    const regs = [ex1.registro, ex2.registro];
+    const ult = NP.ultimosValoresExames(regs, 'M');
+    eq(ult.ldl.valor, 162);
+    eq(ult.ldl.status, 'alto');
+    eq(ult.vitamina_d.status, 'baixo');
+    eq(ult.hba1c.status, 'normal');
+    const alertas = NP.alertasExames(regs, 'M');
+    if (!alertas.some((a) => a.id === 'ldl' && a.acao.toLowerCase().includes('fibra solúvel'))) {
+      throw new Error('Esperava alerta de LDL com recomendação de fibra solúvel');
+    }
+    const serie = NP.serieAnalitoExames(regs, 'ldl', 'M');
+    eq(serie.pontos.length, 2);
+    eq(serie.pontos[0].valor, 148);
+    eq(serie.pontos[1].valor, 162);
+
+    // Dossiê integrado recebe exames, meta EFSA e distribuição
+    const dossie = CM.montarDossieIntegrado({ perfil: { sexo: 'M', peso: 80 }, exames: regs });
+    eq(dossie.exames.ultimos.ldl.valor, 162);
+    if (!dossie.dieta14d.aguaMetaEfsaMl || !dossie.dieta14d.distribuicaoRefeicoesPct) {
+      throw new Error('Dossiê sem meta de água EFSA ou distribuição');
+    }
+
+    // Análise de saúde calcula saturada, trans, NOVA, plantas, proteína e trocas locais
+    const analise = NP.analisarSaudePeriodo(
+      [{
+        data: '2026-12-19',
+        refeicoes: {
+          almoco: [
+            { foodId: 'f1', nome: 'Presunto cozido', g: 100, nova: { grupo: 4 }, n: { kcal: 200, prot: 15, carb: 2, gord: 14, fibra: 0, sodio_mg: 1200 }, por100: { gord_sat_g: 5, gord_trans_g: 0.3, sodio_mg: 1200, nova: { grupo: 4 } } },
+            { foodId: 'f2', nome: 'Brócolis, cozido', g: 150, n: { kcal: 40, prot: 3, carb: 6, gord: 0.5, fibra: 5, sodio_mg: 20 }, por100: { gord_sat_g: 0, gord_trans_g: 0, sodio_mg: 13 } },
+            { foodId: 'f3', nome: 'Feijão, carioca, cozido', g: 150, n: { kcal: 114, prot: 7, carb: 20, gord: 0.8, fibra: 12, sodio_mg: 3 }, por100: { gord_sat_g: 0, gord_trans_g: 0, sodio_mg: 2 } },
+          ],
+        },
+      }],
+      [['2026-12-19', { itens: [{ ml: 1500 }] }]],
+      () => ({ kcal: 2000, prot: 140, fibra: 30, sodio: 2000 }),
+      { sexo: 'M', peso: 80, exames: regs },
+    );
+    eq(analise.novaPctKcal != null, true);
+    eq(analise.pctKcalGordSat != null, true);
+    eq(analise.gordTransMediaG, 0.3);
+    if (analise.plantasUnicas < 2) throw new Error('Esperava contar brócolis e feijão como plantas');
+    if (!analise.trocasLocais.length) throw new Error('Esperava gerar troca local para presunto NOVA 4');
+    if (!analise.alertasExames.some((a) => a.id === 'ldl')) throw new Error('Saúde não trouxe alerta de LDL');
+  });
+}
+
+// ---------- v47-agy: teclado no celular, aviso no topo com X/swipe e Configurações retráteis ----------
+{
+  t('v47-agy: tecladoAberto, swipe do aviso e blocos retráteis de Configurações', async () => {
+    const UI = await import('../js/ui.js');
+
+    // Detecção de teclado (Android resizes-content, iOS resizes-visual, limiar ~75%)
+    eq(UI.tecladoAberto({ vvHeight: 480, innerHeight: 480, alturaBase: 844, focoEditavel: true }), true, 'Android resizes-content');
+    eq(UI.tecladoAberto({ vvHeight: 500, innerHeight: 844, alturaBase: 844, focoEditavel: true }), true, 'iOS resizes-visual');
+    eq(UI.tecladoAberto({ vvHeight: 620, innerHeight: 844, alturaBase: 844, focoEditavel: true }), true, '73,5% < 75%');
+    eq(UI.tecladoAberto({ vvHeight: 650, innerHeight: 844, alturaBase: 844, focoEditavel: true }), false, '77% >= 75%');
+    eq(UI.tecladoAberto({ vvHeight: 480, innerHeight: 844, alturaBase: 844, focoEditavel: false }), false, 'sem foco editável');
+    eq(UI.tecladoAberto({ vvHeight: 0, innerHeight: 0, alturaBase: 0, focoEditavel: true }), false, 'altura zero');
+
+    // Swipe para dispensar aviso
+    eq(UI.deveDispensarSwipe(30, 0.1, 360), false, 'arrasto curto e lento');
+    eq(UI.deveDispensarSwipe(95, 0.1, 360), true, 'arrasto direita acima do limiar');
+    eq(UI.deveDispensarSwipe(-95, 0.1, 360), true, 'arrasto esquerda acima do limiar');
+    eq(UI.deveDispensarSwipe(40, -0.6, 360), true, 'gesto rápido esquerda');
+    eq(UI.deveDispensarSwipe(-35, 0.5, 360), true, 'gesto rápido direita');
+
+    // Persistência das seções retráteis em storage compatível com localStorage
+    const mem = new Map();
+    const fakeStorage = {
+      getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+      setItem: (k, v) => mem.set(k, String(v)),
+    };
+    eq(Object.keys(UI.lerSecoesAbertas(fakeStorage)).length, 0, 'padrão tudo fechado');
+    UI.definirSecaoAberta('ia', true, fakeStorage);
+    UI.definirSecaoAberta('treino', true, fakeStorage);
+    eq(UI.lerSecoesAbertas(fakeStorage).ia, true);
+    eq(UI.lerSecoesAbertas(fakeStorage).treino, true);
+    UI.definirSecaoAberta('ia', false, fakeStorage);
+    eq(Boolean(UI.lerSecoesAbertas(fakeStorage).ia), false);
+    eq(UI.lerSecoesAbertas(fakeStorage).treino, true);
+    mem.set(UI.CHAVE_SECOES_ABERTAS, '{json invalido');
+    eq(Object.keys(UI.lerSecoesAbertas(fakeStorage)).length, 0, 'JSON inválido cai para {}');
+
+    // HTML do bloco retrátil
+    const fechado = UI.blocoRetratil({ chave: 'ia', icone: '<svg></svg>', titulo: 'IA', resumo: 'Gemini via Worker', idResumo: 'cfg-sum-ia', corpo: '<p>ok</p>' });
+    if (/\bopen\b/.test(fechado.split('>')[0])) throw new Error('bloco deveria iniciar fechado');
+    if (!fechado.includes('data-cfg-det="ia"') || !fechado.includes('Gemini via Worker') || !fechado.includes('cfg-det-seta')) {
+      throw new Error('bloco retrátil sem atributos esperados');
+    }
+    const aberto = UI.blocoRetratil({ chave: 'sobre', icone: '<svg></svg>', titulo: 'Sobre', resumo: 'v46', aberto: true, inner: true, corpo: '<p>x</p>' });
+    if (!aberto.includes(' open>') || !aberto.includes('cfg-det inner')) throw new Error('bloco aberto/inner incorreto');
+
+    // Invariantes de CSS/JS para teclado, aviso no topo e Configurações
+    const css = readFileSync(new URL('../css/app.css', import.meta.url), 'utf8');
+    if (!css.includes(':root.teclado-aberto .nav { display: none !important; }')) throw new Error('CSS não esconde .nav com teclado aberto');
+    if (!css.includes(':root.teclado-aberto .add-dock { bottom: var(--kb-offset, 0px);')) throw new Error('CSS não posiciona .add-dock acima do teclado');
+    const blocoAviso = css.slice(css.indexOf('.aviso {'), css.indexOf('.aviso-msg'));
+    if (!blocoAviso.includes('top:') || !blocoAviso.includes('env(safe-area-inset-top)') || !blocoAviso.includes('bottom: auto')) {
+      throw new Error('.aviso não está fixado no topo abaixo da área segura');
+    }
+    const uiSrc = readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8');
+    if (!uiSrc.includes('ms = 3000') || !uiSrc.includes('data-aviso-fechar') || !uiSrc.includes('pointerdown') || !uiSrc.includes('pointermove')) {
+      throw new Error('ui.js sem duração 3s, botão X ou pointer events no aviso');
+    }
+    const cfgSrc = readFileSync(new URL('../js/views/config.js', import.meta.url), 'utf8');
+    for (const ch of ['treino', 'aparencia', 'organizar', 'refeicoes', 'dist', 'sync', 'drive', 'ia', 'ponte', 'worker', 'bkArq', 'copias', 'csv', 'arm', 'ajuda', 'sobre']) {
+      if (!cfgSrc.includes(`chave: '${ch}'`)) throw new Error(`config.js sem bloco retrátil '${ch}'`);
+    }
+  });
+}
+
 // ---------- Resultado ----------
 await Promise.all(pendentes);
 console.log(`\n${ok} aprovados, ${falhas.length} reprovados`);

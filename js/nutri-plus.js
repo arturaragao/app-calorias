@@ -71,25 +71,345 @@ function totaisBasicos(itens) {
   return tot;
 }
 
+// ---------- Meta de água baseada em evidência (EFSA 2010) ----------
 /**
- * Gera análise completa do período para a sub-aba Nutricionista (0 tokens).
+ * Calcula meta diária de água segundo EFSA (Scientific Opinion on Dietary Reference Values for Water, 2010):
+ * - Água total (bebidas + alimentos): 2.500 mL/dia (homens) e 2.000 mL/dia (mulheres).
+ * - ~20% vem dos alimentos; ~80% deve vir de água e outras bebidas.
+ * - Ajuste leve por peso (ref. 70 kg H / 60 kg M: ±25 mL total/kg, teto ±600 mL).
+ * - Ajuste opcional por treino do dia (+500 mL bebida) e calor (+400 mL bebida).
+ */
+export function metaAguaEFSA({ sexo = 'M', pesoKg = 0, treino = false, calor = false } = {}) {
+  const fem = String(sexo || 'M').toUpperCase() === 'F';
+  const baseTotal = fem ? 2000 : 2500;
+  const refPeso = fem ? 60 : 70;
+  const peso = Number(pesoKg) || 0;
+  const ajustePesoBruto = peso >= 30 && peso <= 250 ? Math.round((peso - refPeso) * 25) : 0;
+  const ajustePesoMl = Math.max(-600, Math.min(600, ajustePesoBruto));
+  const totalMl = Math.max(1500, Math.min(4500, baseTotal + ajustePesoMl));
+  const alimentosMl = Math.round(totalMl * 0.2);
+  const bebidaBaseMl = Math.round((totalMl * 0.8) / 50) * 50;
+  const ajusteTreinoMl = treino ? 500 : 0;
+  const ajusteCalorMl = calor ? 400 : 0;
+  const metaBebidaMl = Math.round((bebidaBaseMl + ajusteTreinoMl + ajusteCalorMl) / 50) * 50;
+  const extras = [];
+  if (ajustePesoMl !== 0) extras.push(`${ajustePesoMl > 0 ? '+' : ''}${Math.round(ajustePesoMl * 0.8)} ml peso`);
+  if (treino) extras.push('+500 ml treino');
+  if (calor) extras.push('+400 ml calor');
+  const explicacao = `EFSA: ${(baseTotal / 1000).toLocaleString('pt-BR')} L/dia total (~20% dos alimentos = ${(alimentosMl / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 2 })} L)${extras.length ? ` · ${extras.join(' · ')}` : ''}.`;
+  return {
+    totalMl,
+    alimentosMl,
+    bebidaBaseMl,
+    ajustePesoMl,
+    ajusteTreinoMl,
+    ajusteCalorMl,
+    metaBebidaMl,
+    explicacao,
+    fonte: 'EFSA 2010',
+  };
+}
+
+// ---------- Diversidade de plantas (~30 tipos diferentes/semana) ----------
+
+const RX_PLANTA_GRUPO = /(verdura|hortali|fruta|leguminos|nozes|semente|cereal)/i;
+const RX_PLANTA_EXCLUIR = /\b(arroz branco|farinha refinada|acucar|sugar|refrigerante|suco de caixa|biscoito|bolacha|pao de forma|macarrao|salgadinho|chocolate ao leite|margarina|oleo de soja|frango|carne|peixe|ovo|leite|iogurte|queijo|manteiga|whey|bacon|presunto|salsicha|linguica|mortadela)\b/;
+const RX_PLANTA_NOME = /\b(abacate|abacaxi|abobora|abobrinha|acelga|acerola|agriao|aipo|alcachofra|alecrim|alface|alho|ameixa|amendoa|amendoim|amora|araca|arroz integral|arroz negro|arroz vermelho|aspargo|aveia|banana|batata|berinjela|beterraba|brocolis|caju|camomila|canela|caqui|carambola|castanha|cebola|cebolinha|cenoura|cevada|chia|chicoria|chuchu|coentro|cogumelo|couve|cravo|cupuacu|curcuma|damasco|ervilha|escarola|espinafre|feijao|figo|framboesa|gengibre|gergelim|goiaba|grao de bico|hortela|inhame|jabuticaba|jaca|jilo|kiwi|laranja|lentilha|limao|linhaca|louro|maca|mamao|mandioca|mandioquinha|manga|manjericao|maracuja|melancia|melao|milho|mirtilo|morango|nabo|nozes|noz|oregano|palmito|pepino|pera|pessego|pimenta|pimentao|pistache|pitaya|quiabo|quinoa|rabanete|repolho|roma|rucula|salsa|salsinha|semente|soja|tamarindo|tangerina|tomate|tomilho|uva|vagem)\b/;
+
+function nomeBasePlanta(nome = '', grupo = '') {
+  const n = limparNome(String(nome || '').split(',')[0].split('—')[0].trim());
+  if (!n || n.length < 3) return null;
+  if (RX_PLANTA_EXCLUIR.test(n) && !/integral|castanha|amendoim|nozes|aveia/.test(n)) return null;
+  const match = n.match(RX_PLANTA_NOME);
+  if (match) return match[1];
+  if (RX_PLANTA_GRUPO.test(String(grupo || '')) && !/(refinad|acucar|biscoit|bolo|doce)/.test(n)) {
+    return n.split(' ').slice(0, 2).join(' ');
+  }
+  return null;
+}
+
+/** Conta tipos distintos de plantas consumidas (meta de referência: ~30/semana para saúde intestinal). */
+export function contarDiversidadePlantas(itens = [], foodById = new Map(), nDias = 7) {
+  const set = new Set();
+  for (const it of itens) {
+    if (!it || it.planejado) continue;
+    const f = it.foodId ? foodById.get(it.foodId) : null;
+    const chave = nomeBasePlanta(it.nome || f?.nome || '', f?.grupo || '');
+    if (chave) set.add(chave);
+  }
+  const lista = [...set].sort();
+  const unicas = lista.length;
+  const semanaEst = nDias > 0 ? Math.min(80, Math.round((unicas / Math.max(1, nDias)) * 7)) : unicas;
+  return {
+    plantasUnicas: unicas,
+    plantasSemanaEst: nDias <= 7 ? unicas : semanaEst,
+    plantasLista: lista.slice(0, 35),
+    metaSemana: 30,
+  };
+}
+
+// ---------- Trocas práticas locais ("trocar isto por aquilo") ----------
+
+export function gerarTrocasLocais(analise, itens = [], foodById = new Map()) {
+  const trocas = [];
+  const vistos = new Set();
+  const add = (tirar, colocar, motivo) => {
+    const k = limparNome(tirar);
+    if (!k || vistos.has(k) || trocas.length >= 6) return;
+    vistos.add(k);
+    trocas.push({ tirar, colocar, motivo });
+  };
+  for (const it of itens) {
+    if (!it || it.planejado) continue;
+    const f = it.foodId ? foodById.get(it.foodId) : null;
+    const nome = String(it.nome || '').split(',')[0].trim();
+    const nm = limparNome(nome);
+    const nova = Number(it.nova?.grupo ?? it.por100?.nova?.grupo ?? f?.nova?.grupo) || null;
+    if (nova === 4) {
+      add(nome, 'Versão minimamente processada (NOVA 1) ou preparo caseiro', 'Ultraprocessado (NOVA 4) — reduzir pelo Guia Alimentar');
+      continue;
+    }
+    if (/(presunto|mortadela|salsicha|linguica|salame|bacon|peito de peru)/.test(nm)) {
+      add(nome, 'Frango desfiado, ovo cozido ou atum natural', 'Embutido: sódio alto e classificação IARC grupo 1');
+    } else if (/(refrigerante|suco de caixinha|nectar|achocolatado)/.test(nm)) {
+      add(nome, 'Água com gás e limão, ou fruta inteira', 'Açúcar livre sem fibra');
+    } else if (/(pao frances|pao de forma branco|biscoito recheado|wafer)/.test(nm)) {
+      add(nome, 'Aveia, pão integral 100% ou raiz cozida (batata-doce/inhame)', 'Mais fibra para glicemia e intestino');
+    } else if ((it.por100?.sodio_mg ?? f?.sodio_mg ?? 0) >= 600) {
+      add(nome, 'Versão com menos sal ou temperos naturais (alho, ervas, limão)', `Sódio alto (${Math.round(it.por100?.sodio_mg ?? f?.sodio_mg)} mg/100 g)`);
+    } else if ((it.por100?.gord_sat_g ?? f?.gord_sat_g ?? 0) >= 10) {
+      add(nome, 'Azeite de oliva extravirgem, abacate ou castanhas', 'Trocar saturada por insaturada protege LDL');
+    }
+  }
+  if (!trocas.length && analise?.fibraMedia < 25) {
+    add('Carboidrato refinado em 1 refeição', 'Aveia, feijão, lentilha ou psyllium', 'Ajuda a atingir 25–38 g/dia de fibra');
+  }
+  if (!trocas.length && analise?.sodioMedio > 2000) {
+    add('Temperos prontos e embutidos', 'Alho, cebola, limão, cúrcuma e ervas frescas', 'Reduzir sódio para < 2 g/dia (OMS)');
+  }
+  return trocas;
+}
+
+// ---------- Exames de laboratório (Corpo › Exames, salvo em kv 'exames') ----------
+
+export const ANALITOS_EXAMES = [
+  { id: 'glicemia_jejum', nome: 'Glicemia de jejum', grupo: 'Metabolismo e lipídios', unidade: 'mg/dL', refMin: 70, refMax: 99, max: 600 },
+  { id: 'hba1c', nome: 'HbA1c', grupo: 'Metabolismo e lipídios', unidade: '%', refMin: 4.0, refMax: 5.6, max: 20 },
+  { id: 'colesterol_total', nome: 'Colesterol total', grupo: 'Metabolismo e lipídios', unidade: 'mg/dL', refMin: null, refMax: 190, max: 1000 },
+  { id: 'ldl', nome: 'LDL', grupo: 'Metabolismo e lipídios', unidade: 'mg/dL', refMin: null, refMax: 130, max: 800 },
+  { id: 'hdl', nome: 'HDL', grupo: 'Metabolismo e lipídios', unidade: 'mg/dL', refMin: 40, refMinF: 50, refMax: null, max: 250 },
+  { id: 'nao_hdl', nome: 'Não-HDL', grupo: 'Metabolismo e lipídios', unidade: 'mg/dL', refMin: null, refMax: 160, max: 800 },
+  { id: 'triglicerideos', nome: 'Triglicerídeos', grupo: 'Metabolismo e lipídios', unidade: 'mg/dL', refMin: null, refMax: 150, max: 3000 },
+  { id: 'tgo', nome: 'TGO (AST)', grupo: 'Fígado e rins', unidade: 'U/L', refMin: null, refMax: 40, max: 2000 },
+  { id: 'tgp', nome: 'TGP (ALT)', grupo: 'Fígado e rins', unidade: 'U/L', refMin: null, refMax: 41, max: 2000 },
+  { id: 'ggt', nome: 'GGT', grupo: 'Fígado e rins', unidade: 'U/L', refMin: null, refMax: 60, max: 2000 },
+  { id: 'creatinina', nome: 'Creatinina', grupo: 'Fígado e rins', unidade: 'mg/dL', refMin: 0.7, refMinF: 0.6, refMax: 1.3, refMaxF: 1.1, max: 20 },
+  { id: 'acido_urico', nome: 'Ácido úrico', grupo: 'Fígado e rins', unidade: 'mg/dL', refMin: 3.4, refMinF: 2.4, refMax: 7.0, refMaxF: 5.7, max: 25 },
+  { id: 'vitamina_d', nome: 'Vitamina D (25-OH)', grupo: 'Vitaminas e ferro', unidade: 'ng/mL', refMin: 20, refMax: 60, max: 300 },
+  { id: 'b12', nome: 'Vitamina B12', grupo: 'Vitaminas e ferro', unidade: 'pg/mL', refMin: 200, refMax: 900, max: 5000 },
+  { id: 'ferritina', nome: 'Ferritina', grupo: 'Vitaminas e ferro', unidade: 'ng/mL', refMin: 30, refMinF: 15, refMax: 400, refMaxF: 150, max: 5000 },
+  { id: 'ferro', nome: 'Ferro sérico', grupo: 'Vitaminas e ferro', unidade: 'µg/dL', refMin: 65, refMinF: 50, refMax: 175, refMaxF: 170, max: 1000 },
+  { id: 'tsh', nome: 'TSH', grupo: 'Tireoide, inflamação e eletrólitos', unidade: 'µUI/mL', refMin: 0.4, refMax: 4.0, max: 150 },
+  { id: 'pcr_us', nome: 'PCR-us', grupo: 'Tireoide, inflamação e eletrólitos', unidade: 'mg/L', refMin: null, refMax: 3.0, max: 200 },
+  { id: 'sodio', nome: 'Sódio', grupo: 'Tireoide, inflamação e eletrólitos', unidade: 'mEq/L', refMin: 136, refMax: 145, max: 200 },
+  { id: 'potassio', nome: 'Potássio', grupo: 'Tireoide, inflamação e eletrólitos', unidade: 'mEq/L', refMin: 3.5, refMax: 5.1, max: 12 },
+];
+
+export const ANALITO_POR_ID = Object.fromEntries(ANALITOS_EXAMES.map((a) => [a.id, a]));
+
+export function referenciaPadraoAnalito(def, sexo = 'M') {
+  const fem = String(sexo || 'M').toUpperCase() === 'F';
+  return {
+    unidade: def.unidade,
+    refMin: fem && def.refMinF !== undefined ? def.refMinF : (def.refMin ?? null),
+    refMax: fem && def.refMaxF !== undefined ? def.refMaxF : (def.refMax ?? null),
+  };
+}
+
+export function avaliarStatusExame(valor, refMin, refMax) {
+  const v = Number(valor);
+  if (!Number.isFinite(v)) return 'sem_ref';
+  if (refMax != null && Number.isFinite(Number(refMax)) && v > Number(refMax)) return 'alto';
+  if (refMin != null && Number.isFinite(Number(refMin)) && v < Number(refMin)) return 'baixo';
+  if (refMin == null && refMax == null) return 'sem_ref';
+  return 'normal';
+}
+
+/** Valida e normaliza um registro de exame laboratorial antes de salvar em kv 'exames'. */
+export function normalizarRegistroExame(entrada, sexo = 'M') {
+  const data = String(entrada?.data || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) return { ok: false, erro: 'Informe uma data válida (AAAA-MM-DD).' };
+  const [ano, mes, dia] = data.split('-').map(Number);
+  const dtChk = new Date(ano, mes - 1, dia);
+  if (dtChk.getFullYear() !== ano || dtChk.getMonth() !== mes - 1 || dtChk.getDate() !== dia) {
+    return { ok: false, erro: 'Data de exame inválida.' };
+  }
+  const brutos = entrada?.valores && typeof entrada.valores === 'object' ? entrada.valores : {};
+  const valores = {};
+  const erros = [];
+  for (const def of ANALITOS_EXAMES) {
+    const raw = brutos[def.id];
+    if (raw == null || raw === '') continue;
+    const obj = typeof raw === 'object' ? raw : { valor: raw };
+    if (obj.valor == null || obj.valor === '') continue;
+    const v = Number(String(obj.valor).replace(',', '.'));
+    if (!Number.isFinite(v) || v < 0 || v > def.max) {
+      erros.push(`${def.nome}: valor inválido (${obj.valor}).`);
+      continue;
+    }
+    const pad = referenciaPadraoAnalito(def, sexo);
+    const parseLim = (x, fallback) => {
+      if (x === '' || x === undefined) return fallback;
+      if (x === null) return null;
+      const n = Number(String(x).replace(',', '.'));
+      return Number.isFinite(n) && n >= 0 && n <= def.max * 2 ? n : fallback;
+    };
+    const refMin = parseLim(obj.refMin, pad.refMin);
+    const refMax = parseLim(obj.refMax, pad.refMax);
+    if (refMin != null && refMax != null && refMin > refMax) {
+      erros.push(`${def.nome}: faixa de referência inválida (mínimo > máximo).`);
+      continue;
+    }
+    const unidade = String(obj.unidade ?? pad.unidade).trim().slice(0, 20) || pad.unidade;
+    valores[def.id] = {
+      valor: Math.round(v * 1000) / 1000,
+      unidade,
+      refMin,
+      refMax,
+    };
+  }
+  if (erros.length) return { ok: false, erro: erros[0], erros };
+  if (!Object.keys(valores).length) return { ok: false, erro: 'Preencha pelo menos um resultado de exame.' };
+  return {
+    ok: true,
+    registro: {
+      id: String(entrada?.id || `ex-${data}-${Math.random().toString(36).slice(2, 7)}`).slice(0, 50),
+      data,
+      obs: String(entrada?.obs || '').trim().slice(0, 300),
+      valores,
+      criadoEm: Number(entrada?.criadoEm) || Date.now(),
+    },
+  };
+}
+
+/** Retorna o último valor registrado de cada analito (com data, unidade, ref e status). */
+export function ultimosValoresExames(registros = [], sexo = 'M') {
+  const ordenados = [...(Array.isArray(registros) ? registros : [])]
+    .filter((r) => r && r.data && r.valores)
+    .sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : (a.criadoEm || 0) - (b.criadoEm || 0)));
+  const out = {};
+  for (const reg of ordenados) {
+    for (const [id, v] of Object.entries(reg.valores)) {
+      const def = ANALITO_POR_ID[id];
+      if (!def || v == null || !Number.isFinite(Number(v.valor))) continue;
+      const pad = referenciaPadraoAnalito(def, sexo);
+      const refMin = v.refMin !== undefined ? v.refMin : pad.refMin;
+      const refMax = v.refMax !== undefined ? v.refMax : pad.refMax;
+      out[id] = {
+        id,
+        nome: def.nome,
+        data: reg.data,
+        valor: Number(v.valor),
+        unidade: v.unidade || pad.unidade,
+        refMin,
+        refMax,
+        status: avaliarStatusExame(v.valor, refMin, refMax),
+      };
+    }
+  }
+  return out;
+}
+
+/** Série temporal ordenada de um analito para gráfico simples. */
+export function serieAnalitoExames(registros = [], analitoId, sexo = 'M') {
+  const def = ANALITO_POR_ID[analitoId];
+  if (!def) return { def: null, pontos: [] };
+  const pad = referenciaPadraoAnalito(def, sexo);
+  const pontos = [...(Array.isArray(registros) ? registros : [])]
+    .filter((r) => r?.data && r.valores?.[analitoId] && Number.isFinite(Number(r.valores[analitoId].valor)))
+    .sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0))
+    .map((r) => {
+      const v = r.valores[analitoId];
+      const refMin = v.refMin !== undefined ? v.refMin : pad.refMin;
+      const refMax = v.refMax !== undefined ? v.refMax : pad.refMax;
+      return {
+        data: r.data,
+        valor: Number(v.valor),
+        unidade: v.unidade || pad.unidade,
+        refMin,
+        refMax,
+        status: avaliarStatusExame(v.valor, refMin, refMax),
+      };
+    });
+  return { def, pontos };
+}
+
+/** Gera alertas práticos baseados em evidência quando os últimos exames estão fora da faixa. */
+export function alertasExames(registros = [], sexo = 'M') {
+  const u = ultimosValoresExames(registros, sexo);
+  const alertas = [];
+  const check = (id, cond, titulo, acao) => {
+    const it = u[id];
+    if (it && cond(it)) alertas.push({ id, nome: it.nome, valor: it.valor, unidade: it.unidade, data: it.data, status: it.status, titulo, acao });
+  };
+  check('ldl', (x) => x.status === 'alto', 'LDL acima da faixa', 'Reforçar fibra solúvel (aveia, psyllium, feijão, maçã) e reduzir gordura saturada para < 7–10% das kcal.');
+  check('nao_hdl', (x) => x.status === 'alto', 'Não-HDL elevado', 'Priorizar fibras solúveis, azeite, castanhas e peixes gordos; cortar trans e ultraprocessados.');
+  check('triglicerideos', (x) => x.status === 'alto', 'Triglicerídeos elevados', 'Reduzir açúcar adicionado, refinados e álcool; incluir ômega-3 (sardinha/salmão) e treino.');
+  check('glicemia_jejum', (x) => x.status === 'alto', 'Glicemia de jejum alta', 'Aumentar fibra, evitar carboidrato refinado isolado, fazer jantar menor 2–3 h antes de dormir.');
+  check('hba1c', (x) => x.status === 'alto', 'HbA1c elevada', 'Priorizar comida de verdade, fibra ≥ 30 g/dia, proteína adequada e atividade física regular.');
+  check('tgp', (x) => x.status === 'alto', 'TGP elevada', 'Revisar álcool, excesso calórico e açúcar livre; priorizar vegetais e proteína magra.');
+  check('tgo', (x) => x.status === 'alto', 'TGO elevada', 'Pode subir após treino intenso; repetir se persistir e acompanhar com médico.');
+  check('ggt', (x) => x.status === 'alto', 'GGT elevada', 'Reduzir álcool e ultraprocessados; conversar com médico se persistir.');
+  check('acido_urico', (x) => x.status === 'alto', 'Ácido úrico elevado', 'Reforçar hidratação, moderar embutidos/miúdos/frutose livre e álcool.');
+  check('creatinina', (x) => x.status === 'alto', 'Creatinina acima da faixa', 'Garantir hidratação adequada e avaliar com médico (massa muscular e creatina também influenciam).');
+  check('vitamina_d', (x) => x.status === 'baixo', 'Vitamina D baixa', 'Exposição solar segura, peixes gordos e avaliar suplementação com médico.');
+  check('b12', (x) => x.status === 'baixo', 'Vitamina B12 baixa', 'Incluir ovos, peixes, carnes ou laticínios e avaliar reposição com médico.');
+  check('ferritina', (x) => x.status === 'baixo', 'Ferritina baixa', 'Combinar fontes de ferro (carne, feijão, lentilha) com vitamina C; evitar café junto da refeição.');
+  check('pcr_us', (x) => x.status === 'alto', 'PCR-us elevada', 'Avaliar com médico; na dieta, reforçar vegetais variados, ômega-3, fibra e reduzir ultraprocessados.');
+  check('sodio', (x) => x.status === 'alto', 'Sódio sérico alto', 'Checar hidratação e reduzir sódio alimentar (< 2 g/dia OMS).');
+  check('potassio', (x) => x.status === 'baixo', 'Potássio baixo', 'Incluir frutas/vegetais ricos em potássio (banana, abacate, batata, feijão) e revisar com médico.');
+  return alertas;
+}
+
+/**
+ * Gera análise completa do período para a sub-aba Saúde (0 tokens).
  * diarios: [{ data, refeicoes }], waters: [[data, { itens: [{ ml }] }]], metaFn(data) -> meta.
  */
-export function analisarSaudePeriodo(diarios = [], waters = [], metaFn, { sexo = 'M', idade = 30, peso = 0 } = {}) {
+export function analisarSaudePeriodo(
+  diarios = [],
+  waters = [],
+  metaFn,
+  { sexo = 'M', idade = 30, peso = 0, foods = [], exames = [], calorAgua = false, treinoHoje = false } = {},
+) {
   const comItens = diarios.map((d) => ({ data: d.data, refeicoes: d.refeicoes || {}, itens: somaItensDia(d) })).filter((d) => d.itens.length > 0);
   const nDias = comItens.length;
+  const aguaMeta = metaAguaEFSA({ sexo, pesoKg: peso, treino: treinoHoje, calor: calorAgua });
+  const exUltimos = ultimosValoresExames(exames, sexo);
+  const exAlertas = alertasExames(exames, sexo);
   if (!nDias) {
     return {
       nDias: 0, qualidadeMedia: null, razaoKNa: null, fibraPor1000: 0, pctProtRef: null, aguaMediaMl: 0,
+      aguaMetaMl: aguaMeta.metaBebidaMl, aguaMeta,
+      gordSatMediaG: null, pctKcalGordSat: null, gordTransMediaG: null, coberturaGordSat: 0,
+      novaPctKcal: null, novaContagem: { 1: 0, 2: 0, 3: 0, 4: 0 }, itensUltraprocessados: [], coberturaNova: 0,
+      plantasUnicas: 0, plantasSemanaEst: 0, plantasLista: [],
+      protPorKgDia: null, protMediaRef: null,
+      examesUltimos: exUltimos, alertasExames: exAlertas, trocasLocais: [],
       micros: [], lacunas: [], topAlimentos: [], dicas: ['Registre suas refeições por alguns dias para liberar a análise nutricional.'],
     };
   }
 
+  const foodById = new Map((Array.isArray(foods) ? foods : []).map((f) => [f.id, f]));
   let somaNota = 0, nNotas = 0, somaKcal = 0, somaFibra = 0, somaSodio = 0, somaProt = 0;
-  let refsPrincipais = 0, refsNaMetaProt = 0;
+  let somaGordSat = 0, somaGordTrans = 0, kcalComSat = 0, kcalComTrans = 0;
+  let kcalComNova = 0, kcalNova4 = 0;
+  const novaContagem = { 1: 0, 2: 0, 3: 0, 4: 0 };
+  const ultraSet = new Set();
+  let refsPrincipais = 0, refsNaMetaProt = 0, somaProtRefs = 0;
   const freqMap = new Map();
   const todosItens = [];
-  const alvoProtRef = peso > 0 ? peso * 0.4 : 25;
+  const alvoProtRef = peso > 0 ? peso * 0.3 : 24;
+  const alvoProtRefIdeal = peso > 0 ? peso * 0.4 : 30;
 
   for (const d of comItens) {
     const tot = totaisBasicos(d.itens);
@@ -100,18 +420,42 @@ export function analisarSaudePeriodo(diarios = [], waters = [], metaFn, { sexo =
     todosItens.push(...d.itens);
 
     for (const [refId, lista] of Object.entries(d.refeicoes)) {
-      if (!['cafe', 'almoco', 'jantar'].includes(refId)) continue;
+      if (!['cafe', 'almoco', 'jantar', 'lanche'].includes(refId)) continue;
       const validos = (lista || []).filter((i) => !i.planejado);
       if (!validos.length) continue;
-      refsPrincipais += 1;
       const pRef = validos.reduce((s, i) => s + (i.n?.prot || 0), 0);
-      if (pRef >= alvoProtRef) refsNaMetaProt += 1;
+      if (['cafe', 'almoco', 'jantar'].includes(refId)) {
+        refsPrincipais += 1;
+        somaProtRefs += pRef;
+        if (pRef >= alvoProtRef) refsNaMetaProt += 1;
+      }
     }
 
     for (const it of d.itens) {
+      const f = it.foodId ? foodById.get(it.foodId) : null;
+      const kItem = it.n?.kcal || 0;
+      const gSat100 = it.por100?.gord_sat_g ?? f?.gord_sat_g ?? null;
+      if (gSat100 != null && it.g > 0) {
+        somaGordSat += (Number(gSat100) * it.g) / 100;
+        kcalComSat += kItem;
+      }
+      const gTr100 = it.por100?.gord_trans_g ?? f?.gord_trans_g ?? null;
+      if (gTr100 != null && it.g > 0) {
+        somaGordTrans += (Number(gTr100) * it.g) / 100;
+        kcalComTrans += kItem;
+      }
+      const novaG = Number(it.nova?.grupo ?? it.por100?.nova?.grupo ?? f?.nova?.grupo) || 0;
+      if (novaG >= 1 && novaG <= 4) {
+        novaContagem[novaG] += 1;
+        kcalComNova += kItem;
+        if (novaG === 4) {
+          kcalNova4 += kItem;
+          ultraSet.add(String(it.nome || '').split(',')[0].trim());
+        }
+      }
       const k = it.foodId || limparNome(it.nome);
       const cur = freqMap.get(k) || { id: it.foodId, nome: String(it.nome || '').split(',')[0].trim(), vezes: 0, kcal: 0 };
-      cur.vezes += 1; cur.kcal += it.n?.kcal || 0;
+      cur.vezes += 1; cur.kcal += kItem;
       freqMap.set(k, cur);
     }
   }
@@ -127,9 +471,23 @@ export function analisarSaudePeriodo(diarios = [], waters = [], metaFn, { sexo =
   const lacunas = cobertura >= 0.3 ? micros.filter((m) => m.pct < 80).slice(0, 3) : [];
   const potMedio = (micTot.potassio_mg || 0) / nDias;
   const sodMedio = somaSodio / nDias;
+  const kcalMedia = somaKcal / nDias;
+  const protMedia = somaProt / nDias;
+  const fibraMedia = somaFibra / nDias;
   const razaoKNa = sodMedio > 0 && cobertura > 0 ? Math.round((potMedio / sodMedio) * 100) / 100 : null;
   const fibraPor1000 = somaKcal > 0 ? Math.round(((somaFibra / somaKcal) * 1000) * 10) / 10 : 0;
   const pctProtRef = refsPrincipais > 0 ? Math.round((refsNaMetaProt / refsPrincipais) * 100) : null;
+  const protMediaRef = refsPrincipais > 0 ? Math.round((somaProtRefs / refsPrincipais) * 10) / 10 : null;
+  const protPorKgDia = peso > 0 ? Math.round((protMedia / peso) * 100) / 100 : null;
+
+  const coberturaGordSat = somaKcal > 0 ? Math.round((kcalComSat / somaKcal) * 100) / 100 : 0;
+  const gordSatMediaG = kcalComSat > 0 ? Math.round((somaGordSat / nDias) * 10) / 10 : null;
+  const pctKcalGordSat = kcalComSat > 0 ? Math.round(((somaGordSat * 9) / kcalComSat) * 1000) / 10 : null;
+  const gordTransMediaG = kcalComTrans > 0 ? Math.round((somaGordTrans / nDias) * 100) / 100 : null;
+  const coberturaNova = somaKcal > 0 ? Math.round((kcalComNova / somaKcal) * 100) / 100 : 0;
+  const novaPctKcal = kcalComNova > 0 ? Math.round((kcalNova4 / kcalComNova) * 1000) / 10 : null;
+
+  const plantas = contarDiversidadePlantas(todosItens, foodById, nDias);
 
   const datasSet = new Set(comItens.map((d) => d.data));
   let somaAgua = 0, diasAgua = 0;
@@ -143,27 +501,57 @@ export function analisarSaudePeriodo(diarios = [], waters = [], metaFn, { sexo =
   const topAlimentos = [...freqMap.values()].sort((a, b) => (b.vezes - a.vezes) || (b.kcal - a.kcal)).slice(0, 6)
     .map((x) => ({ ...x, kcalDia: Math.round(x.kcal / nDias) }));
 
-  // Dicas educativas automáticas (fatos numéricos do próprio período)
+  const resultadoParcial = {
+    fibraMedia: Math.round(fibraMedia * 10) / 10,
+    sodioMedio: Math.round(sodMedio),
+  };
+  const trocasLocais = gerarTrocasLocais(resultadoParcial, todosItens, foodById);
+
+  // Dicas críticas e diretas baseadas nos números reais do período
   const dicas = [];
-  if (fibraPor1000 < 14) dicas.push(`Fibra em ${fibraPor1000.toLocaleString('pt-BR')} g por 1.000 kcal (ideal ≥ 14 g). Incluir aveia, feijão ou frutas com casca ajuda rápido.`);
-  if (razaoKNa != null && razaoKNa < 1.5) dicas.push(`Razão potássio/sódio em ${razaoKNa.toLocaleString('pt-BR')} (ideal ≥ 1,5). Reduzir embutidos/temperos prontos e somar banana, abacate ou batata equilibra.`);
-  if (pctProtRef != null && pctProtRef < 65) dicas.push(`Só ${pctProtRef}% das refeições principais atingiram ~${Math.round(alvoProtRef)} g de proteína. Distribuir melhor melhora saciedade e síntese muscular.`);
-  if (aguaMediaMl > 0 && aguaMediaMl < Math.max(2000, peso * 30)) dicas.push(`Hidratação média em ${(aguaMediaMl / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} L/dia. Meta sugerida: ~${(Math.max(2000, peso * 35) / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} L/dia.`);
-  if (cobertura >= 0.4 && lacunas.length) dicas.push(`Maiores lacunas do período: ${lacunas.map((l) => `${l.nome} (${l.pct}%)`).join(', ')}. Veja sugestões na aba Compras.`);
-  if (!dicas.length) dicas.push('Excelente equilíbrio geral no período! Mantenha a variedade de frutas, vegetais e fontes proteicas.');
+  if (sodMedio > 2000) dicas.push(`Sódio médio em ${Math.round(sodMedio)} mg/dia — acima do limite de 2.000 mg/dia (OMS). Corte embutidos, queijos muito salgados e temperos prontos.`);
+  if (pctKcalGordSat != null && pctKcalGordSat >= 10) dicas.push(`Gordura saturada em ${pctKcalGordSat.toLocaleString('pt-BR')}% das kcal com dado (meta < 10%). Troque cortes gordos/manteiga por azeite e peixes.`);
+  if (gordTransMediaG != null && gordTransMediaG > 0.2) dicas.push(`Gordura trans detectada (~${gordTransMediaG.toLocaleString('pt-BR')} g/dia; alvo ≈ 0 g). Elimine o produto fonte.`);
+  if (novaPctKcal != null && novaPctKcal >= 20) dicas.push(`Ultraprocessados (NOVA 4) somaram ${novaPctKcal.toLocaleString('pt-BR')}% das kcal classificadas. Substitua por comida de verdade (NOVA 1).`);
+  if (fibraMedia < 25 || fibraPor1000 < 14) dicas.push(`Fibra em ${Math.round(fibraMedia)} g/dia (${fibraPor1000.toLocaleString('pt-BR')} g/1.000 kcal). Alvo: 25–38 g/dia com aveia, feijão, legumes e frutas com casca.`);
+  if (plantas.plantasSemanaEst < 20) dicas.push(`Diversidade de plantas em ~${plantas.plantasSemanaEst}/semana (meta ~30). Acrescente vegetais coloridos, ervas, sementes e leguminosas diferentes.`);
+  if (razaoKNa != null && razaoKNa < 1.5) dicas.push(`Razão potássio/sódio em ${razaoKNa.toLocaleString('pt-BR')} (ideal ≥ 1,5). Some banana, abacate, batata ou feijão e baixe o sal.`);
+  if (pctProtRef != null && pctProtRef < 65) dicas.push(`Só ${pctProtRef}% das refeições principais atingiram 0,3 g/kg de proteína (~${Math.round(alvoProtRef)}–${Math.round(alvoProtRefIdeal)} g). Distribua melhor para síntese muscular.`);
+  if (aguaMediaMl > 0 && aguaMediaMl < aguaMeta.metaBebidaMl * 0.85) dicas.push(`Água média em ${(aguaMediaMl / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} L/dia abaixo da meta EFSA de ${(aguaMeta.metaBebidaMl / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 2 })} L em líquidos.`);
+  if (exAlertas.length) dicas.push(`Exames em atenção: ${exAlertas.slice(0, 3).map((e) => e.titulo).join('; ')}.`);
+  if (cobertura >= 0.4 && lacunas.length) dicas.push(`Maiores lacunas de micronutrientes: ${lacunas.map((l) => `${l.nome} (${l.pct}%)`).join(', ')}.`);
+  if (!dicas.length) dicas.push('Base sólida no período. Mantenha diversidade de plantas, fibra alta, sódio controlado e proteína distribuída.');
 
   return {
     nDias,
     cobertura,
     qualidadeMedia: nNotas > 0 ? Math.round(somaNota / nNotas) : null,
-    kcalMedia: Math.round(somaKcal / nDias),
-    protMedia: Math.round(somaProt / nDias),
-    fibraMedia: Math.round((somaFibra / nDias) * 10) / 10,
+    kcalMedia: Math.round(kcalMedia),
+    protMedia: Math.round(protMedia),
+    protPorKgDia,
+    protMediaRef,
+    alvoProtRefMin: Math.round(alvoProtRef),
+    alvoProtRefMax: Math.round(alvoProtRefIdeal),
+    fibraMedia: Math.round(fibraMedia * 10) / 10,
     sodioMedio: Math.round(sodMedio),
+    gordSatMediaG,
+    pctKcalGordSat,
+    coberturaGordSat,
+    gordTransMediaG,
+    novaPctKcal,
+    novaContagem,
+    itensUltraprocessados: [...ultraSet].slice(0, 8),
+    coberturaNova,
+    ...plantas,
     razaoKNa,
     fibraPor1000,
     pctProtRef,
     aguaMediaMl,
+    aguaMetaMl: aguaMeta.metaBebidaMl,
+    aguaMeta,
+    examesUltimos: exUltimos,
+    alertasExames: exAlertas,
+    trocasLocais,
     micros,
     lacunas,
     topAlimentos,

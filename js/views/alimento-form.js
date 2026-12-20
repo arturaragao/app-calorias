@@ -93,6 +93,13 @@ export function folhaAlimento(food, opcoes = {}) {
     const novo = await salvarAlimento({
       ...(editando ? food : {}), nome: d.nome, fonte: d.fonte, origem: food?.origem || opcoes.prefill?.origem || 'manual',
       ...por100, porcoes, codigo: d.codigo || undefined, falta: falta.length ? falta : undefined,
+      ...(origem.marca ? { marca: origem.marca } : {}),
+      ...(origem.nova ? { nova: origem.nova } : {}),
+      ...(origem.ingredientes?.length ? { ingredientes: origem.ingredientes } : {}),
+      ...(origem.aditivos?.length ? { aditivos: origem.aditivos } : {}),
+      ...(origem.alertas?.length ? { alertas: origem.alertas } : {}),
+      ...(origem.avaliacao ? { avaliacao: origem.avaliacao } : {}),
+      ...(origem.microsEstimados && Object.keys(origem.microsEstimados).length ? { microsEstimados: origem.microsEstimados } : {}),
     });
     fecharFolha();
     aviso(editando ? 'Alimento atualizado' : 'Alimento salvo em Meus alimentos');

@@ -17,8 +17,8 @@ import { buscarNome } from '../off.js';
 import { folhaQuantidade } from './quantidade.js';
 import { folhaAlimento } from './alimento-form.js';
 import { abrirScanner } from './scanner.js';
-import { folhaFotoIA, folhaRotulo, folhaCardapioIA } from './foto-ia.js';
-import { motorIA } from '../ia.js';
+import { folhaFotoIA, folhaRotulo, folhaCardapioIA, seloNovaHtml, badgeAlertasHtml, bannerRascunhoRotuloHtml } from './foto-ia.js';
+import { motorIA, CHAVE_RASCUNHO_ROTULO } from '../ia.js';
 import { estadoVazio } from '../vazio.js';
 import { folhaSalvas } from './salvas.js';
 import { db } from '../db.js';
@@ -100,6 +100,7 @@ export async function render(tela) {
       </div>
 
       <div id="add-painel-buscar">
+        <div id="add-rasc-rotulo"></div>
         <div id="add-favs"></div>
         <div id="add-sug"></div>
         <div class="mudo" id="info" style="margin:6px 0"></div>
@@ -123,8 +124,10 @@ export async function render(tela) {
   aplicarLayout(tela, 'adicionar');
 
   const ini30 = somarDias(chaveData(), -30), ini60 = somarDias(chaveData(), -60);
-  let [cat, diaryRows] = await Promise.all([catalogo(), db.getAll('diary')]);
+  let [cat, diaryRows, rascRotulo] = await Promise.all([catalogo(), db.getAll('diary'), db.get('kv', CHAVE_RASCUNHO_ROTULO).catch(() => null)]);
   if (seqNav && tela.dataset.navSeq !== seqNav) return;
+  const rascBox = $('#add-rasc-rotulo', tela);
+  if (rascBox) rascBox.innerHTML = bannerRascunhoRotuloHtml(rascRotulo);
 
   const diarios60 = diaryRows.map(([, d]) => d).filter((d) => d.data >= ini60);
   const recentesDiario = diarios60.filter((d) => d.data >= ini30);
@@ -184,10 +187,11 @@ export async function render(tela) {
     const pu = porcaoPadrao(f);
     const marcado = lote.has(f.id);
     const n = f.kcal == null ? null : nutrientesPorGramas(f, pu.g).n;
+    const selos = `${seloNovaHtml(f.nova, { compacto: true })}${badgeAlertasHtml(f.alertas)}`;
     return `<li class="add-row${marcado ? ' sel' : ''}">
       <button type="button" data-id="${esc(f.id)}" class="res">
         <span class="res-txt">
-          <span class="nome">${ehFavorito(f.id) ? ic('star', 'p cheio') + ' ' : ''}${esc(f.nome)}</span>
+          <span class="nome">${ehFavorito(f.id) ? ic('star', 'p cheio') + ' ' : ''}${esc(f.nome)}${selos ? ` <span class="res-selos">${selos}</span>` : ''}</span>
           ${n
             ? `<span class="mudo num">${esc(pu.rot)} · <b>${fmtKcal(n.kcal)} kcal</b> · P ${fmtG(n.prot)} C ${fmtG(n.carb)} G ${fmtG(n.gord)}${f.fonte && f.fonte !== 'TACO' ? ` · ${esc(f.fonte)}` : ''}</span>`
             : `<span class="mudo">${ic('triangle-alert', 'p')} sem dados na ${esc(f.fonte || 'fonte')}</span>`}
@@ -467,6 +471,7 @@ export async function render(tela) {
     if (e.target.closest('[data-frase]')) return folhaFrase({ texto: q.value, refId: estado.refeicaoAlvo, aoLancar: () => { location.hash = '#diario'; } });
     if (e.target.closest('[data-salvas]')) return folhaSalvas({ refId: estado.refeicaoAlvo, aoLancar: () => { location.hash = '#diario'; } });
     if (e.target.closest('[data-rotulo]')) return folhaRotulo({ aoSalvar: async (f) => { await recarregar(); abrir(f); } });
+    if (e.target.closest('[data-continuar-rotulo]')) return folhaRotulo({ continuar: true, aoSalvar: async (f) => { if (rascBox) rascBox.innerHTML = ''; await recarregar(); abrir(f); } });
     if (e.target.closest('[data-novo-alim]')) return folhaAlimento(null, { aoSalvar: recarregar });
     if (e.target.closest('[data-scan]')) return abrirScanner({ aoAlimento: async (f) => { await recarregar(); abrir(f); } });
     if (e.target.closest('[data-off-buscar]')) return buscarOFF();

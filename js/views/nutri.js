@@ -7,10 +7,11 @@ import { ic } from '../icones.js';
 import { topo, esc, $, aviso, abrirFolha, fecharFolha, vibrar } from '../ui.js';
 import { chaveData, somarDias, fmtKcal, fmtMacro, fmtNum, fmtData, idadeEm, normalizar, uid } from '../utils.js';
 import { carregarBase, buscar } from '../foods.js';
-import { totalDia, ehTreino, diaTeveTreino, criarItem, criarItemRapido, adicionarItem } from '../diary.js';
+import { totalDia, ehTreino, diaTeveTreino, criarItem, criarItemRapido, adicionarItem, distribuicaoRefeicoes, proximaRefeicao, alvoRefeicao } from '../diary.js';
 import { metaDoDia } from '../goals.js';
 import { comprimir } from '../photos.js';
-import { motorIA, escanearDespensaFoto, sugerirChefIA, analiseNutricionistaIA } from '../ia.js';
+import { motorIA, escanearDespensaFoto, sugerirChefIA, analiseNutricionistaIA, analisarComprasIA } from '../ia.js';
+import { montarDossieIntegrado } from '../coach-memoria.js';
 import { refeicaoPeloHorario } from './sugestao.js';
 import { renderEspecialista } from './especialista-ui.js';
 import {
@@ -36,12 +37,19 @@ let indiceAlim = [];
 let analiseAtual = null;
 let iaChefCache = null;
 let iaNutriCache = null;
+let iaComprasCache = null;
+let chefRefSel = null;
+let examesCache = [];
 let buscaDesp = '';
 
 const idadePerfil = (p) => (p?.nascimento ? idadeEm(p.nascimento) : p?.idade || 30);
 
 async function carregarDespensa() {
-  const rows = await db.getAll('pantry');
+  const [rows, ex] = await Promise.all([
+    db.getAll('pantry'),
+    db.get('kv', 'exames').catch(() => []),
+  ]);
+  examesCache = Array.isArray(ex) ? ex : [];
   itensDespensa = rows.map(([, v]) => v).filter(Boolean)
     .sort((a, b) => a.categoria.localeCompare(b.categoria, 'pt-BR') || a.nome.localeCompare(b.nome, 'pt-BR'));
 }
@@ -49,11 +57,25 @@ async function carregarDespensa() {
 async function calcularSaude(dias = periodoSaude) {
   const hoje = chaveData();
   const ini = somarDias(hoje, -(dias - 1));
-  const [dRows, wRows, peso, ws] = await Promise.all([db.getAll('diary'), db.getAll('water'), pesoAtual(), db.getAll('workouts').catch(() => [])]);
+  const [dRows, wRows, peso, ws, ex] = await Promise.all([
+    db.getAll('diary'),
+    db.getAll('water'),
+    pesoAtual(),
+    db.getAll('workouts').catch(() => []),
+    db.get('kv', 'exames').catch(() => []),
+  ]);
+  examesCache = Array.isArray(ex) ? ex : [];
   const diarios = dRows.map(([, d]) => d).filter((d) => d?.data >= ini && d?.data <= hoje);
   const metaFn = (dt) => metaDoDia(estado.metas, dt, peso, { treino: diaTeveTreino(diarios.find((x) => x.data === dt), dt, ws) });
+  const treinoHoje = diaTeveTreino(diarios.find((x) => x.data === hoje), hoje, ws);
   analiseAtual = analisarSaudePeriodo(diarios, wRows, metaFn, {
-    sexo: estado.perfil?.sexo || 'M', idade: idadePerfil(estado.perfil), peso,
+    sexo: estado.perfil?.sexo || 'M',
+    idade: idadePerfil(estado.perfil),
+    peso,
+    foods: baseAlim,
+    exames: examesCache,
+    calorAgua: !!estado.config.agua?.calor,
+    treinoHoje,
   });
   return analiseAtual;
 }
@@ -170,35 +192,49 @@ function renderDespensa() {
   `;
 }
 
-// ---------- Sub-aba 2: Chef (fechar o dia com o que há em casa) ----------
+// ---------- Sub-aba 2: Chef (PRÓXIMA refeição calibrada por distribuição + só despensa) ----------
 
-async function renderChef() {
-  const hoje = chaveData();
-  const [dia, peso, ws] = await Promise.all([lerDia(hoje), pesoAtual(), db.getAll('workouts').catch(() => [])]);
-  const meta = metaDoDia(estado.metas, hoje, peso, { treino: diaTeveTreino(dia, hoje, ws) });
-  const tot = totalDia(dia);
+function contextoChef(dia, meta, tot) {
+  const refs = estado.config.refeicoes;
+  const dist = distribuicaoRefeicoes(refs, estado.config.distRef || {});
+  const auto = proximaRefeicao(dia, refs, { dist });
+  const ref = (chefRefSel && refs.find((r) => r.id === chefRefSel)) || auto || refs[0];
   const rest = {
     kcal: Math.max(0, Math.round(meta.kcal - tot.kcal)),
     prot: Math.max(0, Math.round(meta.prot - tot.prot)),
     carb: Math.max(0, Math.round(meta.carb - tot.carb)),
     gord: Math.max(0, Math.round(meta.gord - tot.gord)),
   };
-  const offline = sugerirRefeicoesDespensa(rest, itensDespensa, baseAlim, { n: 3 });
+  const alvo = alvoRefeicao(meta, refs, dist, ref?.id);
+  return { refs, dist, ref, rest, alvo };
+}
+
+async function renderChef() {
+  const hoje = chaveData();
+  const [dia, peso, ws] = await Promise.all([lerDia(hoje), pesoAtual(), db.getAll('workouts').catch(() => [])]);
+  const meta = metaDoDia(estado.metas, hoje, peso, { treino: diaTeveTreino(dia, hoje, ws) });
+  const tot = totalDia(dia);
+  const { refs, ref, rest, alvo } = contextoChef(dia, meta, tot);
+  const offline = sugerirRefeicoesDespensa(alvo.cheia.kcal >= 100 ? alvo.cheia : rest, itensDespensa, baseAlim, { n: 3 });
   const lacunas = analiseAtual?.lacunas || [];
 
   return `
     <div class="nt-hero">
       <div class="nt-hero-top">
-        <b class="num">${fmtKcal(rest.kcal)} kcal</b>
-        <span>restantes hoje</span>
+        <b class="num">${fmtKcal(alvo.cheia.kcal)} kcal</b>
+        <span>alvo de ${esc(ref?.nome || 'refeição')} (${alvo.pct}% do dia)</span>
       </div>
+      <label class="campo" style="margin:0"><span>Próxima refeição</span>
+        <select id="nt-chef-ref">${refs.map((r) => `<option value="${esc(r.id)}" ${r.id === ref?.id ? 'selected' : ''}>${esc(r.nome)}</option>`).join('')}</select>
+      </label>
       <div class="nt-macros">
-        <div class="nt-mac"><b>${fmtNum(rest.prot)} g</b><span>Proteína</span></div>
-        <div class="nt-mac"><b>${fmtNum(rest.carb)} g</b><span>Carbo</span></div>
-        <div class="nt-mac"><b>${fmtNum(rest.gord)} g</b><span>Gordura</span></div>
+        <div class="nt-mac"><b>${fmtNum(Math.round(alvo.cheia.prot))} g</b><span>Proteína</span></div>
+        <div class="nt-mac"><b>${fmtNum(Math.round(alvo.cheia.carb))} g</b><span>Carbo</span></div>
+        <div class="nt-mac"><b>${fmtNum(Math.round(alvo.cheia.gord))} g</b><span>Gordura</span></div>
         <div class="nt-mac"><b>${itensDespensa.filter((i) => i.status === 'tem').length}</b><span>Em casa</span></div>
       </div>
-      <button type="button" class="tr-btn-largo forte" data-chef-ia>${ic('sparkles', 'p')} Sugerir receitas com Chef IA</button>
+      <small class="mudo" style="margin-top:-4px">Saldo do dia: ${fmtKcal(rest.kcal)} kcal · Ajuste a distribuição em <a href="#config">Configurações</a>.</small>
+      <button type="button" class="tr-btn-largo forte" data-chef-ia>${ic('sparkles', 'p')} Receita Chef IA para ${esc(ref?.nome || 'próxima refeição')}</button>
     </div>
 
     ${lacunas.length ? `<p class="mudo" style="margin:0 4px;font-size:var(--fs-13)">Priorizando lacunas recentes: ${lacunas.map((l) => esc(l.nome)).join(', ')}.</p>` : ''}
@@ -208,7 +244,7 @@ async function renderChef() {
       ${iaChefCache.map((s, idx) => renderCardSugestao(s, `ia:${idx}`)).join('')}
     ` : ''}
 
-    <div class="tr-sec-h"><h2>Combinações rápidas (offline, 0 tokens)</h2></div>
+    <div class="tr-sec-h"><h2>Combinações com a despensa (offline, 0 tokens)</h2></div>
     ${offline.length ? offline.map((s, idx) => renderCardSugestao(s, `off:${idx}`)).join('')
     : `<div class="tr-grupo"><div class="tr-vazio">Cadastre alguns itens marcados como “Tenho” na Despensa (ex.: frango, ovos, arroz, banana, brócolis) para gerar refeições automáticas sem internet.</div></div>`}
   `;
@@ -225,7 +261,7 @@ function renderCardSugestao(s, chave) {
     <div class="nt-sug-h">
       <div>
         <b>${esc(s.titulo)}</b>
-        <div class="nt-sug-meta">${fmtKcal(tot.kcal)} kcal · P ${fmtMacro(tot.prot)} · C ${fmtMacro(tot.carb)} · G ${fmtMacro(tot.gord)}</div>
+        <div class="nt-sug-meta">${fmtKcal(tot.kcal)} kcal · P ${fmtMacro(tot.prot)} · C ${fmtMacro(tot.carb)} · G ${fmtMacro(tot.gord)}${s.origem === 'ia' ? ` · ${s.soDespensa ? 'só despensa' : 'inclui extra'}` : ''}</div>
       </div>
       <button type="button" class="tr-cel-acao" data-lancar-sug="${chave}">Lançar</button>
     </div>
@@ -237,7 +273,7 @@ function renderCardSugestao(s, chave) {
   </section>`;
 }
 
-// ---------- Sub-aba 3: Nutricionista / Saúde ----------
+// ---------- Sub-aba 3: Saúde (análise crítica do período + exames + trocas) ----------
 
 function renderSaude() {
   const a = analiseAtual;
@@ -245,6 +281,13 @@ function renderSaude() {
     return `<div class="tr-grupo"><div class="tr-vazio">Registre refeições por alguns dias para liberar a análise de saúde e micronutrientes.</div></div>`;
   }
   const fmtMicro = (v) => fmtNum(v >= 100 ? Math.round(v) : v >= 10 ? Math.round(v * 10) / 10 : Math.round(v * 100) / 100);
+  const sodOk = a.sodioMedio < 2000;
+  const satOk = a.pctKcalGordSat == null ? null : a.pctKcalGordSat < 10;
+  const transOk = a.gordTransMediaG == null ? null : a.gordTransMediaG <= 0.2;
+  const novaOk = a.novaPctKcal == null ? null : a.novaPctKcal < 15;
+  const fibOk = a.fibraMedia >= 25;
+  const plOk = a.plantasSemanaEst >= 30;
+  const trocas = [...(iaNutriCache?.trocas || []), ...(a.trocasLocais || [])].slice(0, 6);
   return `
     <div class="seg" role="group" aria-label="Período da análise" style="margin-bottom:0">
       <button type="button" data-per="7" aria-pressed="${periodoSaude === 7}">Últimos 7 dias</button>
@@ -257,43 +300,75 @@ function renderSaude() {
         <span>qualidade média (${a.nDias} ${a.nDias === 1 ? 'dia' : 'dias'})</span>
       </div>
       <div class="nt-acoes-linha" style="grid-template-columns:1fr">
-        <button type="button" class="tr-btn-largo forte" data-nutri-ia>${ic('sparkles', 'p')} Revisão completa com Nutricionista IA</button>
+        <button type="button" class="tr-btn-largo forte" data-nutri-ia>${ic('sparkles', 'p')} Revisão crítica com Saúde IA</button>
       </div>
     </div>
 
+    ${a.alertasExames?.length ? `<section class="nt-dicas nt-ex-alerta">
+      <b>Exames em atenção</b>
+      ${a.alertasExames.slice(0, 4).map((e) => `<p>• <b>${esc(e.titulo)}</b> (${fmtNum(e.valor)} ${esc(e.unidade)}): ${esc(e.acao)}</p>`).join('')}
+      <a href="#corpo?aba=exames" class="nt-link-sub">Ver todos os exames</a>
+    </section>` : ''}
+
     ${iaNutriCache ? `<section class="nt-dicas">
-      <b>Parecer da IA (${periodoSaude} dias)</b>
+      <b>Parecer crítico da IA (${periodoSaude} dias)</b>
       <p>${esc(iaNutriCache.resumo)}</p>
       ${iaNutriCache.pontosFortes.length ? `<p><b>Pontos fortes:</b> ${iaNutriCache.pontosFortes.map(esc).join(' · ')}</p>` : ''}
-      ${iaNutriCache.ajustes.length ? `<p><b>Ajustes:</b> ${iaNutriCache.ajustes.map(esc).join(' · ')}</p>` : ''}
+      ${iaNutriCache.ajustes.length ? `<p><b>Ajustes prioritários:</b> ${iaNutriCache.ajustes.map(esc).join(' · ')}</p>` : ''}
       ${iaNutriCache.incluir.length ? `<p><b>Vale incluir:</b> ${iaNutriCache.incluir.map(esc).join(', ')}</p>` : ''}
     </section>` : ''}
 
     <div class="nt-kpis">
       <div class="nt-kpi">
-        <b>${a.razaoKNa != null ? fmtNum(a.razaoKNa) : '—'}</b>
-        <span>Razão potássio / sódio</span>
-        <small class="${a.razaoKNa != null && a.razaoKNa < 1.5 ? 'atencao' : ''}">${a.razaoKNa == null ? 'Sem dados' : a.razaoKNa >= 1.5 ? 'Equilibrada (≥ 1,5)' : 'Baixa (alvo ≥ 1,5)'}</small>
+        <b>${fmtNum(a.sodioMedio)} mg</b>
+        <span>Sódio médio / dia</span>
+        <small class="${sodOk ? '' : 'atencao'}">${sodOk ? 'Dentro (< 2.000 mg)' : 'Acima (OMS < 2 g)'}</small>
       </div>
       <div class="nt-kpi">
-        <b>${fmtNum(a.fibraPor1000)} g</b>
-        <span>Fibra / 1.000 kcal</span>
-        <small class="${a.fibraPor1000 < 14 ? 'atencao' : ''}">${a.fibraPor1000 >= 14 ? 'Ótima (≥ 14 g)' : 'Abaixo (alvo 14 g)'}</small>
+        <b>${a.pctKcalGordSat != null ? `${fmtNum(a.pctKcalGordSat)}%` : '—'}</b>
+        <span>Gord. saturada (% kcal)</span>
+        <small class="${satOk === false ? 'atencao' : ''}">${satOk == null ? 'Sem dados nos itens' : satOk ? 'Ótima (< 10% kcal)' : 'Alta (alvo < 10%)'}</small>
       </div>
       <div class="nt-kpi">
-        <b>${a.pctProtRef != null ? `${a.pctProtRef}%` : '—'}</b>
-        <span>Refeições na meta proteica</span>
-        <small class="${a.pctProtRef != null && a.pctProtRef < 65 ? 'atencao' : ''}">Alvo ≥ 0,4 g/kg/ref.</small>
+        <b>${a.gordTransMediaG != null ? `${fmtNum(a.gordTransMediaG)} g` : '—'}</b>
+        <span>Gordura trans / dia</span>
+        <small class="${transOk === false ? 'atencao' : ''}">${transOk == null ? 'Sem dados nos itens' : transOk ? 'OK (≈ 0 g)' : 'Evitar (alvo ≈ 0)'}</small>
+      </div>
+      <div class="nt-kpi">
+        <b>${a.novaPctKcal != null ? `${fmtNum(a.novaPctKcal)}%` : '—'}</b>
+        <span>Ultraprocessados (NOVA 4)</span>
+        <small class="${novaOk === false ? 'atencao' : ''}">${novaOk == null ? 'Disponível nos rótulos lidos' : novaOk ? 'Baixo (< 15% kcal)' : 'Reduzir (Guia Alimentar)'}</small>
+      </div>
+      <div class="nt-kpi">
+        <b>${fmtNum(a.fibraMedia)} g</b>
+        <span>Fibra / dia (${fmtNum(a.fibraPor1000)}/1k kcal)</span>
+        <small class="${fibOk ? '' : 'atencao'}">${fibOk ? 'Na meta (25–38 g)' : 'Abaixo (meta 25–38 g)'}</small>
+      </div>
+      <div class="nt-kpi">
+        <b>${fmtNum(a.plantasSemanaEst)} / 30</b>
+        <span>Plantas diferentes / sem</span>
+        <small class="${plOk ? '' : 'atencao'}">${plOk ? 'Ótima diversidade' : 'Variar mais vegetais'}</small>
+      </div>
+      <div class="nt-kpi">
+        <b>${a.protMediaRef != null ? `${fmtNum(a.protMediaRef)} g` : '—'}</b>
+        <span>Proteína / refeição${a.protPorKgDia != null ? ` (${fmtNum(a.protPorKgDia)} g/kg/d)` : ''}</span>
+        <small class="${a.pctProtRef != null && a.pctProtRef < 65 ? 'atencao' : ''}">${a.pctProtRef != null ? `${a.pctProtRef}% ≥ ${a.alvoProtRefMin} g (0,3 g/kg)` : 'Alvo 0,3–0,4 g/kg/ref.'}</small>
       </div>
       <div class="nt-kpi">
         <b>${a.aguaMediaMl ? `${fmtNum(Math.round(a.aguaMediaMl / 100) / 10)} L` : '—'}</b>
-        <span>Água média / dia</span>
-        <small>${a.aguaMediaMl ? 'Dias registrados' : 'Sem registro de água'}</small>
+        <span>Água / meta ${fmtNum(Math.round(a.aguaMetaMl / 100) / 10)} L</span>
+        <small class="${a.aguaMediaMl && a.aguaMediaMl < a.aguaMetaMl * 0.85 ? 'atencao' : ''}">${a.aguaMediaMl ? 'Base EFSA (líquidos)' : 'Sem registro de água'}</small>
       </div>
     </div>
 
+    ${trocas.length ? `<div class="tr-sec-h"><h2>Trocar isto por aquilo</h2><span class="mudo">${iaNutriCache?.trocas?.length ? 'IA + período' : 'Automático'}</span></div>
+      <div class="tr-grupo">${trocas.map((tr) => `<div class="nt-troca">
+        <div class="nt-troca-linha"><span class="nt-troca-tirar">${esc(tr.tirar)}</span><span class="nt-troca-colocar">${esc(tr.colocar)}</span></div>
+        <small class="mudo">${esc(tr.motivo)}</small>
+      </div>`).join('')}</div>` : ''}
+
     <section class="nt-dicas">
-      <b>Orientações do período</b>
+      <b>Diagnóstico rápido do período</b>
       ${a.dicas.map((d) => `<p>• ${esc(d)}</p>`).join('')}
     </section>
 
@@ -343,14 +418,37 @@ function renderSaude() {
 
 function renderCompras() {
   const { faltando, sugeridosSaude } = sugerirComprasInteligentes(itensDespensa, analiseAtual?.lacunas || [], baseAlim);
+  const compIA = iaComprasCache;
   return `
     <div class="nt-hero">
       <div class="nt-hero-top">
         <b class="num">${faltando.length + sugeridosSaude.length}</b>
         <span>itens na lista inteligente</span>
       </div>
-      <button type="button" class="tr-btn-largo forte" data-copiar-lista>${ic('copy', 'p')} Copiar lista para WhatsApp</button>
+      <div class="nt-acoes-linha">
+        <button type="button" class="tr-btn-largo forte" data-compras-ia>${ic('sparkles', 'p')} Analisar despensa</button>
+        <button type="button" class="tr-btn-largo" data-copiar-lista>${ic('copy', 'p')} Copiar WhatsApp</button>
+      </div>
     </div>
+
+    ${compIA ? `<section class="nt-dicas">
+      <b>Análise crítica da despensa (IA)</b>
+      <p>${esc(compIA.resumo)}</p>
+    </section>
+    ${compIA.manter.length ? `<div class="tr-sec-h"><h2>Manter</h2><span class="mudo">${compIA.manter.length}</span></div>
+      <div class="tr-grupo">${compIA.manter.map((x) => `<div class="tr-cel sem-ic"><div class="tr-cel-txt"><b>${esc(x.nome)}</b><small>${esc(x.motivo)}</small></div><span class="nt-status tem">Manter</span></div>`).join('')}</div>` : ''}
+    ${compIA.trocar.length ? `<div class="tr-sec-h"><h2>Trocar</h2><span class="mudo">${compIA.trocar.length}</span></div>
+      <div class="tr-grupo">${compIA.trocar.map((x) => `<div class="nt-troca">
+        <div class="nt-troca-linha"><span class="nt-troca-tirar">${esc(x.item)}</span><span class="nt-troca-colocar">${esc(x.por)}</span></div>
+        <small class="mudo">${esc(x.motivo)}</small>
+      </div>`).join('')}</div>` : ''}
+    ${compIA.evitar.length ? `<div class="tr-sec-h"><h2>Evitar</h2><span class="mudo">${compIA.evitar.length}</span></div>
+      <div class="tr-grupo">${compIA.evitar.map((x) => `<div class="tr-cel sem-ic"><div class="tr-cel-txt"><b>${esc(x.nome)}</b><small>${esc(x.motivo)}</small></div><span class="nt-status acabou">Evitar</span></div>`).join('')}</div>` : ''}
+    ${compIA.comprar.length ? `<div class="tr-sec-h"><h2>Vale comprar</h2><span class="mudo">${compIA.comprar.length}</span></div>
+      <div class="tr-grupo">${compIA.comprar.map((x) => `<div class="tr-cel sem-ic">
+        <div class="tr-cel-txt"><b>${esc(x.nome)}</b><small>${esc(x.motivo)}</small></div>
+        <button type="button" class="tr-cel-acao" data-add-nome="${esc(x.nome)}">+ Lista</button>
+      </div>`).join('')}</div>` : ''}` : ''}
 
     <div class="tr-sec-h"><h2>Repor na despensa</h2><span class="mudo">${faltando.length}</span></div>
     <div class="tr-grupo">
@@ -379,6 +477,8 @@ function ligarEventos() {
     const lista = $('#nt-desp-lista', telaEl);
     if (lista) lista.innerHTML = renderListaDespensa();
   };
+  const chefSel = $('#nt-chef-ref', telaEl);
+  if (chefSel) chefSel.onchange = (e) => { chefRefSel = e.target.value; iaChefCache = null; desenhar(); };
   telaEl.onkeydown = (e) => {
     if (e.key === 'Enter' || e.key === ' ') {
       const ed = e.target.closest('[data-editar-item]');
@@ -406,8 +506,26 @@ function ligarEventos() {
     if (e.target.closest('[data-foto-desp]')) return folhaFotoDespensa();
     if (e.target.closest('[data-chef-ia]')) return executarChefIA();
     if (e.target.closest('[data-nutri-ia]')) return executarNutriIA();
+    if (e.target.closest('[data-compras-ia]')) return executarComprasIA();
     const lc = e.target.closest('[data-lancar-sug]');
     if (lc) return lancarSugestao(lc.dataset.lancarSug);
+    const adNome = e.target.closest('[data-add-nome]');
+    if (adNome) {
+      const nome = adNome.dataset.addNome.trim();
+      if (!nome) return;
+      const existente = itensDespensa.find((x) => normalizar(x.nome) === normalizar(nome));
+      if (existente) {
+        existente.status = 'acabando';
+        await db.put('pantry', existente.id, existente);
+        aviso(`${existente.nome} marcado como Acabando.`);
+      } else {
+        const novo = { id: `p-${uid()}`, nome, foodId: null, categoria: inferirCategoriaDespensa(nome), status: 'acabando', validade: '' };
+        await db.put('pantry', novo.id, novo);
+        aviso(`${nome} adicionado à lista.`);
+      }
+      await carregarDespensa();
+      return desenhar();
+    }
     const cp = e.target.closest('[data-comprei]');
     if (cp) {
       const it = itensDespensa.find((x) => x.id === cp.dataset.comprei);
@@ -567,13 +685,48 @@ async function executarChefIA() {
     const [dia, peso, ws] = await Promise.all([lerDia(hoje), pesoAtual(), db.getAll('workouts').catch(() => [])]);
     const meta = metaDoDia(estado.metas, hoje, peso, { treino: diaTeveTreino(dia, hoje, ws) });
     const tot = totalDia(dia);
-    const rest = { kcal: Math.max(0, meta.kcal - tot.kcal), prot: Math.max(0, meta.prot - tot.prot), carb: Math.max(0, meta.carb - tot.carb), gord: Math.max(0, meta.gord - tot.gord) };
-    const refId = refeicaoPeloHorario();
-    const refNome = estado.config.refeicoes.find((r) => r.id === refId)?.nome || 'próxima refeição';
-    iaChefCache = await sugerirChefIA({ restante: rest, despensa: itensDespensa, lacunasMicros: analiseAtual?.lacunas || [], refeicao: refNome });
+    const { dist, ref, rest, alvo } = contextoChef(dia, meta, tot);
+    const exAtencao = (analiseAtual?.alertasExames || []).map((e) => `${e.titulo}: ${e.valor} ${e.unidade} (${e.acao})`);
+    iaChefCache = await sugerirChefIA({
+      restante: rest,
+      metaRefeicao: alvo.cheia.kcal >= 100 ? alvo.cheia : rest,
+      distribuicao: dist,
+      despensa: itensDespensa,
+      lacunasMicros: analiseAtual?.lacunas || [],
+      refeicao: ref?.nome || 'próxima refeição',
+      exames: exAtencao.length ? exAtencao : null,
+    });
     desenhar();
   } catch (err) {
     aviso(err.message || 'Erro ao gerar sugestões.');
+    desenhar();
+  }
+}
+
+async function executarComprasIA() {
+  if (!(await motorIA())) return aviso('Configure Gemini (grátis) ou Ponte Privada em Configurações › IA.');
+  const btn = telaEl.querySelector('[data-compras-ia]');
+  if (btn) { btn.disabled = true; btn.textContent = 'Analisando despensa…'; }
+  try {
+    const [diaryRows, peso] = await Promise.all([db.getAll('diary').catch(() => []), pesoAtual().catch(() => 0)]);
+    const dossie = montarDossieIntegrado({
+      perfil: estado.perfil ? { ...estado.perfil, peso: peso || estado.perfil.peso } : null,
+      metas: estado.metas,
+      config: estado.config,
+      dias: diaryRows,
+      despensa: itensDespensa,
+      exames: examesCache,
+    });
+    const exAtencao = (analiseAtual?.alertasExames || []).map((e) => `${e.titulo}: ${e.valor} ${e.unidade}`);
+    iaComprasCache = await analisarComprasIA({
+      despensa: itensDespensa,
+      dossie,
+      lacunas: analiseAtual?.lacunas || [],
+      exames: exAtencao.length ? exAtencao : null,
+    });
+    desenhar();
+  } catch (err) {
+    aviso(err.message || 'Erro ao analisar despensa.');
     desenhar();
   }
 }
@@ -585,10 +738,28 @@ async function executarNutriIA() {
   try {
     const a = analiseAtual;
     iaNutriCache = await analiseNutricionistaIA({
-      periodoDias: periodoSaude, diasRegistrados: a.nDias, qualidadeMedia: a.qualidadeMedia,
-      kcalMedia: a.kcalMedia, protMedia: a.protMedia, fibraPor1000kcal: a.fibraPor1000,
-      razaoPotassioSodio: a.razaoKNa, sodioMedioMg: a.sodioMedio, aguaMediaMl: a.aguaMediaMl,
+      periodoDias: periodoSaude,
+      diasRegistrados: a.nDias,
+      qualidadeMedia: a.qualidadeMedia,
+      kcalMedia: a.kcalMedia,
+      protMedia: a.protMedia,
+      protPorKgDia: a.protPorKgDia,
+      protMediaRef: a.protMediaRef,
       pctRefeicoesNaMetaProteica: a.pctProtRef,
+      fibraMediaG: a.fibraMedia,
+      fibraPor1000kcal: a.fibraPor1000,
+      sodioMedioMg: a.sodioMedio,
+      razaoPotassioSodio: a.razaoKNa,
+      gordSatMediaG: a.gordSatMediaG,
+      pctKcalGordSat: a.pctKcalGordSat,
+      gordTransMediaG: a.gordTransMediaG,
+      ultraprocessadosNova4PctKcal: a.novaPctKcal,
+      itensUltraprocessados: a.itensUltraprocessados,
+      plantasUnicas: a.plantasUnicas,
+      plantasSemanaEst: a.plantasSemanaEst,
+      aguaMediaMl: a.aguaMediaMl,
+      aguaMetaEfsaMl: a.aguaMetaMl,
+      alertasExames: (a.alertasExames || []).map((e) => `${e.titulo}: ${e.valor} ${e.unidade} (${e.acao})`),
       lacunas: a.lacunas.map((l) => `${l.nome}: ${l.pct}% da referência`),
       alimentosMaisComidos: a.topAlimentos.map((x) => `${x.nome} (${x.vezes}x)`),
     });
@@ -602,21 +773,20 @@ async function executarNutriIA() {
 async function lancarSugestao(chave) {
   const [origem, idxStr] = chave.split(':');
   const idx = Number(idxStr);
+  const hoje = chaveData();
+  const [dia, peso, ws] = await Promise.all([lerDia(hoje), pesoAtual(), db.getAll('workouts').catch(() => [])]);
+  const meta = metaDoDia(estado.metas, hoje, peso, { treino: diaTeveTreino(dia, hoje, ws) });
+  const tot = totalDia(dia);
+  const { ref, rest, alvo } = contextoChef(dia, meta, tot);
   let sug = null;
   if (origem === 'ia') sug = iaChefCache?.[idx];
   else {
-    const hoje = chaveData();
-    const [dia, peso, ws] = await Promise.all([lerDia(hoje), pesoAtual(), db.getAll('workouts').catch(() => [])]);
-    const meta = metaDoDia(estado.metas, hoje, peso, { treino: diaTeveTreino(dia, hoje, ws) });
-    const tot = totalDia(dia);
-    const rest = { kcal: Math.max(0, meta.kcal - tot.kcal), prot: Math.max(0, meta.prot - tot.prot), carb: Math.max(0, meta.carb - tot.carb), gord: Math.max(0, meta.gord - tot.gord) };
-    sug = sugerirRefeicoesDespensa(rest, itensDespensa, baseAlim, { n: 3 })[idx];
+    sug = sugerirRefeicoesDespensa(alvo.cheia.kcal >= 100 ? alvo.cheia : rest, itensDespensa, baseAlim, { n: 3 })[idx];
   }
   if (!sug?.itens?.length) return;
-  const hoje = chaveData();
-  const refId = refeicaoPeloHorario();
-  const nomeRef = estado.config.refeicoes.find((r) => r.id === refId)?.nome || 'Refeição';
-  const antes = await lerDia(hoje);
+  const refId = ref?.id || refeicaoPeloHorario();
+  const nomeRef = ref?.nome || estado.config.refeicoes.find((r) => r.id === refId)?.nome || 'Refeição';
+  const antes = dia;
   let d = antes;
   for (const x of sug.itens) {
     const item = x.food

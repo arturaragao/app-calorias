@@ -64,10 +64,12 @@ function salvarAgora() {
   if (!igual(dados, rascInicial)) salvarRascunho(rascId, { base: rascInicial, campos: dados });
 }
 const agendarSalvar = () => { clearTimeout(rascTimer); rascTimer = setTimeout(salvarAgora, 300); };
-document.addEventListener('input', (e) => { if (e.target.closest?.('#folha')) agendarSalvar(); });
-document.addEventListener('change', (e) => { if (e.target.closest?.('#folha')) agendarSalvar(); });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') salvarAgora(); });
-window.addEventListener('pagehide', salvarAgora);
+if (typeof document !== 'undefined') {   // fora do navegador (testes em Node) não há página
+  document.addEventListener('input', (e) => { if (e.target.closest?.('#folha')) agendarSalvar(); });
+  document.addEventListener('change', (e) => { if (e.target.closest?.('#folha')) agendarSalvar(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') salvarAgora(); });
+  window.addEventListener('pagehide', salvarAgora);
+}
 
 // Telas podem registrar como reabrir uma folha (por id); reabrirPendente() usa isso após recarga.
 const reabridores = new Map();
@@ -125,7 +127,7 @@ export function fecharFolha(daHistoria = false) {
   aoFechar?.(); aoFechar = null;
   if (!daHistoria && history.state?.folha) { voltaPendente = true; history.back(); }
 }
-window.addEventListener('popstate', () => {
+if (typeof window !== 'undefined') window.addEventListener('popstate', () => {
   if (voltaPendente) {
     voltaPendente = false;
     if (empilharDepois) { empilharDepois = false; history.pushState({ folha: true }, ''); }
@@ -134,22 +136,216 @@ window.addEventListener('popstate', () => {
   fecharFolha(true);                                            // botão voltar do Android fecha a folha
 });
 
+// ---------- Teclado virtual no celular ----------
+const SELETOR_EDITAVEL = 'input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=button]):not([type=submit]):not([type=reset]):not([type=file]):not([type=color]):not([type=hidden]), textarea, [contenteditable=""], [contenteditable="true"]';
+
+/** Detecta teclado virtual aberto: campo editável focado + altura útil < 75% da referência. Pura. */
+export function tecladoAberto({ vvHeight, innerHeight, alturaBase, focoEditavel }) {
+  const ref = Math.max(alturaBase || 0, innerHeight || 0);
+  const atual = vvHeight > 0 ? vvHeight : (innerHeight || 0);
+  if (!(ref > 0 && atual > 0)) return false;
+  return Boolean(focoEditavel) && atual < ref * 0.75;
+}
+
+let tecladoIniciado = false;
+export function iniciarDetectorTeclado() {
+  if (tecladoIniciado || typeof window === 'undefined' || typeof document === 'undefined') return;
+  tecladoIniciado = true;
+  const raiz = document.documentElement;
+  const vv = window.visualViewport;
+  let larguraRef = window.innerWidth || 0;
+  let alturaBase = Math.max(window.innerHeight || 0, vv?.height || 0);
+  let tBlur = null;
+
+  const temFocoEditavel = () => {
+    const el = document.activeElement;
+    return !!el && !!el.matches?.(SELETOR_EDITAVEL);
+  };
+
+  const atualizar = () => {
+    const w = window.innerWidth || 0;
+    const h = window.innerHeight || 0;
+    const vvH = vv?.height || h;
+    const vvTop = vv?.offsetTop || 0;
+    const foco = temFocoEditavel();
+
+    if (Math.abs(w - larguraRef) > 40) {
+      larguraRef = w;
+      alturaBase = Math.max(h, vvH);
+    } else if (!foco || Math.max(h, vvH) > alturaBase) {
+      alturaBase = Math.max(h, vvH);
+    }
+
+    const aberto = tecladoAberto({ vvHeight: vvH, innerHeight: h, alturaBase, focoEditavel: foco });
+    const offset = aberto ? Math.max(0, Math.round(h - (vvH + vvTop))) : 0;
+    raiz.classList.toggle('teclado-aberto', aberto);
+    raiz.style.setProperty('--kb-offset', `${offset}px`);
+    raiz.style.setProperty('--vv-top', `${aberto ? Math.max(0, Math.round(vvTop)) : 0}px`);
+  };
+
+  vv?.addEventListener('resize', atualizar);
+  vv?.addEventListener('scroll', atualizar);
+  window.addEventListener('resize', atualizar);
+  document.addEventListener('focusin', () => {
+    if (tBlur) { clearTimeout(tBlur); tBlur = null; }
+    atualizar();
+  });
+  document.addEventListener('focusout', () => {
+    if (tBlur) clearTimeout(tBlur);
+    tBlur = setTimeout(() => { tBlur = null; atualizar(); }, 60);
+  });
+  atualizar();
+}
+
 // ---------- Aviso ----------
-let timer = null;
+let timerAviso = null;
+let timerAvisoSaida = null;
+let avisoRestanteMs = 3000;
+let avisoInicioMs = 0;
+let avisoGestosLigados = false;
+
+/** Limiar horizontal para dispensar aviso por arrasto (distância ou velocidade). Pura. */
+export function deveDispensarSwipe(dx, vx, largura = 320) {
+  const limiar = Math.min(120, Math.max(72, (largura || 320) * 0.25));
+  return Math.abs(dx) >= limiar || Math.abs(vx) >= 0.45;
+}
+
 /** Vibração leve de confirmação (desligável em Ajustes; ignorada se o aparelho não vibra). */
 export function vibrar(ms = 10) {
   try { if (localStorage.getItem('vibrar') !== 'nao') navigator.vibrate?.(ms); } catch {}
 }
 
-export function aviso(msg, { acao, rotulo = 'Desfazer', ms = 5000 } = {}) {
-  const a = $('#aviso');
-  if (acao && rotulo === 'Desfazer') vibrar(10);          // ação concluída (que pode ser desfeita)
-  a.innerHTML = `<span>${esc(msg)}</span>${acao ? `<button>${esc(rotulo)}</button>` : ''}`;
-  a.hidden = false;
-  clearTimeout(timer);
-  if (acao) a.querySelector('button').onclick = () => { a.hidden = true; acao(); };
-  timer = setTimeout(() => (a.hidden = true), ms);
+function resetarEstiloAviso(a) {
+  a.classList.remove('aviso-arrastando', 'aviso-saindo');
+  a.style.transform = '';
+  a.style.opacity = '';
 }
+
+function esconderAvisoAgora(a) {
+  clearTimeout(timerAviso); timerAviso = null;
+  clearTimeout(timerAvisoSaida); timerAvisoSaida = null;
+  if (!a) return;
+  a.hidden = true;
+  resetarEstiloAviso(a);
+}
+
+function dispensarAvisoComSaida(a, dir = 0) {
+  clearTimeout(timerAviso); timerAviso = null;
+  clearTimeout(timerAvisoSaida); timerAvisoSaida = null;
+  if (!a || a.hidden) return;
+  a.classList.remove('aviso-arrastando');
+  a.classList.add('aviso-saindo');
+  if (dir) a.style.transform = `translateX(${dir * 115}%)`;
+  a.style.opacity = '0';
+  timerAvisoSaida = setTimeout(() => esconderAvisoAgora(a), 180);
+}
+
+function agendarFechamentoAviso(a, ms) {
+  clearTimeout(timerAviso);
+  avisoRestanteMs = ms;
+  avisoInicioMs = Date.now();
+  timerAviso = setTimeout(() => dispensarAvisoComSaida(a, 0), ms);
+}
+
+function ligarGestosAviso(a) {
+  if (avisoGestosLigados || !a) return;
+  avisoGestosLigados = true;
+  let pid = null, x0 = 0, y0 = 0, t0 = 0, dx = 0, arrastando = false;
+  a.addEventListener('pointerdown', (e) => {
+    if (a.hidden || e.target.closest('button')) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    pid = e.pointerId; x0 = e.clientX; y0 = e.clientY; t0 = performance.now(); dx = 0; arrastando = false;
+  });
+  a.addEventListener('pointermove', (e) => {
+    if (pid === null || e.pointerId !== pid) return;
+    const ndx = e.clientX - x0;
+    const ndy = e.clientY - y0;
+    if (!arrastando) {
+      if (Math.abs(ndx) < 8 || Math.abs(ndx) <= Math.abs(ndy)) return;
+      arrastando = true;
+      try { a.setPointerCapture(pid); } catch {}
+      a.classList.add('aviso-arrastando');
+      if (timerAviso) {
+        clearTimeout(timerAviso); timerAviso = null;
+        avisoRestanteMs = Math.max(900, avisoRestanteMs - (Date.now() - avisoInicioMs));
+      }
+    }
+    dx = ndx;
+    a.style.transform = `translateX(${dx}px)`;
+    const ref = Math.max(180, (a.offsetWidth || 320) * 0.7);
+    a.style.opacity = String(Math.max(0.2, 1 - Math.abs(dx) / ref));
+  });
+  const finalizar = (e) => {
+    if (pid === null || e.pointerId !== pid) return;
+    pid = null;
+    if (!arrastando) return;
+    arrastando = false;
+    a.classList.remove('aviso-arrastando');
+    const vx = dx / Math.max(1, performance.now() - t0);
+    if (e.type === 'pointerup' && deveDispensarSwipe(dx, vx, a.offsetWidth || 320)) {
+      dispensarAvisoComSaida(a, dx >= 0 ? 1 : -1);
+    } else {
+      a.style.transform = '';
+      a.style.opacity = '';
+      agendarFechamentoAviso(a, Math.max(1200, avisoRestanteMs));
+    }
+  };
+  a.addEventListener('pointerup', finalizar);
+  a.addEventListener('pointercancel', finalizar);
+}
+
+export function aviso(msg, { acao, rotulo = 'Desfazer', ms = 3000 } = {}) {
+  const a = $('#aviso');
+  if (!a) return;
+  ligarGestosAviso(a);
+  if (acao && rotulo === 'Desfazer') vibrar(10);          // ação concluída (que pode ser desfeita)
+  clearTimeout(timerAviso); timerAviso = null;
+  clearTimeout(timerAvisoSaida); timerAvisoSaida = null;
+  resetarEstiloAviso(a);
+  a.innerHTML = `<span class="aviso-msg">${esc(msg)}</span>${acao ? `<button type="button" class="aviso-acao">${esc(rotulo)}</button>` : ''}<button type="button" class="aviso-fechar" data-aviso-fechar aria-label="Fechar aviso">${ICONES.fechar}</button>`;
+  a.hidden = false;
+  if (acao) a.querySelector('.aviso-acao').onclick = () => { esconderAvisoAgora(a); acao(); };
+  a.querySelector('[data-aviso-fechar]').onclick = () => dispensarAvisoComSaida(a, 0);
+  agendarFechamentoAviso(a, ms);
+}
+
+// ---------- Seções retráteis (Configurações) ----------
+export const CHAVE_SECOES_ABERTAS = 'cfgSecoesAbertas';
+
+export function lerSecoesAbertas(storage = (typeof localStorage !== 'undefined' ? localStorage : null)) {
+  try {
+    const raw = storage?.getItem(CHAVE_SECOES_ABERTAS);
+    const obj = raw ? JSON.parse(raw) : {};
+    return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
+  } catch { return {}; }
+}
+
+export function definirSecaoAberta(chave, aberta, storage = (typeof localStorage !== 'undefined' ? localStorage : null)) {
+  if (!chave) return {};
+  const atual = lerSecoesAbertas(storage);
+  if (aberta) atual[chave] = true;
+  else delete atual[chave];
+  try { storage?.setItem(CHAVE_SECOES_ABERTAS, JSON.stringify(atual)); } catch {}
+  return atual;
+}
+
+export function blocoRetratil({ id = '', chave, icone, titulo, resumo = '', corpo = '', aberto = false, inner = false, idResumo = '', oculto = false }) {
+  const cls = inner ? 'cfg-det inner' : 'card cfg-det';
+  const sumId = idResumo ? ` id="${esc(idResumo)}"` : '';
+  return `<details class="${cls}"${id ? ` id="${esc(id)}"` : ''} data-cfg-det="${esc(chave)}"${aberto ? ' open' : ''}${oculto ? ' hidden' : ''}>
+    <summary class="cfg-det-sum">
+      <span class="cfg-det-ico" aria-hidden="true">${icone}</span>
+      <span class="cfg-det-tit">
+        <b>${esc(titulo)}</b>
+        <small${sumId}>${esc(resumo)}</small>
+      </span>
+      <span class="cfg-det-seta" aria-hidden="true">${ic('chevron-down', 'p')}</span>
+    </summary>
+    <div class="cfg-det-corpo">${corpo}</div>
+  </details>`;
+}
+
+iniciarDetectorTeclado();
 
 // ---------- Diálogo ----------
 /** Confirmação no padrão do app (substitui window.confirm). Resolve true/false; "voltar" do Android = cancelar. */

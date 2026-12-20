@@ -88,7 +88,7 @@ async function planejar(lancamentos, msg) {
   }
   vibrar(12);
   await desenhar();
-  aviso(msg, { ms: 7000, acao: async () => { for (const d of antes.values()) await gravarDia(d); desenhar(); } });
+  aviso(msg, { acao: async () => { for (const d of antes.values()) await gravarDia(d); desenhar(); } });
 }
 
 // ---------- Escolher o que planejar (refeição salva, receita ou busca) ----------
@@ -181,7 +181,7 @@ async function limparPlanejados() {
   }
   if (!n) return aviso('Nenhum item planejado a partir de hoje nesta semana.');
   await desenhar();
-  aviso(`${n} item(ns) planejado(s) removido(s)`, { ms: 7000, acao: async () => { for (const d of antes) await gravarDia(d); desenhar(); } });
+  aviso(`${n} item(ns) planejado(s) removido(s)`, { acao: async () => { for (const d of antes) await gravarDia(d); desenhar(); } });
 }
 
 // ---------- Lista de compras ----------

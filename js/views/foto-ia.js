@@ -3,16 +3,22 @@
 // os nutrientes vêm da tabela (item normal, com gramas editáveis no diário). Sem correspondência, usa os valores da IA.
 
 import { estado, lerDia, gravarDia, salvarConfig } from '../state.js';
+import { db } from '../db.js';
 import { consultarPorcaoAprendida, atualizarPorcaoAprendida } from '../nutri-plus.js';
 import { ic } from '../icones.js';
 import { criarItem, criarItemRapido, adicionarItem, nutrientesPorGramas, NUTRIENTES } from '../diary.js';
-import { comprimir, fotosDe, gravarFotos } from '../photos.js';
-import { estimarFoto, estimarTexto, estimarCardapio, lerRotulo, salvarChave, chaveValida, motorIA, rotuloCota } from '../ia.js';
-import { catalogo, registrarRecente, salvarReceita } from '../custom.js';
+import { comprimir, comprimirDataUrl, dataUrlParaBlob, fotosDe, gravarFotos } from '../photos.js';
+import {
+  estimarFoto, estimarTexto, estimarCardapio, lerRotulo, salvarChave, chaveValida, motorIA, rotuloCota,
+  lerRascunhoRotulo, salvarRascunhoRotulo, limparRascunhoRotulo, rascunhoTemConteudo, normalizarRascunhoRotulo,
+  LIMITES_ROTULO_100G,
+} from '../ia.js';
+import { catalogo, registrarRecente, salvarReceita, salvarAlimento, avisoKcalMacros, nomesExistentes } from '../custom.js';
 import { correspondencias } from '../foods.js';
+import { MICROS } from '../micros.js';
 import { folhaAlimento } from './alimento-form.js';
-import { abrirFolha, fecharFolha, aviso, esc, $, $$, ICONES, vibrar } from '../ui.js';
-import { fmtKcal, fmtMacro, fmtNum, lerNumero, uid } from '../utils.js';
+import { abrirFolha, fecharFolha, aviso, confirmar, esc, $, $$, ICONES, vibrar } from '../ui.js';
+import { fmtKcal, fmtMacro, fmtNum, lerNumero, normalizar, uid } from '../utils.js';
 import { suportaVoz, ditar } from '../voz.js';
 
 const IA = 'ia';   // valor do seletor de fonte = "estimativa da IA"
@@ -192,44 +198,510 @@ async function criarReceitaDe(sel, obs) {
   return { rec, fora: sel.length - ligados.length };
 }
 
-/** Foto da tabela nutricional → revisar e salvar em "Meus alimentos". */
-export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '' } = {}) {
-  if (!(await motorIA({ comImagem: true }))) return folhaChave(() => folhaRotulo({ aoSalvar, arquivo, codigo }));
-  const p = abrirFolha('Ler rótulo (IA)', `
-    <div class="grade2"><label class="btn prim">${ICONES.camera} Fotografar<input type="file" accept="image/*" capture="environment" hidden></label>
-      <label class="btn">Da galeria<input type="file" accept="image/*" hidden></label></div>
-    ${BOTAO_COLAR}
-    ${codigo ? `<p class="nota">Código ${esc(codigo)} não encontrado. Fotografe a tabela nutricional: o produto fica salvo com o código para a próxima leitura.</p>
-      <button type="button" class="btn texto bloco" data-digitar>Prefiro digitar os valores</button>` : ''}
-    <p class="mudo">Fotografe de perto a <b>tabela nutricional</b>, reta e sem reflexo. Você confere os valores antes de salvar em Meus alimentos.</p>`, { foco: false });
-  $$('input[type=file]', p).forEach((inp) => {
-    inp.onchange = async () => {
-      const arq = inp.files[0];
-      if (!arq) return;
-      let blob;
-      try { blob = await comprimir(arq); } catch { return aviso('Não consegui ler essa imagem.'); }
-      p.innerHTML = p.innerHTML.split('</h2>')[0] + '</h2><p class="mudo" role="status">Lendo a tabela nutricional…</p>';
-      try {
-        const { food, obs } = await lerRotulo(blob);
-        if (!food) throw new Error(obs || 'Não encontrei uma tabela nutricional legível. Tente outra foto.');
-        fecharFolha();
-        const porc = food.porcoes[0];
-        setTimeout(() => folhaAlimento(null, {
-          prefill: codigo ? { ...food, codigo } : food, titulo: 'Revisar e salvar', baseG: porc?.g,
-          nota: `Valores lidos do rótulo pela IA${porc ? `, mostrados pela <b>porção de ${fmtNum(porc.g)} g</b> (${esc(porc.nome)}) como na tabela` : ' (por 100 g)'}.
-            Confira com a embalagem; o app guarda por 100 g e lança pela porção.${obs ? ' ' + esc(obs) : ''}`,
-          aoSalvar,
-        }), 350);
-      } catch (e) {
-        p.insertAdjacentHTML('beforeend', `<p class="erro">${esc(e.message)}</p><button class="btn bloco" data-de-novo>Tentar outra foto</button>`);
-        p.querySelector('[data-de-novo]').onclick = () => { fecharFolha(); setTimeout(() => folhaRotulo({ aoSalvar }), 350); };
-      }
-    };
+// ---------- Helpers visuais de rótulo (NOVA, alertas, ingredientes, micros estimados) ----------
+
+const NOVA_META = {
+  1: { rot: 'NOVA 1', desc: 'In natura ou minimamente processado', cls: 'nova-1' },
+  2: { rot: 'NOVA 2', desc: 'Ingrediente culinário', cls: 'nova-2' },
+  3: { rot: 'NOVA 3', desc: 'Processado', cls: 'nova-3' },
+  4: { rot: 'NOVA 4', desc: 'Ultraprocessado', cls: 'nova-4' },
+};
+
+const EVIDENCIA_ROT = { forte: 'Evidência forte', moderada: 'Evidência moderada', fraca: 'Evidência fraca' };
+const SLOTS_ROTULO = [
+  { id: 'tabela', titulo: 'Tabela nutricional', sub: 'Principal — reta e sem reflexo', obrigatorio: true, icone: 'list-checks' },
+  { id: 'frente', titulo: 'Frente / nome', sub: 'Opcional — preenche nome e marca', obrigatorio: false, icone: 'tag' },
+  { id: 'ingredientes', titulo: 'Lista de ingredientes', sub: 'Opcional — NOVA, alertas e micros estimados', obrigatorio: false, icone: 'file-text' },
+];
+const CAMPOS_TAB_ROTULO = [
+  ['kcal', 'Calorias (kcal)'], ['prot', 'Proteína (g)'], ['carb', 'Carboidrato (g)'],
+  ['gord', 'Gordura (g)'], ['fibra', 'Fibra (g)'], ['sodio_mg', 'Sódio (mg)'],
+];
+const NOME_DESCARTE = {
+  kcal: 'calorias', prot: 'proteína', carb: 'carboidrato', gord: 'gordura',
+  fibra: 'fibra', sodio_mg: 'sódio', porcao_g: 'porção', soma_macros: 'soma de macros > 100 g',
+  acucares_adicionados_g: 'açúcares adicionados', gord_trans_g: 'gordura trans', gord_sat_g: 'gordura saturada',
+};
+const fmtMicroEst = (v, un) => fmtNum(v >= 100 ? Math.round(v) : v >= 10 ? Math.round(v * 10) / 10 : Math.round(v * 100) / 100) + ' ' + un;
+
+/** Selo colorido da classificação NOVA 1–4. */
+export function seloNovaHtml(nova, { compacto = false } = {}) {
+  const g = typeof nova === 'object' ? Number(nova?.grupo) : Number(nova);
+  const m = NOVA_META[g];
+  if (!m) return '';
+  return `<span class="selo-nova ${m.cls}${compacto ? ' comp' : ''}" title="${esc(m.desc)}${nova?.motivo ? ': ' + esc(nova.motivo) : ''}">${m.rot}${compacto ? '' : ` · ${m.desc}`}</span>`;
+}
+
+/** Selo compacto de alertas (usado na busca e no cabeçalho de detalhe). */
+export function badgeAlertasHtml(alertas) {
+  if (!Array.isArray(alertas) || !alertas.length) return '';
+  const n = alertas.length;
+  const temAlto = alertas.some((a) => a.nivel === 'alto');
+  return `<span class="selo-alerta${temAlto ? ' alto' : ''}" title="${n} ${n === 1 ? 'alerta' : 'alertas'}">${ic(temAlto ? 'triangle-alert' : 'lightbulb', 'p')} ${n}</span>`;
+}
+
+/** Bloco completo com NOVA, avaliação crítica, alertas, ingredientes, aditivos e micros estimados (separados). */
+export function blocoRotuloHtml(food, { mostrarMicrosEst = true } = {}) {
+  if (!food) return '';
+  const nova = food.nova;
+  const alertas = Array.isArray(food.alertas) ? food.alertas : [];
+  const ingredientes = Array.isArray(food.ingredientes) ? food.ingredientes : [];
+  const aditivos = Array.isArray(food.aditivos) ? food.aditivos : [];
+  const avaliacao = String(food.avaliacao || '').trim();
+  const est = mostrarMicrosEst && food.microsEstimados && typeof food.microsEstimados === 'object' ? food.microsEstimados : null;
+  const estEntradas = est ? MICROS.filter(([k]) => est[k] != null && est[k] > 0) : [];
+  if (!nova && !alertas.length && !ingredientes.length && !aditivos.length && !avaliacao && !estEntradas.length) return '';
+  return `<div class="rot-info">
+    ${nova || avaliacao ? `<div class="rot-aval">
+      ${nova ? `<div class="rot-nova-row">${seloNovaHtml(nova)}</div>${nova.motivo ? `<p class="mudo rot-nova-motivo">${esc(nova.motivo)}</p>` : ''}` : ''}
+      ${avaliacao ? `<p class="rot-critica">${esc(avaliacao)}</p>` : ''}
+    </div>` : ''}
+    ${alertas.length ? `<div class="rot-sec"><h3 class="rot-sec-tit">Alertas baseados em evidência</h3>
+      <ul class="rot-alertas">${alertas.map((a) => `<li class="rot-alerta nivel-${esc(a.nivel || 'moderado')}">
+        <span class="rot-al-ico">${ic(a.nivel === 'info' ? 'lightbulb' : 'triangle-alert', 'p')}</span>
+        <div class="rot-al-txt">
+          <div class="rot-al-top"><b>${esc(a.titulo)}</b><span class="rot-ev ev-${esc(a.evidencia || 'moderada')}">${esc(EVIDENCIA_ROT[a.evidencia] || 'Evidência moderada')}</span></div>
+          <p>${esc(a.motivo)}</p>
+        </div></li>`).join('')}</ul></div>` : ''}
+    ${ingredientes.length ? `<div class="rot-sec"><h3 class="rot-sec-tit">Ingredientes (${ingredientes.length})</h3>
+      <p class="rot-ing-txt">${esc(ingredientes.join(', '))}</p></div>` : ''}
+    ${aditivos.length ? `<div class="rot-sec"><h3 class="rot-sec-tit">Aditivos (${aditivos.length})</h3>
+      <div class="rot-chips">${aditivos.map((a) => `<span class="rot-chip-aditivo">${esc(a.codigo ? `${a.codigo} · ` : '')}${esc(a.nome)}</span>`).join('')}</div></div>` : ''}
+    ${estEntradas.length ? `<div class="rot-sec rot-micros-est">
+      <div class="rot-est-head"><span class="micro-est-tag">${ic('sparkles', 'p')} Estimado por IA a partir dos ingredientes</span></div>
+      <ul class="rot-est-grid num">${estEntradas.map(([k, nome, un]) => `<li><span>${esc(nome)}</span><b>${fmtMicroEst(est[k], un)}</b></li>`).join('')}</ul>
+      <p class="mudo rot-est-nota">Valores aproximados por 100 g para nutrientes ausentes na tabela. Guardados em campo separado dos dados impressos.</p>
+    </div>` : ''}
+  </div>`;
+}
+
+/** Aviso compacto exibido no Diário e no Adicionar quando há rascunho de rótulo salvo em kv. */
+export function bannerRascunhoRotuloHtml(raw) {
+  if (!rascunhoTemConteudo(raw)) return '';
+  const r = normalizarRascunhoRotulo(raw);
+  const nFotos = Object.values(r.fotos).filter(Boolean).length;
+  const sub = r.etapa === 'revisao'
+    ? (r.campos?.nome ? `${esc(r.campos.nome)} · pronto para revisar` : 'Revisão pendente')
+    : (nFotos ? `${nFotos} ${nFotos === 1 ? 'foto salva' : 'fotos salvas'}` : 'Rascunho salvo');
+  return `<button type="button" class="nota rot-draft-banner" data-continuar-rotulo>
+    <span class="rot-draft-ico">${ic('file-text', 'p')}</span>
+    <span class="rot-draft-txt"><b>Continuar rótulo</b><small>${sub}</small></span>
+    <span class="rot-draft-acao">Abrir</span>
+  </button>`;
+}
+
+// ---------- Fluxo "Ler rótulo" (até 3 fotos + rascunho em kv + revisão completa) ----------
+
+function extrairCamposResultado(res, codigo = '') {
+  const f = res?.food || {};
+  const p = f.porcoes?.[0];
+  return {
+    nome: f.nome || '',
+    marca: f.marca || '',
+    porcao_g: p?.g != null ? fmtNum(p.g) : '',
+    porcao_desc: p?.nome || '',
+    codigo: codigo || f.codigo || '',
+    kcal: f.kcal != null ? fmtNum(f.kcal) : '',
+    prot: f.prot != null ? fmtNum(f.prot) : '',
+    carb: f.carb != null ? fmtNum(f.carb) : '',
+    gord: f.gord != null ? fmtNum(f.gord) : '',
+    fibra: f.fibra != null ? fmtNum(f.fibra) : '',
+    sodio_mg: f.sodio_mg != null ? fmtNum(f.sodio_mg) : '',
+    ingredientesTxt: Array.isArray(res?.ingredientes) ? res.ingredientes.join(', ') : '',
+  };
+}
+
+/** Rótulo com até 3 fotos (tabela principal + frente e ingredientes opcionais), rascunho em kv e revisão NOVA/alertas. */
+export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', continuar = false } = {}) {
+  if (!(await motorIA({ comImagem: true }))) return folhaChave(() => folhaRotulo({ aoSalvar, arquivo, codigo, continuar }));
+
+  const salvo = await lerRascunhoRotulo(db).catch(() => null);
+  const temSalvo = !!(salvo && rascunhoTemConteudo(salvo));
+
+  let rascunho = (continuar && temSalvo)
+    ? normalizarRascunhoRotulo(salvo)
+    : normalizarRascunhoRotulo({ codigo, etapa: 'captura', fotos: {}, campos: null, resultado: null, incluirMicrosEst: true });
+  let mostrarBannerSalvo = temSalvo && !continuar && !arquivo;
+  let timerSave = null;
+  let confirmado = false;
+  let analisando = false;
+  let erroCaptura = '';
+
+  const persistirAgora = async () => {
+    clearTimeout(timerSave);
+    timerSave = null;
+    try { await salvarRascunhoRotulo(db, rascunho); }
+    catch { aviso('Não consegui guardar o rascunho local (memória cheia).'); }
+  };
+  const agendarPersistencia = () => {
+    clearTimeout(timerSave);
+    timerSave = setTimeout(() => { persistirAgora(); }, 180);
+  };
+
+  const onHide = () => { if (timerSave) persistirAgora(); };
+  window.addEventListener('pagehide', onHide);
+
+  const p = abrirFolha('Ler rótulo', '', {
+    foco: false,
+    fechar: () => {
+      window.removeEventListener('pagehide', onHide);
+      if (timerSave) persistirAgora();
+    },
   });
-  ligarColar(p);
-  const dig = p.querySelector('[data-digitar]');
-  if (dig) dig.onclick = () => { fecharFolha(); setTimeout(() => folhaAlimento(null, { prefill: { codigo, fonte: 'rótulo', nome: '' }, titulo: 'Cadastrar produto', aoSalvar }), 350); };
-  if (arquivo) entregarImagem(p, arquivo);
+
+  const nFotos = () => Object.values(rascunho.fotos).filter(Boolean).length;
+
+  const processarArquivoSlot = async (slotId, arq) => {
+    if (!arq) return;
+    erroCaptura = '';
+    try {
+      const { dataUrl } = await comprimirDataUrl(arq, { max: 1600, qualidade: 0.8 });
+      rascunho.fotos[slotId] = dataUrl;
+      mostrarBannerSalvo = false;
+      await persistirAgora();
+      vibrar(8);
+      desenhar();
+    } catch {
+      aviso('Não consegui ler essa imagem.');
+    }
+  };
+
+  const slotVazioPreferido = () => {
+    if (!rascunho.fotos.tabela) return 'tabela';
+    if (!rascunho.fotos.frente) return 'frente';
+    if (!rascunho.fotos.ingredientes) return 'ingredientes';
+    return 'tabela';
+  };
+
+  const htmlCaptura = () => {
+    const qtd = nFotos();
+    const semTabela = qtd > 0 && !rascunho.fotos.tabela;
+    return `
+      ${mostrarBannerSalvo ? `<div class="nota rot-draft-inline">
+        <div><b>Rascunho salvo encontrado</b><small class="mudo">Toque para retomar fotos e campos anteriores.</small></div>
+        <div class="rot-draft-inline-acoes">
+          <button type="button" class="btn peq prim" data-retomar-salvo>Continuar rótulo</button>
+          <button type="button" class="btn peq texto" data-novo-rascunho>Novo</button>
+        </div>
+      </div>` : ''}
+      ${rascunho.codigo ? `<p class="nota">${ic('tag', 'p')} Código ${esc(rascunho.codigo)} vinculado a este rótulo.
+        <button type="button" class="btn texto peq" data-digitar style="min-height:32px;padding:0 6px">Digitar manualmente</button></p>` : ''}
+      <p class="mudo rot-sub">Envie até 3 fotos em qualquer ordem. Todas vão juntas em uma só análise. Cada foto e campo ficam salvos em rascunho.</p>
+      <div class="rot-slots" role="list">
+        ${SLOTS_ROTULO.map((s) => {
+          const src = rascunho.fotos[s.id];
+          return `<div class="rot-slot${src ? ' preenchido' : ''}${s.obrigatorio ? ' principal' : ''}" role="listitem" data-slot="${s.id}">
+            ${src ? `<img class="rot-thumb" src="${src}" alt="Miniatura: ${esc(s.titulo)}" decoding="async">`
+              : `<div class="rot-slot-ico" aria-hidden="true">${ic(s.icone)}</div>`}
+            <div class="rot-slot-body">
+              <div class="rot-slot-head"><b>${esc(s.titulo)}</b>
+                <span class="rot-tag${s.obrigatorio ? ' princ' : ''}">${s.obrigatorio ? 'Principal' : 'Opcional'}</span></div>
+              <small class="mudo">${esc(s.sub)}</small>
+              <div class="rot-slot-acoes">
+                <label class="btn peq${src ? '' : ' suave'}">${ICONES.camera} ${src ? 'Trocar foto' : 'Tirar foto'}
+                  <input type="file" accept="image/*" capture="environment" data-arq-slot="${s.id}" hidden></label>
+                <label class="btn peq">Galeria
+                  <input type="file" accept="image/*" data-arq-slot="${s.id}" hidden></label>
+                ${src ? `<button type="button" class="ico rot-rem" data-rem-slot="${s.id}" aria-label="Remover ${esc(s.titulo)}">${ic('trash-2', 'p')}</button>` : ''}
+              </div>
+            </div>
+          </div>`;
+        }).join('')}
+      </div>
+      ${navigator.clipboard?.read ? `<button type="button" class="btn texto bloco" data-colar-rotulo>${ic('clipboard-paste')} Colar imagem copiada</button>` : ''}
+      <label class="campo" style="margin-top:8px"><span>Observação opcional para a IA</span>
+        <input type="text" name="dicaRotulo" maxlength="140" value="${esc(rascunho.dica)}" placeholder="ex.: embalagem de 1 kg, porção de 2 fatias"></label>
+      ${semTabela ? `<p class="nota alerta">${ic('triangle-alert', 'p')} A tabela nutricional não foi adicionada. A IA vai identificar nome, ingredientes e NOVA, mas pode faltar kcal/macros.</p>` : ''}
+      ${erroCaptura ? `<p class="erro">${esc(erroCaptura)}</p>` : ''}
+      <button type="button" class="btn prim bloco" data-analisar ${qtd ? '' : 'disabled'}>
+        ${qtd ? `Analisar rótulo (${qtd} ${qtd === 1 ? 'foto' : 'fotos'})` : 'Adicione ao menos 1 foto'}
+      </button>
+      ${rascunho.resultado ? `<button type="button" class="btn bloco" data-ir-revisao style="margin-top:8px">Voltar para revisão salva</button>` : ''}
+      ${qtd ? `<button type="button" class="btn texto perigo bloco" data-descartar style="margin-top:4px">Descartar rascunho</button>` : ''}`;
+  };
+
+  const htmlCarregando = () => `
+    <div class="rot-loading" role="status" aria-live="polite">
+      <div class="rot-loading-thumbs">${SLOTS_ROTULO.filter((s) => rascunho.fotos[s.id]).map((s) =>
+        `<img src="${rascunho.fotos[s.id]}" alt="${esc(s.titulo)}" decoding="async">`).join('')}</div>
+      <div class="esqueleto"><i></i><i class="medio"></i><i></i></div>
+      <p class="mudo" style="text-align:center;margin:6px 0 0">Analisando ${nFotos()} ${nFotos() === 1 ? 'foto' : 'fotos'} em uma chamada…</p>
+    </div>`;
+
+  const htmlRevisao = () => {
+    const res = rascunho.resultado || {};
+    const c = rascunho.campos || extrairCamposResultado(res, rascunho.codigo);
+    rascunho.campos = c;
+    const desc = Array.isArray(res.descartados) ? res.descartados : [];
+    const descTxt = desc.map((k) => NOME_DESCARTE[k] || k.replace(/^micro_/, 'micro ')).join(', ');
+    const est = res.microsEstimados && typeof res.microsEstimados === 'object' ? res.microsEstimados : null;
+    const estEntradas = est ? MICROS.filter(([k]) => est[k] != null && est[k] > 0) : [];
+    const alertas = Array.isArray(res.alertas) ? res.alertas : [];
+    const aditivos = Array.isArray(res.aditivos) ? res.aditivos : [];
+    return `<form id="form-rotulo-rev" novalidate class="rot-rev">
+      ${desc.length ? `<p class="nota alerta">${ic('triangle-alert', 'p')} Alguns valores improváveis foram rejeitados na validação: ${esc(descTxt)}. Confira e preencha manualmente.</p>` : ''}
+      ${res.obs ? `<p class="mudo rot-rev-obs">${esc(res.obs)}</p>` : ''}
+
+      <div class="rot-aval">
+        ${res.nova ? `<div class="rot-nova-row">${seloNovaHtml(res.nova)}</div>${res.nova.motivo ? `<p class="mudo rot-nova-motivo">${esc(res.nova.motivo)}</p>` : ''}`
+          : '<p class="mudo" style="margin:0">Classificação NOVA indisponível (envie foto dos ingredientes para classificar).</p>'}
+        ${res.avaliacao ? `<p class="rot-critica">${esc(res.avaliacao)}</p>` : ''}
+      </div>
+
+      ${alertas.length ? `<div class="rot-sec"><h3 class="rot-sec-tit">Alertas baseados em evidência</h3>
+        <ul class="rot-alertas">${alertas.map((a) => `<li class="rot-alerta nivel-${esc(a.nivel || 'moderado')}">
+          <span class="rot-al-ico">${ic(a.nivel === 'info' ? 'lightbulb' : 'triangle-alert', 'p')}</span>
+          <div class="rot-al-txt">
+            <div class="rot-al-top"><b>${esc(a.titulo)}</b><span class="rot-ev ev-${esc(a.evidencia || 'moderada')}">${esc(EVIDENCIA_ROT[a.evidencia] || 'Evidência moderada')}</span></div>
+            <p>${esc(a.motivo)}</p>
+          </div></li>`).join('')}</ul></div>` : ''}
+
+      <div class="rot-sec">
+        <h3 class="rot-sec-tit">Produto e tabela nutricional (por 100 g)</h3>
+        <label class="campo"><span>Nome do produto</span><input type="text" name="nome" maxlength="80" value="${esc(c.nome)}" placeholder="ex.: Iogurte natural integral"></label>
+        <label class="campo"><span>Marca (opcional)</span><input type="text" name="marca" maxlength="50" value="${esc(c.marca)}" placeholder="ex.: Fazenda"></label>
+        <p class="mudo rot-impresso-nota">${ic('circle-check', 'p')} Somente valores impressos na tabela nutricional (em 100 g). Campos ausentes ficam vazios.</p>
+        <div class="grade2">${CAMPOS_TAB_ROTULO.map(([k, r]) => `<label class="campo"><span>${r}</span>
+          <input type="text" inputmode="decimal" name="${k}" value="${esc(c[k])}" placeholder="—"></label>`).join('')}</div>
+        <div class="grade2">
+          <label class="campo"><span>Porção (descrição)</span><input type="text" name="porcao_desc" maxlength="30" value="${esc(c.porcao_desc)}" placeholder="ex.: 2 fatias"></label>
+          <label class="campo"><span>Porção (g ou mL)</span><input type="text" inputmode="decimal" name="porcao_g" value="${esc(c.porcao_g)}" placeholder="—"></label>
+        </div>
+        <label class="campo"><span>Código de barras (opcional)</span><input type="text" inputmode="numeric" name="codigo" value="${esc(c.codigo)}"></label>
+      </div>
+
+      <div class="rot-sec">
+        <h3 class="rot-sec-tit">Ingredientes e aditivos</h3>
+        <label class="campo"><span>Lista de ingredientes (separados por vírgula)</span>
+          <textarea name="ingredientesTxt" rows="3" placeholder="Ex.: leite integral, fermento lácteo">${esc(c.ingredientesTxt)}</textarea></label>
+        ${aditivos.length ? `<div class="rot-chips">${aditivos.map((a) => `<span class="rot-chip-aditivo">${esc(a.codigo ? `${a.codigo} · ` : '')}${esc(a.nome)}</span>`).join('')}</div>` : ''}
+      </div>
+
+      ${estEntradas.length ? `<div class="rot-sec rot-micros-est">
+        <div class="rot-est-head">
+          <span class="micro-est-tag">${ic('sparkles', 'p')} Estimado por IA a partir dos ingredientes</span>
+        </div>
+        <ul class="rot-est-grid num">${estEntradas.map(([k, nome, un]) => `<li><span>${esc(nome)}</span><b>${fmtMicroEst(est[k], un)}</b></li>`).join('')}</ul>
+        <label class="linha-chave" style="margin-top:8px"><span>Guardar estimativas em campo separado<small>Não se misturam com os valores impressos</small></span>
+          <span class="chave"><input type="checkbox" name="incluirMicrosEst" ${rascunho.incluirMicrosEst ? 'checked' : ''}><i></i></span></label>
+      </div>` : ''}
+
+      <p class="nota alerta" id="rot-av" hidden></p>
+      <p class="erro" id="rot-erro"></p>
+      <div class="rot-rev-acoes">
+        <button type="submit" class="btn prim bloco">Salvar em Meus alimentos</button>
+        <div class="grade2">
+          <button type="button" class="btn" data-voltar-fotos>${ic('chevron-left', 'p')} Fotos</button>
+          <button type="button" class="btn perigo" data-descartar>Descartar</button>
+        </div>
+      </div>
+    </form>`;
+  };
+
+  const desenhar = () => {
+    const tit = rascunho.etapa === 'revisao' ? 'Revisar rótulo' : 'Ler rótulo';
+    p.querySelector('h2').textContent = tit;
+    let body = p.querySelector('.rot-body');
+    if (!body) {
+      body = document.createElement('div');
+      body.className = 'rot-body';
+      p.appendChild(body);
+    }
+    body.innerHTML = analisando ? htmlCarregando() : rascunho.etapa === 'revisao' ? htmlRevisao() : htmlCaptura();
+    if (!analisando && rascunho.etapa === 'captura') mostrarCota(p, true);
+    else p.querySelector('.ia-cota')?.remove();
+  };
+
+  const analisar = async () => {
+    const entradasSlots = SLOTS_ROTULO.filter((s) => rascunho.fotos[s.id]);
+    if (!entradasSlots.length || analisando) return;
+    analisando = true;
+    erroCaptura = '';
+    desenhar();
+    try {
+      const entradas = await Promise.all(entradasSlots.map(async (s) => ({ tipo: s.id, blob: await dataUrlParaBlob(rascunho.fotos[s.id]) })));
+      const res = await lerRotulo(entradas, { dica: rascunho.dica });
+      rascunho.resultado = res;
+      rascunho.campos = extrairCamposResultado(res, rascunho.codigo);
+      rascunho.etapa = 'revisao';
+      rascunho.incluirMicrosEst = !!res.microsEstimados;
+      await persistirAgora();
+      vibrar(12);
+    } catch (e) {
+      erroCaptura = e?.message || 'Não consegui analisar as fotos agora. Suas fotos continuam salvas no rascunho.';
+    } finally {
+      analisando = false;
+      desenhar();
+    }
+  };
+
+  const lerFormRevisao = (form) => {
+    const campos = {};
+    for (const nome of ['nome', 'marca', 'porcao_desc', 'porcao_g', 'codigo', 'ingredientesTxt', ...CAMPOS_TAB_ROTULO.map(([k]) => k)]) {
+      campos[nome] = form[nome]?.value ?? '';
+    }
+    rascunho.campos = campos;
+    if (form.incluirMicrosEst) rascunho.incluirMicrosEst = form.incluirMicrosEst.checked;
+    return campos;
+  };
+
+  p.addEventListener('change', (e) => {
+    const inp = e.target.closest('input[data-arq-slot]');
+    if (inp) {
+      const arq = inp.files?.[0];
+      inp.value = '';
+      processarArquivoSlot(inp.dataset.arqSlot, arq);
+      return;
+    }
+    if (e.target.closest('#form-rotulo-rev')) {
+      confirmado = false;
+      p.querySelector('#rot-av')?.setAttribute('hidden', '');
+      lerFormRevisao(e.target.closest('#form-rotulo-rev'));
+      persistirAgora();
+    }
+  });
+
+  p.addEventListener('input', (e) => {
+    if (e.target.name === 'dicaRotulo') {
+      rascunho.dica = e.target.value;
+      agendarPersistencia();
+      return;
+    }
+    const form = e.target.closest('#form-rotulo-rev');
+    if (form) {
+      confirmado = false;
+      p.querySelector('#rot-av')?.setAttribute('hidden', '');
+      lerFormRevisao(form);
+      agendarPersistencia();
+    }
+  });
+
+  p.addEventListener('click', async (e) => {
+    const rem = e.target.closest('[data-rem-slot]');
+    if (rem) {
+      rascunho.fotos[rem.dataset.remSlot] = null;
+      await persistirAgora();
+      desenhar();
+      return;
+    }
+    if (e.target.closest('[data-retomar-salvo]') && salvo) {
+      rascunho = normalizarRascunhoRotulo(salvo);
+      mostrarBannerSalvo = false;
+      desenhar();
+      return;
+    }
+    if (e.target.closest('[data-novo-rascunho]')) {
+      mostrarBannerSalvo = false;
+      rascunho = normalizarRascunhoRotulo({ codigo, etapa: 'captura', fotos: {}, campos: null, resultado: null, incluirMicrosEst: true });
+      await limparRascunhoRotulo(db).catch(() => {});
+      desenhar();
+      return;
+    }
+    if (e.target.closest('[data-colar-rotulo]')) {
+      try {
+        for (const item of await navigator.clipboard.read()) {
+          const tipo = item.types.find((t) => t.startsWith('image/'));
+          if (tipo) return processarArquivoSlot(slotVazioPreferido(), new File([await item.getType(tipo)], 'colada', { type: tipo }));
+        }
+        aviso('Não há imagem copiada.');
+      } catch { aviso('Não consegui ler a área de transferência. Permita o acesso ou use a Galeria.'); }
+      return;
+    }
+    if (e.target.closest('[data-analisar]')) return analisar();
+    if (e.target.closest('[data-ir-revisao]') && rascunho.resultado) {
+      rascunho.etapa = 'revisao';
+      await persistirAgora();
+      desenhar();
+      return;
+    }
+    if (e.target.closest('[data-voltar-fotos]')) {
+      rascunho.etapa = 'captura';
+      await persistirAgora();
+      desenhar();
+      return;
+    }
+    if (e.target.closest('[data-descartar]')) {
+      if (!(await confirmar('Descartar todas as fotos e campos deste rascunho?', { titulo: 'Descartar rascunho', ok: 'Descartar', perigo: true }))) return;
+      clearTimeout(timerSave);
+      timerSave = null;
+      await limparRascunhoRotulo(db).catch(() => {});
+      fecharFolha();
+      aviso('Rascunho descartado');
+      return;
+    }
+    if (e.target.closest('[data-digitar]')) {
+      fecharFolha();
+      setTimeout(() => folhaAlimento(null, { prefill: { codigo: rascunho.codigo, fonte: 'rotulo', nome: '' }, titulo: 'Cadastrar produto', aoSalvar }), 350);
+    }
+  });
+
+  p.addEventListener('submit', async (e) => {
+    const form = e.target.closest('#form-rotulo-rev');
+    if (!form) return;
+    e.preventDefault();
+    const c = lerFormRevisao(form);
+    const nome = c.nome.trim();
+    const vals = {};
+    for (const [k] of CAMPOS_TAB_ROTULO) {
+      const t = c[k].trim();
+      vals[k] = t === '' ? null : lerNumero(t);
+    }
+    const porcaoG = c.porcao_g.trim() === '' ? null : lerNumero(c.porcao_g);
+    const erro = !nome ? 'Informe o nome do produto.'
+      : vals.kcal == null || Number.isNaN(vals.kcal) ? 'Informe as calorias por 100 g.'
+      : vals.kcal < 0 || vals.kcal > LIMITES_ROTULO_100G.kcal ? `Calorias devem ficar entre 0 e ${LIMITES_ROTULO_100G.kcal} kcal por 100 g.`
+      : Object.entries(vals).some(([k, v]) => v != null && (Number.isNaN(v) || v < 0 || v > LIMITES_ROTULO_100G[k])) ? 'Há valor numérico inválido ou acima do limite por 100 g.'
+      : (porcaoG != null && (Number.isNaN(porcaoG) || porcaoG <= 0 || porcaoG > 5000)) ? 'Porção deve ficar entre 1 e 5000 g.' : '';
+    const erroEl = form.querySelector('#rot-erro');
+    erroEl.textContent = erro;
+    if (erro) return;
+
+    const avisos = [avisoKcalMacros(vals)];
+    if ((await nomesExistentes()).has(normalizar(nome))) avisos.push('Já existe um alimento com esse nome.');
+    const txtAv = avisos.filter(Boolean).join(' ');
+    if (txtAv && !confirmado) {
+      const avEl = form.querySelector('#rot-av');
+      avEl.textContent = txtAv + ' Toque em Salvar novamente para confirmar.';
+      avEl.hidden = false;
+      confirmado = true;
+      return;
+    }
+
+    const res = rascunho.resultado || {};
+    const porcoes = porcaoG > 0 ? [{ nome: c.porcao_desc.trim().slice(0, 30) || 'porção', g: porcaoG }] : [];
+    const ingredientes = c.ingredientesTxt.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean).slice(0, 80);
+    const cod = c.codigo.replace(/\D/g, '');
+    const falta = CAMPOS_TAB_ROTULO.map(([k]) => k).filter((k) => vals[k] == null);
+    const microsEst = rascunho.incluirMicrosEst && res.microsEstimados && Object.keys(res.microsEstimados).length
+      ? res.microsEstimados : undefined;
+
+    const novo = await salvarAlimento({
+      nome,
+      marca: c.marca.trim().slice(0, 50) || undefined,
+      fonte: 'rotulo',
+      origem: 'rotulo',
+      ...vals,
+      porcoes,
+      codigo: cod || undefined,
+      falta: falta.length ? falta : undefined,
+      ingredientes: ingredientes.length ? ingredientes : undefined,
+      aditivos: res.aditivos?.length ? res.aditivos : undefined,
+      nova: res.nova || undefined,
+      alertas: res.alertas?.length ? res.alertas : undefined,
+      avaliacao: res.avaliacao || undefined,
+      microsEstimados: microsEst,
+    });
+    clearTimeout(timerSave);
+    timerSave = null;
+    await limparRascunhoRotulo(db).catch(() => {});
+    fecharFolha();
+    vibrar(12);
+    aviso('Alimento salvo em Meus alimentos');
+    aoSalvar?.(novo);
+  });
+
+  desenhar();
+  if (arquivo) await processarArquivoSlot('tabela', arquivo);
 }
 
 function folhaChave(depois) {

@@ -3,15 +3,17 @@
 import { estado, salvarConfig } from '../state.js';
 import { ic } from '../icones.js';
 import { cardAtalhos, ligarAtalhos } from './atalhos-ui.js';
-import { topo, esc, $, $$, seg, aviso, ICONES, abrirFolha, fecharFolha, entregarArquivo, confirmar, ESCALAS_FONTE, aplicarEscalaFonte } from '../ui.js';
+import { topo, esc, $, $$, seg, aviso, ICONES, abrirFolha, fecharFolha, entregarArquivo, confirmar, ESCALAS_FONTE, aplicarEscalaFonte, blocoRetratil, lerSecoesAbertas, definirSecaoAberta } from '../ui.js';
 import { csvItens, csvTotais } from '../exportar.js';
 import { db } from '../db.js';
 import { metaDoDia } from '../goals.js';
-import { ehTreino } from '../diary.js';
+import { ehTreino, DIST_PADRAO, distribuicaoRefeicoes } from '../diary.js';
 import { aplicarTema } from '../app.js';
 import { uid, chaveData, fmtNum, fmtKcal, lerNumero, fmtData } from '../utils.js';
 import { exportar, apagarTudo } from '../backup.js';
 import { cartaoDrive, ligarCartaoDrive, confirmarEImportar } from './drive-ui.js';
+import { estadoDrive, statusSync, horaUltimoSync, clientId } from '../drive.js';
+import { lerSessaoAuth } from '../auth.js';
 import { cartaoSync, ligarCartaoSync } from './sync-ui.js';
 import { lerChave, salvarChave, chaveValida, rotuloCota, lerPonte, salvarPonte, testarPonte, lerPerfilModelo, salvarPerfilModelo } from '../ia.js';
 import { lerWorkerUrl, salvarWorkerUrl, testarWorker } from '../worker-cli.js';
@@ -36,10 +38,77 @@ async function salvarCores(c) {
   await salvarConfig();
 }
 
+function resumoTreino() {
+  const tr = estado.config.treino || {};
+  const mod = MODALIDADES_TREINO[tr.modalidade || 'academia_casa']?.nome || 'Academia de casa';
+  const c = tr.cicloPadraoS ?? 180;
+  const ciclo = c ? `ciclo ${Math.floor(c / 60)}:${String(c % 60).padStart(2, '0')}` : 'ciclo desligado';
+  return `${mod} · ${ciclo}`;
+}
+
+function resumoAparencia() {
+  const nomes = { sistema: 'Sistema', escuro: 'Escuro', claro: 'Claro' };
+  return `${nomes[estado.config.tema] || 'Sistema'} · ${rotuloEscala()}`;
+}
+
+function resumoRefeicoes() {
+  const n = estado.config.refeicoes.length;
+  return `${n} ${n === 1 ? 'refeição' : 'refeições'}`;
+}
+
+function resumoDist() {
+  const refs = estado.config.refeicoes;
+  const bruto = estado.config.distRef || {};
+  const vals = refs.map((r) => bruto[r.id] != null ? bruto[r.id] : (DIST_PADRAO[r.id] ?? 0)).filter((v) => v > 0);
+  return vals.length ? `${vals.map((v) => fmtNum(v)).join(' / ')}%` : 'Padrão';
+}
+
+function resumoDrive() {
+  if (!clientId()) return 'Não configurado';
+  const st = estadoDrive();
+  const sess = lerSessaoAuth();
+  if (!st.conectado) return sess ? `${sess.nome} · sem backup` : 'Não conectado';
+  const ss = statusSync();
+  const h = horaUltimoSync();
+  if (ss === 'ok') return h ? `Sincronizado · ${h}` : 'Sincronizado';
+  if (ss === 'pendente') return 'Pendente';
+  if (ss === 'offline') return 'Sem conexão';
+  return 'Conectado';
+}
+
+function resumoPonte() {
+  const p = lerPonte();
+  if (!p.url) return 'Desativada';
+  return p.modo === 'ponte' ? 'Só ponte' : p.modo === 'gemini' ? 'Só Gemini' : 'Automática';
+}
+
+function resumoWorker() {
+  return lerWorkerUrl() ? 'Ativo' : 'Desativado';
+}
+
+function resumoIa() {
+  if (lerWorkerUrl()) return 'Gemini via Worker';
+  const p = lerPonte();
+  if (p.url && p.modo === 'ponte') return 'Ponte privada (PC)';
+  if (lerChave()) return 'Gemini (chave local)';
+  if (p.url) return 'Ponte privada (PC)';
+  return 'Não configurada';
+}
+
+function resumoAjuda() {
+  return vibrarLigado() ? 'Vibração ativa · tour' : 'Vibração desligada · tour';
+}
+
+function setResumo(tela, id, txt) {
+  const el = $(`#${id}`, tela);
+  if (el) el.textContent = txt;
+}
+
 export async function render(tela) {
   topo('<h1 class="esq">Configurações</h1>');
   const p = estado.perfil;
   const tr = estado.config.treino || {};
+  const abertos = lerSecoesAbertas();
   const item = (href, ico, tit, sub) => `<a href="${href}"><span class="ref-ico" aria-hidden="true">${ico}</span><span>${tit}<small>${sub}</small></span></a>`;
   const I = {
     perfil: ic('user-round'),
@@ -59,10 +128,22 @@ export async function render(tela) {
         </select>
       </div>
     </div>
-    <p class="secao">Treino</p>
-    <div class="card" id="cfg-treino">
-      <div class="card-tit" style="margin-bottom:8px"><h2>Configurações de treino</h2><a class="btn peq suave" href="#treino">Abrir Treino</a></div>
-      <label class="campo"><span>Modalidade</span><select name="tr-modalidade">
+    <p class="secao">Alimentos</p>
+    <div class="card config-lista" style="padding:4px 16px">
+      ${item('#adicionar?aba=meus', I.meus, 'Meus alimentos', 'Rótulos, suplementos e produtos lidos')}
+      ${item('#adicionar?aba=receitas', I.rec, 'Receitas', 'Preparos por porção ou por grama')}
+      ${item('#importar', I.csv, 'Importar CSV', 'Vários alimentos de uma vez')}
+    </div>
+    <p class="secao">Preferências</p>
+    ${blocoRetratil({
+      id: 'cfg-treino',
+      chave: 'treino',
+      icone: ic('dumbbell'),
+      titulo: 'Treino',
+      resumo: resumoTreino(),
+      idResumo: 'cfg-sum-treino',
+      aberto: !!abertos.treino,
+      corpo: `<label class="campo"><span>Modalidade</span><select name="tr-modalidade">
         ${Object.values(MODALIDADES_TREINO).map((m) => `<option value="${m.id}" ${(tr.modalidade || 'academia_casa') === m.id ? 'selected' : ''}>${esc(m.nome)}</option>`).join('')}
       </select></label>
       <div class="grade2">
@@ -76,17 +157,19 @@ export async function render(tela) {
       </select></label>
       <div class="linha-chave" style="border-top:1px solid var(--borda);padding-top:10px">
         <span>Avisar treino esquecido<small id="tr-notif-st">${typeof Notification === 'undefined' ? 'Não suportado neste navegador' : Notification.permission === 'granted' ? 'Ativado neste aparelho' : Notification.permission === 'denied' ? 'Bloqueado nas configurações do navegador' : 'Notifica após 30 min sem atividade'}</small></span>
-        <button type="button" class="btn peq suave" data-notif-treino ${typeof Notification === 'undefined' || Notification.permission === 'denied' ? 'disabled' : ''}>${typeof Notification !== 'undefined' && Notification.permission === 'granted' ? 'Ativado' : 'Avisar treino esquecido'}</button>
+        <button type="button" class="btn peq suave" data-notif-treino ${typeof Notification === 'undefined' || Notification.permission === 'denied' ? 'disabled' : ''}>${typeof Notification !== 'undefined' && Notification.permission === 'granted' ? 'Ativado' : 'Avisar'}</button>
       </div>
-    </div>
-    <p class="secao">Alimentos</p>
-    <div class="card config-lista" style="padding:4px 16px">
-      ${item('#adicionar?aba=meus', I.meus, 'Meus alimentos', 'Rótulos, suplementos e produtos lidos')}
-      ${item('#adicionar?aba=receitas', I.rec, 'Receitas', 'Preparos por porção ou por grama')}
-      ${item('#importar', I.csv, 'Importar CSV', 'Vários alimentos de uma vez')}
-    </div>
-    <p class="secao">Aparência</p>
-    <div class="card">${seg('tema', [['sistema', 'Sistema'], ['escuro', 'Escuro'], ['claro', 'Claro']], estado.config.tema)}
+      <a class="btn peq suave bloco" href="#treino" style="margin-top:10px">Abrir Treino</a>`,
+    })}
+    ${blocoRetratil({
+      id: 'cfg-aparencia',
+      chave: 'aparencia',
+      icone: ic('sliders-horizontal'),
+      titulo: 'Aparência',
+      resumo: resumoAparencia(),
+      idResumo: 'cfg-sum-aparencia',
+      aberto: !!abertos.aparencia,
+      corpo: `${seg('tema', [['sistema', 'Sistema'], ['escuro', 'Escuro'], ['claro', 'Claro']], estado.config.tema)}
       <div class="linha-chave"><span>Tamanho do texto<small>Vale para todo o app, neste aparelho</small></span>
         <div class="passo-fonte"><button type="button" class="ico" data-fonte="-1" aria-label="Diminuir texto">${ic('a-arrow-down')}</button>
         <b class="num" id="fonte-val">${rotuloEscala()}</b>
@@ -94,38 +177,85 @@ export async function render(tela) {
       <h2 style="margin:4px 0 8px">Cor principal</h2>
       <div class="paletas">${PALETAS.map(([n, c]) => `<button type="button" data-paleta="${c}" aria-label="${n}" title="${n}"
         aria-pressed="${(cores().acento || CORES_PADRAO.acento).toLowerCase() === c}" style="--c:${c}"></button>`).join('')}</div>
-      <details class="cfg-det inner"><summary>Cores avançadas (macros e tema)</summary>
-        <div class="cfg-det-corpo"><p class="mudo" style="margin:0 0 6px">Cada macronutriente aparece sempre na mesma cor (diário, detalhes, gráficos).</p>
+      ${blocoRetratil({
+        chave: 'cores',
+        icone: ic('chart-pie', 'p'),
+        titulo: 'Cores avançadas',
+        resumo: 'Macros e tema',
+        inner: true,
+        aberto: !!abertos.cores,
+        corpo: `<p class="mudo" style="margin:0 0 6px">Cada macronutriente aparece sempre na mesma cor (diário, detalhes, gráficos).</p>
         <div class="cores-lista">${Object.entries(NOMES_CORES).map(([k, n]) => `<label class="cor-linha"><span><i style="background:var(--${k === 'acento' ? 'acento' : k})"></i>${n}</span>
           <input type="color" data-cor="${k}" value="${cores()[k] || CORES_PADRAO[k]}" aria-label="Cor de ${n}"></label>`).join('')}</div>
-        <button class="btn peq suave" data-cores-padrao style="margin-top:10px">Restaurar cores padrão</button></div>
-      </details></div>
-    <details class="card cfg-det"><summary>${ic('arrow-up-down', 'p')} Organizar telas (Diário, Adicionar e Corpo)</summary>
-      <div class="cfg-det-corpo config-lista" style="padding:0">
+        <button class="btn peq suave" data-cores-padrao style="margin-top:10px">Restaurar cores padrão</button>`,
+      })}`,
+    })}
+    ${blocoRetratil({
+      chave: 'organizar',
+      icone: ic('arrow-up-down'),
+      titulo: 'Organizar telas',
+      resumo: 'Diário, Adicionar e Corpo',
+      aberto: !!abertos.organizar,
+      corpo: `<div class="config-lista" style="padding:0">
         ${Object.entries(NOME_TELA).map(([id, n]) => `<a role="button" tabindex="0" data-organizar="${id}"><span class="ref-ico" aria-hidden="true">${ic('arrow-up-down')}</span><span>${n}<small>Ordem dos blocos e o que aparece</small></span></a>`).join('')}
-      </div>
-    </details>
-    <p class="secao">Diário</p>
-    <div class="card"><div class="card-tit"><h2>Refeições</h2><button class="btn peq suave" data-nova>+ Nova</button></div>
+      </div>`,
+    })}
+    ${blocoRetratil({
+      id: 'cfg-refeicoes',
+      chave: 'refeicoes',
+      icone: ic('utensils'),
+      titulo: 'Refeições',
+      resumo: resumoRefeicoes(),
+      idResumo: 'cfg-sum-refeicoes',
+      aberto: !!abertos.refeicoes,
+      corpo: `<div class="card-tit"><span class="mudo">Renomear, reordenar ou remover</span><button class="btn peq suave" data-nova>+ Nova</button></div>
       <ul class="lista" id="refs"></ul>
-      <p class="mudo">Renomear, reordenar ou remover. Itens já lançados em dias anteriores são mantidos.</p></div>
-    <p class="secao">Dados</p>
-    ${cartaoSync()}
-    ${cartaoDrive()}
-    <div class="card" id="backup"><h2 style="margin-bottom:6px">Backup em arquivo</h2>
-      <p class="mudo" id="bk-info" style="margin-top:0"></p>
-      <label class="linha" style="margin-bottom:8px"><input type="checkbox" id="bk-fotos" style="flex:0;width:22px;height:22px"><span>Incluir fotos (arquivo maior)</span></label>
-      <div class="grade2"><button class="btn prim" data-exportar>Exportar backup</button>
-        <label class="btn">Importar backup<input type="file" accept=".json,application/json" id="bk-arq" hidden></label></div>
-      <p class="mudo">Guarde o arquivo fora do celular (Drive, e-mail para você). Importar substitui os dados atuais.</p>
-    </div>
-    <details class="card cfg-det" id="c-copias"><summary>${ic('history', 'p')} Cópias automáticas (neste aparelho)</summary>
-      <div class="cfg-det-corpo"><p class="mudo" style="margin-top:0">Uma por dia, ao abrir o app (as últimas 7, sem fotos). Servem para voltar atrás se algo der errado; não substituem o backup fora do celular.</p>
-      <ul class="lista" id="copias"><li class="mudo" style="padding:8px 0">…</li></ul></div></details>
-    <div class="card" id="ia"><h2 style="margin-bottom:6px">IA: foto, texto, rótulo, cardápio e coach</h2>
-      <p class="mudo" style="margin-top:0">Usa a cota gratuita da API do Gemini com a sua chave. Crie em
-        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> e <b>não ative faturamento</b>
-        no projeto: assim, passou do limite, ela só recusa — nunca cobra. A chave fica só neste aparelho.</p>
+      <p class="mudo" style="margin-bottom:0">Itens já lançados em dias anteriores são mantidos.</p>`,
+    })}
+    ${blocoRetratil({
+      id: 'cfg-dist',
+      chave: 'dist',
+      icone: ic('chart-pie'),
+      titulo: 'Distribuição por refeição',
+      resumo: resumoDist(),
+      idResumo: 'cfg-sum-dist',
+      aberto: !!abertos.dist,
+      corpo: `<div class="card-tit" style="margin-bottom:6px"><span class="mudo">Calibra o Chef e o Diário (%)</span><button type="button" class="btn peq suave" data-dist-padrao>Padrão</button></div>
+      <div id="dist-inputs"></div>
+      <p class="mudo num" id="dist-soma" style="margin:8px 0 0"></p>`,
+    })}
+    <p class="secao">Dados e sincronização</p>
+    ${blocoRetratil({
+      id: 'cfg-det-sync',
+      chave: 'sync',
+      icone: ic('rotate-ccw'),
+      titulo: 'Sincronização',
+      resumo: 'Carregando…',
+      idResumo: 'cfg-sum-sync',
+      aberto: !!abertos.sync,
+      oculto: true,
+      corpo: cartaoSync(),
+    })}
+    ${blocoRetratil({
+      id: 'cfg-det-drive',
+      chave: 'drive',
+      icone: ic('cloud-upload'),
+      titulo: 'Conta Google e backup',
+      resumo: resumoDrive(),
+      idResumo: 'cfg-sum-drive',
+      aberto: !!abertos.drive,
+      corpo: cartaoDrive(),
+    })}
+    ${blocoRetratil({
+      id: 'ia',
+      chave: 'ia',
+      icone: ic('sparkles'),
+      titulo: 'IA',
+      resumo: resumoIa(),
+      idResumo: 'cfg-sum-ia',
+      aberto: !!abertos.ia,
+      corpo: `<p class="mudo" style="margin-top:0">Foto, texto, rótulo, cardápio e coach. Usa a cota gratuita da API do Gemini com a sua chave (crie em
+        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> e <b>não ative faturamento</b>). A chave fica só neste aparelho.</p>
       <form id="f-ia" class="linha"><input type="password" name="chave" placeholder="${lerChave() ? 'Chave salva (cole outra para trocar)' : 'Cole a chave (AIza…)'}" autocomplete="off" style="flex:1">
         <button class="btn prim">Salvar</button></form>
       ${lerChave() ? '<button class="btn peq suave" data-ia-remover style="margin-top:8px">Remover chave</button>' : ''}
@@ -138,48 +268,119 @@ export async function render(tela) {
       <label class="campo"><span>Limite diário de chamadas ao Gemini (do app; padrão ${LIMITE_PADRAO})</span>
         <input type="text" inputmode="numeric" name="ia-limite" value="${limiteDiario()}" style="max-width:120px"></label>
       <p class="mudo" style="margin:0;font-size:.76rem">O Google não informa a cota restante; este limite do app evita esbarrar nela. Se o Chrome tiver a IA embutida (Gemini Nano) pronta, ela é usada primeiro: offline e sem contar no limite.</p>
-      <details class="cfg-det inner" style="margin-top:12px"><summary>Ponte Privada (PC via Tailscale · Helium)</summary>
-      <div class="cfg-det-corpo">
-      <p class="mudo" style="margin:0 0 8px">Opcional: usa suas cotas locais do Antigravity (padrão <b>Helium</b>, rápido e barato) ou Claude Code pelo seu computador — ideal para fotos privadas e revisões completas. Rode <code>scripts/ponte-ia.mjs</code> no PC.</p>
-      <form id="f-ponte" novalidate>
-        <label class="campo"><span>Endereço da ponte (use HTTPS via <code>tailscale serve</code>)</span><input type="url" name="ponteUrl" value="${esc(lerPonte().url)}" placeholder="https://sua-maquina.sua-tailnet.ts.net" autocomplete="off"></label>
-        <label class="campo"><span>Token</span><input type="password" name="ponteToken" value="${esc(lerPonte().token)}" placeholder="Token definido em PONTE_TOKEN" autocomplete="off"></label>
-        <label class="campo"><span>Modo de uso</span><select name="ponteModo">
-          <option value="auto" ${lerPonte().modo === 'auto' ? 'selected' : ''}>Automático (Ponte para privacidade / Gemini no dia a dia)</option>
-          <option value="ponte" ${lerPonte().modo === 'ponte' ? 'selected' : ''}>Só Ponte Privada</option>
-          <option value="gemini" ${lerPonte().modo === 'gemini' ? 'selected' : ''}>Só Gemini / IA do Chrome</option>
-        </select></label>
-        <div class="grade2"><button class="btn prim">Salvar ponte</button><button type="button" class="btn suave" data-testar-ponte>Testar conexão</button></div>
-      </form>
-      <p class="mudo" id="ponte-status" style="margin:8px 0 0"></p></div></details>
-      <details class="cfg-det inner" style="margin-top:10px"><summary>Servidor Cloudflare (Drive permanente + IA compartilhada)</summary>
-      <div class="cfg-det-corpo">
-      <p class="mudo" style="margin:0 0 8px">Opcional: cole o endereço do Worker <code>dieta-api</code> para compartilhar <b>uma única chave do Gemini</b> entre você e a Juliana (sem precisar do PC ligado) e renovar o Google Drive automaticamente.</p>
-      <form id="f-worker" novalidate>
-        <label class="campo"><span>Endereço do Worker</span><input type="url" name="workerUrl" value="${esc(lerWorkerUrl())}" placeholder="https://dieta-api.seu-usuario.workers.dev" autocomplete="off"></label>
-        <div class="grade2"><button class="btn prim">Salvar Worker</button><button type="button" class="btn suave" data-testar-worker>Testar Worker</button></div>
-      </form>
-      <p class="mudo" id="worker-status" style="margin:8px 0 0"></p></div></details></div>
-    <div class="card"><h2 style="margin-bottom:6px">Exportar diário (planilha)</h2>
-      <p class="mudo" style="margin-top:0">Arquivo CSV que abre no Excel ou no Planilhas Google (separador “;”, vírgula decimal).</p>
-      <div class="grade2"><button class="btn" data-csv="itens">Item por item</button><button class="btn" data-csv="totais">Totais por dia</button></div></div>
-    <div class="card"><h2 style="margin-bottom:6px">Armazenamento</h2><p class="mudo" id="arm" style="margin-top:0">…</p>
-      <button class="btn perigo bloco" data-apagar-tudo>Apagar todos os dados</button></div>
-    ${cardAtalhos()}
-    <div class="card"><h2 style="margin-bottom:6px">Toque e ajuda</h2>
-      <label class="linha-chave"><span>Vibração leve<small>Ao lançar, apagar e trocar de dia</small></span><span class="chave"><input type="checkbox" id="vibrar" ${vibrarLigado() ? 'checked' : ''}><i></i></span></label>
-      <button class="btn bloco suave" data-tour style="margin-top:10px">Rever o tour do app</button></div>
-    <div class="card"><h2 style="margin-bottom:6px">Sobre</h2>
-      <p class="mudo">Base de alimentos: <b>Tabela Brasileira de Composição de Alimentos (TACO), 4ª edição revisada e ampliada</b>,
+      ${blocoRetratil({
+        chave: 'ponte',
+        icone: ic('globe', 'p'),
+        titulo: 'Ponte privada',
+        resumo: resumoPonte(),
+        idResumo: 'cfg-sum-ponte',
+        inner: true,
+        aberto: !!abertos.ponte,
+        corpo: `<p class="mudo" style="margin:0 0 8px">Opcional: usa suas cotas locais do Antigravity (padrão <b>Helium</b>, rápido e barato) ou Claude Code pelo seu computador — ideal para fotos privadas e revisões completas. Rode <code>scripts/ponte-ia.mjs</code> no PC.</p>
+        <form id="f-ponte" novalidate>
+          <label class="campo"><span>Endereço da ponte (use HTTPS via <code>tailscale serve</code>)</span><input type="url" name="ponteUrl" value="${esc(lerPonte().url)}" placeholder="https://sua-maquina.sua-tailnet.ts.net" autocomplete="off"></label>
+          <label class="campo"><span>Token</span><input type="password" name="ponteToken" value="${esc(lerPonte().token)}" placeholder="Token definido em PONTE_TOKEN" autocomplete="off"></label>
+          <label class="campo"><span>Modo de uso</span><select name="ponteModo">
+            <option value="auto" ${lerPonte().modo === 'auto' ? 'selected' : ''}>Automático (Ponte para privacidade / Gemini no dia a dia)</option>
+            <option value="ponte" ${lerPonte().modo === 'ponte' ? 'selected' : ''}>Só Ponte Privada</option>
+            <option value="gemini" ${lerPonte().modo === 'gemini' ? 'selected' : ''}>Só Gemini / IA do Chrome</option>
+          </select></label>
+          <div class="grade2"><button class="btn prim">Salvar ponte</button><button type="button" class="btn suave" data-testar-ponte>Testar conexão</button></div>
+        </form>
+        <p class="mudo" id="ponte-status" style="margin:8px 0 0"></p>`,
+      })}
+      ${blocoRetratil({
+        chave: 'worker',
+        icone: ic('zap', 'p'),
+        titulo: 'Servidor Cloudflare',
+        resumo: resumoWorker(),
+        idResumo: 'cfg-sum-worker',
+        inner: true,
+        aberto: !!abertos.worker,
+        corpo: `<p class="mudo" style="margin:0 0 8px">Opcional: cole o endereço do Worker <code>dieta-api</code> para compartilhar <b>uma única chave do Gemini</b> entre você e a Juliana (sem precisar do PC ligado) e renovar o Google Drive automaticamente.</p>
+        <form id="f-worker" novalidate>
+          <label class="campo"><span>Endereço do Worker</span><input type="url" name="workerUrl" value="${esc(lerWorkerUrl())}" placeholder="https://dieta-api.seu-usuario.workers.dev" autocomplete="off"></label>
+          <div class="grade2"><button class="btn prim">Salvar Worker</button><button type="button" class="btn suave" data-testar-worker>Testar Worker</button></div>
+        </form>
+        <p class="mudo" id="worker-status" style="margin:8px 0 0"></p>`,
+      })}`,
+    })}
+    ${blocoRetratil({
+      id: 'backup',
+      chave: 'bkArq',
+      icone: ic('save'),
+      titulo: 'Backup em arquivo',
+      resumo: 'Exportar ou importar JSON',
+      idResumo: 'cfg-sum-bk-arq',
+      aberto: !!abertos.bkArq,
+      corpo: `<p class="mudo" id="bk-info" style="margin-top:0"></p>
+      <label class="linha" style="margin-bottom:8px"><input type="checkbox" id="bk-fotos" style="flex:0;width:22px;height:22px"><span>Incluir fotos (arquivo maior)</span></label>
+      <div class="grade2"><button class="btn prim" data-exportar>Exportar backup</button>
+        <label class="btn">Importar backup<input type="file" accept=".json,application/json" id="bk-arq" hidden></label></div>
+      <p class="mudo" style="margin-bottom:0">Guarde o arquivo fora do celular (Drive, e-mail para você). Importar substitui os dados atuais.</p>`,
+    })}
+    ${blocoRetratil({
+      id: 'c-copias',
+      chave: 'copias',
+      icone: ic('history'),
+      titulo: 'Cópias automáticas',
+      resumo: 'Últimas 7 neste aparelho',
+      idResumo: 'cfg-sum-copias',
+      aberto: !!abertos.copias,
+      corpo: `<p class="mudo" style="margin-top:0">Uma por dia, ao abrir o app (as últimas 7, sem fotos). Servem para voltar atrás se algo der errado; não substituem o backup fora do celular.</p>
+      <ul class="lista" id="copias"><li class="mudo" style="padding:8px 0">…</li></ul>`,
+    })}
+    ${blocoRetratil({
+      chave: 'csv',
+      icone: ic('file-down'),
+      titulo: 'Exportar planilha',
+      resumo: 'CSV para Excel ou Planilhas',
+      aberto: !!abertos.csv,
+      corpo: `<p class="mudo" style="margin-top:0">Arquivo CSV que abre no Excel ou no Planilhas Google (separador “;”, vírgula decimal).</p>
+      <div class="grade2"><button class="btn" data-csv="itens">Item por item</button><button class="btn" data-csv="totais">Totais por dia</button></div>`,
+    })}
+    ${blocoRetratil({
+      chave: 'arm',
+      icone: ic('layers'),
+      titulo: 'Armazenamento',
+      resumo: `Versão ${VERSAO_APP}`,
+      idResumo: 'cfg-sum-arm',
+      aberto: !!abertos.arm,
+      corpo: `<p class="mudo" id="arm" style="margin-top:0">…</p>
+      <button class="btn perigo bloco" data-apagar-tudo>Apagar todos os dados</button>`,
+    })}
+    <p class="secao">Sistema</p>
+    ${cardAtalhos(!!abertos.atalhos)}
+    ${blocoRetratil({
+      chave: 'ajuda',
+      icone: ic('lightbulb'),
+      titulo: 'Toque e ajuda',
+      resumo: resumoAjuda(),
+      idResumo: 'cfg-sum-ajuda',
+      aberto: !!abertos.ajuda,
+      corpo: `<label class="linha-chave"><span>Vibração leve<small>Ao lançar, apagar e trocar de dia</small></span><span class="chave"><input type="checkbox" id="vibrar" ${vibrarLigado() ? 'checked' : ''}><i></i></span></label>
+      <button class="btn bloco suave" data-tour style="margin-top:10px">Rever o tour do app</button>`,
+    })}
+    ${blocoRetratil({
+      chave: 'sobre',
+      icone: ic('file-text'),
+      titulo: 'Sobre',
+      resumo: `Versão ${VERSAO_APP} · TACO e TBCA`,
+      aberto: !!abertos.sobre,
+      corpo: `<p class="mudo" style="margin-top:0">Base de alimentos: <b>Tabela Brasileira de Composição de Alimentos (TACO), 4ª edição revisada e ampliada</b>,
       NEPA/UNICAMP, Campinas, 2011, e <b>Tabela Brasileira de Composição de Alimentos (TBCA)</b>, versão completa,
       Universidade de São Paulo (USP) / Food Research Center (FoRC), www.fcf.usp.br/tbca. Valores por 100 g de parte comestível. “Tr” (traço) conta como 0; valores ausentes na tabela
       ficam em branco e marcados como “dados parciais”.</p>
       <p class="mudo">Produtos industrializados: <b>Open Food Facts</b> (openfoodfacts.org), base colaborativa sob licença
       Open Database License (ODbL). Confira sempre com o rótulo.</p>
       <p class="mudo"><b>Licenças</b>: tabelas TACO (NEPA/UNICAMP) e TBCA (USP/FoRC), uso com citação da fonte · dados do Open Food Facts (ODbL; produtos salvos continuam sob ODbL) · ícones <b>Lucide</b> (lucide.dev, licença ISC) · fonte nativa do sistema (o app não distribui fontes). Tudo feito para uso pessoal, sem anúncios e sem coleta de dados.</p>
-      <p class="mudo">Porções caseiras são aproximadas e editáveis. TMB por Mifflin-St Jeor (Am J Clin Nutr 1990;51:241-7).
+      <p class="mudo" style="margin-bottom:0">Porções caseiras são aproximadas e editáveis. TMB por Mifflin-St Jeor (Am J Clin Nutr 1990;51:241-7).
       Os dados ficam só neste aparelho (e no seu Google Drive, se conectar). Na estimativa por foto, a imagem vai ao Gemini (Google);
-      na cota gratuita o Google pode usá-la para melhorar seus produtos.</p></div>`;
+      na cota gratuita o Google pode usá-la para melhorar seus produtos.</p>`,
+    })}`;
+  $$('details[data-cfg-det]', tela).forEach((d) => {
+    d.ontoggle = () => definirSecaoAberta(d.dataset.cfgDet, d.open);
+  });
   desenharRefs(tela);
   ligarAtalhos($('#c-atalhos', tela));
   desenharCopias(tela);
@@ -194,7 +395,15 @@ export async function render(tela) {
     await confirmarEImportar(obj);
   };
   ligarCartaoSync(tela);
-  ligarCartaoDrive(tela, () => infoBackup(tela));
+  const syncCard = $('#sync-rec', tela);
+  const syncDet = $('#cfg-det-sync', tela);
+  if (syncCard && syncDet && !syncCard.hidden) {
+    syncDet.hidden = false;
+    setResumo(tela, 'cfg-sum-sync', $('#sync-rec-estado', tela)?.textContent || 'Ativa');
+  }
+  ligarCartaoDrive(tela, () => { infoBackup(tela); setResumo(tela, 'cfg-sum-drive', resumoDrive()); });
+  $('#drive', tela)?.addEventListener('click', () => setTimeout(() => setResumo(tela, 'cfg-sum-drive', resumoDrive()), 0));
+  $('#drive', tela)?.addEventListener('submit', () => setTimeout(() => setResumo(tela, 'cfg-sum-drive', resumoDrive()), 0));
   $('#f-ia', tela).onsubmit = (e) => {
     e.preventDefault();
     const c = e.target.chave.value.trim();
@@ -207,11 +416,15 @@ export async function render(tela) {
     const token = e.target.ponteToken.value.trim();
     const modo = e.target.ponteModo.value;
     salvarPonte({ url, token, modo });
+    setResumo(tela, 'cfg-sum-ponte', resumoPonte());
+    setResumo(tela, 'cfg-sum-ia', resumoIa());
     aviso(url ? 'Ponte Privada salva neste aparelho.' : 'Ponte Privada desativada.');
   };
   $('[data-testar-ponte]', tela).onclick = async () => {
     const f = $('#f-ponte', tela);
     salvarPonte({ url: f.ponteUrl.value.trim(), token: f.ponteToken.value.trim(), modo: f.ponteModo.value });
+    setResumo(tela, 'cfg-sum-ponte', resumoPonte());
+    setResumo(tela, 'cfg-sum-ia', resumoIa());
     const st = $('#ponte-status', tela);
     st.textContent = 'Testando conexão…';
     try {
@@ -225,11 +438,15 @@ export async function render(tela) {
     e.preventDefault();
     const u = e.target.workerUrl.value.trim();
     salvarWorkerUrl(u);
+    setResumo(tela, 'cfg-sum-worker', resumoWorker());
+    setResumo(tela, 'cfg-sum-ia', resumoIa());
     aviso(u ? 'Worker Cloudflare salvo neste aparelho.' : 'Worker Cloudflare desativado.');
   };
   $('[data-testar-worker]', tela).onclick = async () => {
     const f = $('#f-worker', tela);
     salvarWorkerUrl(f.workerUrl.value.trim());
+    setResumo(tela, 'cfg-sum-worker', resumoWorker());
+    setResumo(tela, 'cfg-sum-ia', resumoIa());
     const st = $('#worker-status', tela);
     st.textContent = 'Testando Worker…';
     try {
@@ -251,13 +468,14 @@ export async function render(tela) {
   }).catch(() => {});
 
   tela.onchange = (e) => {
-    if (e.target.id === 'vibrar') { try { localStorage.setItem('vibrar', e.target.checked ? 'sim' : 'nao'); } catch {} if (e.target.checked) navigator.vibrate?.(15); return; }
+    if (e.target.id === 'vibrar') { try { localStorage.setItem('vibrar', e.target.checked ? 'sim' : 'nao'); } catch {} setResumo(tela, 'cfg-sum-ajuda', resumoAjuda()); if (e.target.checked) navigator.vibrate?.(15); return; }
     if (e.target.name === 'tr-modalidade') {
       const m = MODALIDADES_TREINO[e.target.value];
       if (!m) return;
       estado.config.equipamentosCasa = [...m.equipamentos];
       estado.config.treino = { ...(estado.config.treino || {}), modalidade: m.id, qtdHalteres: m.qtdHalteres, maxHalterKg: m.maxHalterKg };
       salvarConfig();
+      setResumo(tela, 'cfg-sum-treino', resumoTreino());
       aviso(`Modalidade: ${m.nome}`);
       return;
     }
@@ -265,6 +483,7 @@ export async function render(tela) {
       const v = Number(e.target.value);
       estado.config.treino = { ...(estado.config.treino || {}), cicloPadraoS: v, descansoCompostoS: v || 90 };
       salvarConfig();
+      setResumo(tela, 'cfg-sum-treino', resumoTreino());
       aviso(v ? `Ciclo padrão: ${Math.floor(v / 60)}:${String(v % 60).padStart(2, '0')} min` : 'Ciclo desligado');
       return;
     }
@@ -300,6 +519,19 @@ export async function render(tela) {
       if (!(n >= 1 && n <= 500)) { e.target.value = limiteDiario(); return aviso('Use um número de 1 a 500.'); }
       definirLimite(n); aviso('Limite diário: ' + Math.round(n) + ' chamadas'); return;
     }
+    if (e.target.dataset.distRef) {
+      const refs = estado.config.refeicoes;
+      const atualDist = { ...(estado.config.distRef || {}) };
+      const v = Math.max(0, Math.min(100, lerNumero(e.target.value) || 0));
+      atualDist[e.target.dataset.distRef] = Math.round(v * 10) / 10;
+      estado.config.distRef = atualDist;
+      salvarConfig();
+      setResumo(tela, 'cfg-sum-dist', resumoDist());
+      const soma = refs.reduce((s, r) => s + (Number(atualDist[r.id] ?? DIST_PADRAO[r.id] ?? 0) || 0), 0);
+      const sEl = $('#dist-soma', tela);
+      if (sEl) sEl.textContent = `Soma atual: ${fmtNum(Math.round(soma * 10) / 10)}%${Math.abs(soma - 100) > 0.5 ? ' (o app normaliza proporcionalmente)' : ' · ok'}`;
+      return;
+    }
     if (e.target.dataset.cor) salvarCores({ ...cores(), [e.target.dataset.cor]: e.target.value });
   };
 
@@ -328,6 +560,13 @@ export async function render(tela) {
       await salvarCores({ ...cores(), acento: b.dataset.paleta });
       $$('[data-paleta]', tela).forEach((x) => x.setAttribute('aria-pressed', x === b));
       $('[data-cor=acento]', tela).value = b.dataset.paleta;
+      return;
+    }
+    if ('distPadrao' in b.dataset) {
+      estado.config.distRef = { ...DIST_PADRAO };
+      await salvarConfig();
+      desenharDist(tela);
+      aviso('Distribuição padrão restaurada (25 / 35 / 20 / 20 / 0%).');
       return;
     }
     if ('coresPadrao' in b.dataset) { await salvarCores({}); aviso('Cores padrão restauradas'); return render(tela); }
@@ -372,11 +611,13 @@ export async function render(tela) {
       const i = ESCALAS_FONTE.findIndex((v) => v >= escalaAtual() - 0.001);
       aplicarEscalaFonte(ESCALAS_FONTE[Math.min(ESCALAS_FONTE.length - 1, Math.max(0, (i < 0 ? 2 : i) + Number(b.dataset.fonte)))]);
       $('#fonte-val', tela).textContent = rotuloEscala();
+      setResumo(tela, 'cfg-sum-aparencia', resumoAparencia());
       return;
     }
     if (b.closest('[data-seg=tema]')) {
       estado.config.tema = b.dataset.v; await salvarConfig(); aplicarTema(b.dataset.v);
       $$('[data-seg=tema] button', tela).forEach((x) => x.setAttribute('aria-pressed', x === b));
+      setResumo(tela, 'cfg-sum-aparencia', resumoAparencia());
       return;
     }
     const refs = estado.config.refeicoes;
@@ -410,14 +651,23 @@ export async function render(tela) {
 
 async function infoBackup(tela) {
   const meta = (await kvGet('meta', {})) || {};
-  $('#bk-info', tela).textContent = meta.ultimoBackup
-    ? `Último backup: ${new Date(meta.ultimoBackup).toLocaleDateString('pt-BR')}.` : 'Nenhum backup feito ainda.';
+  const dataBk = meta.ultimoBackup ? new Date(meta.ultimoBackup).toLocaleDateString('pt-BR') : '';
+  const bkEl = $('#bk-info', tela);
+  if (bkEl) bkEl.textContent = dataBk ? `Último backup: ${dataBk}.` : 'Nenhum backup feito ainda.';
+  setResumo(tela, 'cfg-sum-bk-arq', dataBk ? `Último: ${dataBk}` : 'Exportar ou importar JSON');
   try {
     const persist = await navigator.storage?.persisted?.();
     const est = await navigator.storage?.estimate?.();
-    $('#arm', tela).textContent = `Usando ${est ? fmtNum(Math.round((est.usage / 1048576) * 10) / 10) + ' MB' : '?'} · ` +
+    const mb = est ? `${fmtNum(Math.round((est.usage / 1048576) * 10) / 10)} MB` : '';
+    const armEl = $('#arm', tela);
+    if (armEl) armEl.textContent = `Usando ${mb || '?'} · ` +
       `${persist ? 'armazenamento persistente (o navegador não apaga sozinho)' : 'armazenamento não persistente: faça backups'} · versão ${VERSAO_APP}.`;
-  } catch { $('#arm', tela).textContent = `Versão ${VERSAO_APP}.`; }
+    setResumo(tela, 'cfg-sum-arm', mb ? `${mb} · ${VERSAO_APP}` : `Versão ${VERSAO_APP}`);
+  } catch {
+    const armEl = $('#arm', tela);
+    if (armEl) armEl.textContent = `Versão ${VERSAO_APP}.`;
+    setResumo(tela, 'cfg-sum-arm', `Versão ${VERSAO_APP}`);
+  }
 }
 
 function desenharRefs(tela) {
@@ -427,6 +677,25 @@ function desenharRefs(tela) {
     <button class="ico" data-cima aria-label="Subir ${esc(r.nome)}" ${i === 0 ? 'disabled' : ''}>${ICONES.cima}</button>
     <button class="ico" data-baixo aria-label="Descer ${esc(r.nome)}" ${i === refs.length - 1 ? 'disabled' : ''}>${ICONES.baixo}</button>
     <button class="ico" data-remover aria-label="Remover ${esc(r.nome)}">${ICONES.lixo}</button></li>`).join('');
+  setResumo(tela, 'cfg-sum-refeicoes', resumoRefeicoes());
+  desenharDist(tela);
+}
+
+function desenharDist(tela) {
+  const box = $('#dist-inputs', tela);
+  if (!box) return;
+  const refs = estado.config.refeicoes;
+  const distNorm = distribuicaoRefeicoes(refs, estado.config.distRef || {});
+  const bruto = estado.config.distRef || {};
+  box.innerHTML = `<div class="cfg-dist-grid">${refs.map((r) => {
+    const val = bruto[r.id] != null ? bruto[r.id] : (DIST_PADRAO[r.id] ?? Math.round((distNorm[r.id] || 0) * 100));
+    return `<label class="campo cfg-dist-item"><span>${esc(r.nome)}</span>
+      <input type="text" inputmode="decimal" data-dist-ref="${esc(r.id)}" value="${fmtNum(val)}" aria-label="Percentual de ${esc(r.nome)}"></label>`;
+  }).join('')}</div>`;
+  const soma = refs.reduce((s, r) => s + (Number(bruto[r.id] ?? DIST_PADRAO[r.id] ?? Math.round((distNorm[r.id] || 0) * 100)) || 0), 0);
+  const sEl = $('#dist-soma', tela);
+  if (sEl) sEl.textContent = `Soma atual: ${fmtNum(Math.round(soma * 10) / 10)}%${Math.abs(soma - 100) > 0.5 ? ' (o app normaliza proporcionalmente)' : ' · ok'}`;
+  setResumo(tela, 'cfg-sum-dist', resumoDist());
 }
 
 /** Lista as cópias automáticas diárias e restaura uma (substitui os dados atuais, com confirmação). */
@@ -435,6 +704,7 @@ async function desenharCopias(tela) {
   if (!el) return;
   const { listarCopias, lerCopia } = await import('../instantaneos.js');
   const l = await listarCopias().catch(() => []);
+  setResumo(tela, 'cfg-sum-copias', l.length ? `${l.length} ${l.length === 1 ? 'cópia salva' : 'cópias salvas'}` : 'Nenhuma cópia ainda');
   el.innerHTML = l.length ? l.map((c) => `<li><button type="button" data-copia="${c.data}"><span><span class="nome">${fmtData(c.data)}${c.data === chaveData() ? ' (hoje, ao abrir)' : ''}</span>
     <span class="mudo">${new Date(c.ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} · ${Math.max(1, Math.round(c.tamanho / 1024))} KB</span></span>
     <span class="btn texto peq">Restaurar</span></button></li>`).join('')
