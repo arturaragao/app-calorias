@@ -4,9 +4,9 @@
 
 import { estado, lerDia, gravarDia, pesoAtual } from '../state.js';
 import { ic } from '../icones.js';
-import { buscar, porcoesDe } from '../foods.js';
+import { buscar, unidadePadraoAlimento } from '../foods.js';
 import { catalogo, registrarRecente, ehFavorito, avisoKcalMacros } from '../custom.js';
-import { criarItem, criarItemRapido, adicionarItem, sugestoesPorHorario, nutrientesPorGramas, resumoLote, aplicarLoteNoDia, ehTreino, totalDia } from '../diary.js';
+import { criarItem, criarItemRapido, adicionarItem, sugestoesPorHorario, nutrientesPorGramas, resumoLote, aplicarLoteNoDia, ehTreino, totalDia, verificarSodioAlto, mensagemAlertaSodio } from '../diary.js';
 import { metaDoDia } from '../goals.js';
 import { topo, esc, $, $$, aviso, ICONES, vibrar } from '../ui.js';
 import { fmtKcal, fmtData, fmtNum, fmtG, chaveData, somarDias, normalizar, lerNumero } from '../utils.js';
@@ -142,13 +142,8 @@ export async function render(tela) {
   const q = $('#q', tela), res = $('#res', tela), info = $('#info', tela);
   const btnLote = $('#btn-registrar-lote', tela);
 
-  /** Porção padrão para o +: última usada, senão 1ª porção conhecida, senão 100 g. */
-  const porcaoPadrao = (f) => {
-    const u = estado.config.ultimaQtd[f.id];
-    if (u) return { g: u.g, porcao: u.porcao || null, rot: rotuloQtd(u) + (u.porcao && !u.porcao.ml && u.porcao.nome !== 'grama' ? ` (${fmtG(u.g)} g)` : '') };
-    const p0 = porcoesDe(f, cat.porcoes, estado.config.porcoesUsuario)[0];
-    return p0 ? { g: p0.g, porcao: { nome: p0.nome, g: p0.g, qtd: 1, ...(p0.ml ? { ml: true } : {}) }, rot: `1 ${p0.nome} (${fmtG(p0.g)} g)` } : { g: 100, porcao: null, rot: '100 g' };
-  };
+  /** Unidade e quantidade padrão: sempre g (sólidos) ou mL (líquidos); nunca porção. */
+  const porcaoPadrao = (f) => unidadePadraoAlimento(f, { ultima: estado.config.ultimaQtd[f.id], tabela: cat.porcoes });
 
   function atualizarTopoELote() {
     const tot = resumoLote(lote.values());
@@ -191,7 +186,7 @@ export async function render(tela) {
     return `<li class="add-row${marcado ? ' sel' : ''}">
       <button type="button" data-id="${esc(f.id)}" class="res">
         <span class="res-txt">
-          <span class="nome">${ehFavorito(f.id) ? ic('star', 'p cheio') + ' ' : ''}${esc(f.nome)}${selos ? ` <span class="res-selos">${selos}</span>` : ''}</span>
+          <span class="nome"><span class="nome-txt">${ehFavorito(f.id) ? ic('star', 'p cheio') + ' ' : ''}${esc(f.nome)}</span>${selos ? `<span class="res-selos">${selos}</span>` : ''}</span>
           ${n
             ? `<span class="mudo num">${esc(pu.rot)} · <b>${fmtKcal(n.kcal)} kcal</b> · P ${fmtG(n.prot)} C ${fmtG(n.carb)} G ${fmtG(n.gord)}${f.fonte && f.fonte !== 'TACO' ? ` · ${esc(f.fonte)}` : ''}</span>`
             : `<span class="mudo">${ic('triangle-alert', 'p')} sem dados na ${esc(f.fonte || 'fonte')}</span>`}
@@ -345,12 +340,18 @@ export async function render(tela) {
         });
         const antes = await lerDia(estado.dataAtual);
         const ref = refs.find((r) => r.id === estado.refeicaoAlvo);
-        await gravarDia(adicionarItem(antes, ref.id, ref.nome, item));
+        const depois = adicionarItem(antes, ref.id, ref.nome, item);
+        await gravarDia(depois);
+        const sodioAl = verificarSodioAlto(antes, depois, { adicionados: [item] });
         vibrar(12);
         form.reset();
         $('#rap-aviso', box).textContent = '';
         $('#rap-erro', box).textContent = '';
-        aviso(`${item.nome} (${fmtKcal(item.n.kcal)} kcal) → ${ref.nome}`, { acao: async () => { await gravarDia(antes); aviso('Desfeito'); } });
+        aviso(`${item.nome} (${fmtKcal(item.n.kcal)} kcal) → ${ref.nome}`, {
+          sub: mensagemAlertaSodio(sodioAl),
+          ms: sodioAl ? 5000 : 3000,
+          acao: async () => { await gravarDia(antes); aviso('Desfeito'); },
+        });
       };
       return;
     }
@@ -379,9 +380,9 @@ export async function render(tela) {
     ul.innerHTML = '<li class="mudo" style="padding:10px 0">Buscando no Open Food Facts…</li>';
     try {
       offRes = await buscarNome(termo);
-      ul.innerHTML = offRes.length ? offRes.map((f, i) => `<li><button data-off="${i}"><span><span class="nome">${esc(f.nome)}</span>
+      ul.innerHTML = offRes.length ? offRes.map((f, i) => `<li class="off-row"><button type="button" data-off="${i}"><span class="off-txt"><span class="nome">${esc(f.nome)}</span>
         <span class="mudo">Open Food Facts${f.falta.length ? ' · dados parciais' : ''}</span></span>
-        <span class="num" style="white-space:nowrap"><b>${fmtKcal(f.kcal)}</b> <span class="mudo">kcal/100 g</span></span></button></li>`).join('')
+        <span class="num off-kcal"><b>${fmtKcal(f.kcal)}</b> <span class="mudo">kcal/100 g</span></span></button></li>`).join('')
         : '<li class="mudo" style="padding:10px 0">Nada encontrado no Open Food Facts.</li>';
     } catch (e) {
       console.warn(e);
@@ -394,7 +395,9 @@ export async function render(tela) {
     const ref = refs.find((r) => r.id === estado.refeicaoAlvo);
     const { count, kcal, itens } = resumoLote(lote.values());
     const antes = await lerDia(estado.dataAtual);
-    await gravarDia(aplicarLoteNoDia(antes, ref.id, ref.nome, itens));
+    const depois = aplicarLoteNoDia(antes, ref.id, ref.nome, itens);
+    await gravarDia(depois);
+    const sodioAl = verificarSodioAlto(antes, depois, { adicionados: itens });
     for (const { food } of lote.values()) registrarRecente(food.id);
     const selN = count;
     lote.clear();
@@ -402,6 +405,8 @@ export async function render(tela) {
     atualizarTopoELote();
     redesenharLinhas();
     aviso(`${selN} ${selN === 1 ? 'alimento' : 'alimentos'} (${fmtKcal(kcal)} kcal) → ${ref.nome}`, {
+      sub: mensagemAlertaSodio(sodioAl),
+      ms: sodioAl ? 5000 : 3000,
       acao: async () => { await gravarDia(antes); aviso('Desfeito'); },
     });
   }
@@ -411,13 +416,17 @@ export async function render(tela) {
     const item = criarItem(food, g, porcao);
     if (planejado) item.planejado = true;
     const antes = await lerDia(estado.dataAtual);
-    await gravarDia(adicionarItem(antes, refId, ref.nome, item));
+    const depois = adicionarItem(antes, refId, ref.nome, item);
+    await gravarDia(depois);
+    const sodioAl = verificarSodioAlto(antes, depois, { adicionados: [item] });
     estado.refeicaoAlvo = refId;
     const sel = $('#ref-alvo');
     if (sel) sel.value = refId;
     registrarRecente(food.id);
     vibrar(12);
     aviso(`${food.nome} (${fmtKcal(item.n.kcal)} kcal) → ${ref.nome}${planejado ? ' (planejado)' : ''}`, {
+      sub: mensagemAlertaSodio(sodioAl),
+      ms: sodioAl ? 5000 : 3000,
       acao: async () => { await gravarDia(antes); aviso('Desfeito'); },
     });
     if (!q.value.trim() && estado.modoAdicionar === 'buscar') pesquisar();
@@ -540,6 +549,3 @@ export async function render(tela) {
     obsMais.observe(sentinela);
   }
 }
-
-const rotuloQtd = (u) => (u.porcao?.ml ? `${fmtNum(Math.round(u.porcao.qtd))} mL`
-  : u.porcao && u.porcao.nome !== 'grama' ? `${fmtNum(u.porcao.qtd)} × ${u.porcao.nome}` : `${fmtNum(Math.round(u.g))} g`);

@@ -164,12 +164,72 @@ function regraDe(food, regras = []) {
 
 // ---------- Líquidos e densidade (mL → g) ----------
 
-/** Bebidas e líquidos comuns (grupo "Bebidas" da TACO ou nome típico), para abrir já em mL. */
-export function ehLiquido(food) {
-  const n = normalizar(food.nome), g = normalizar(food.grupo);
-  if (/bebida/.test(g)) return true;
-  return /^(leite|suco|refrigerante|cafe|cha|agua|bebida|iogurte|caldo|sopa|vinho|cerveja|kefir|isotonico|achocolatado)\b/.test(n)
-    && !/\b(po|condensado|creme|em po|solido)\b/.test(n);
+const RX_LIQUIDO_GRUPO = /\b(bebida|sopa|caldo)/;
+const RX_LIQUIDO_NOME = /\b(leite|suco|nectar|refrigerante|cafe|cha|agua|bebida|iogurte|caldo|sopa|vinho|cerveja|chopp|kefir|isotonico|energetico|achocolatado|vitamina|milkshake|shake|smoothie)\b/;
+const RX_LIQUIDO_SOLIDO = /\b(po|em po|condensado|creme|doce de|bolo de|pao de|biscoito|bolacha|chocolate|pudim|queijo|sorvete|mousse|torta|pasta|solido|tablete|barra|em cubo)\b/;
+const RX_PORCAO_LIQUIDA = /\b(ml|mililitro|litro|copo|taca|calice)\b/;
+
+/**
+ * Bebidas e líquidos comuns (unidade, porções da base, grupo "Bebidas" ou nome típico),
+ * para abrir e adicionar em mL em vez de gramas ou porção.
+ */
+export function ehLiquido(food, tabela = null) {
+  if (!food) return false;
+  const n = normalizar(food.nome), g = normalizar(food.grupo), u = normalizar(food.unidade);
+  if (RX_LIQUIDO_SOLIDO.test(n)) return false;
+  if (/\b(ml|mililitro|l|litro|litros)\b/.test(u)) return true;
+  if (RX_LIQUIDO_GRUPO.test(g)) return true;
+  if (Array.isArray(food.porcoes) && food.porcoes.some((p) => p?.ml || RX_PORCAO_LIQUIDA.test(normalizar(p?.nome)))) return true;
+  if (RX_LIQUIDO_NOME.test(n)) return true;
+  if (tabela) {
+    const r = regraDe(food, tabela.regras);
+    if (r?.porcoes?.some((p) => RX_PORCAO_LIQUIDA.test(normalizar(p?.nome)))) return true;
+  }
+  return false;
+}
+
+/**
+ * Unidade e quantidade padrão ao adicionar alimento (botão +, lote ou abertura da tela de quantidade).
+ * Nunca retorna 'porção': sempre gramas (sólidos) ou mL (líquidos).
+ * Com histórico (`ultima`), reaproveita a última quantidade convertida para g ou mL;
+ * sem histórico, usa 100 g (sólidos) ou 200 mL (líquidos).
+ */
+export function unidadePadraoAlimento(food, { ultima = null, tabela = null } = {}) {
+  const liquido = !!(ultima?.porcao?.ml || ehLiquido(food, tabela));
+  const dens = ultima?.porcao?.ml && ultima?.porcao?.g > 0 ? ultima.porcao.g : densidadeDe(food || {}, tabela);
+  const fmtInt = (v) => String(Math.round(v));
+
+  if (ultima && (ultima.g > 0 || ultima.porcao?.qtd > 0)) {
+    if (liquido) {
+      const ml = ultima.porcao?.ml && ultima.porcao.qtd > 0
+        ? ultima.porcao.qtd
+        : Math.max(1, Math.round(ultima.g / dens));
+      const g = ultima.g > 0 ? ultima.g : ml * dens;
+      return {
+        modo: 'ml',
+        qtd: ml,
+        g,
+        dens,
+        porcao: { nome: 'mL', g: dens, qtd: ml, ml: true },
+        rot: `${fmtInt(ml)} mL`,
+      };
+    }
+    const g = ultima.g > 0 ? ultima.g : 100;
+    return { modo: 'g', qtd: g, g, dens: 1, porcao: null, rot: `${fmtInt(g)} g` };
+  }
+
+  if (liquido) {
+    const ml = 200;
+    return {
+      modo: 'ml',
+      qtd: ml,
+      g: ml * dens,
+      dens,
+      porcao: { nome: 'mL', g: dens, qtd: ml, ml: true },
+      rot: '200 mL',
+    };
+  }
+  return { modo: 'g', qtd: 100, g: 100, dens: 1, porcao: null, rot: '100 g' };
 }
 
 /**

@@ -3,8 +3,8 @@
 // gerador offline de refeições com o que há em casa e memória de porções corrigidas na foto.
 
 import { MICROS, refMicro, somarMicros } from './micros.js';
-import { qualidadeDia, alimentosRicos } from './nutricao.js';
-import { normalizar } from './utils.js';
+import { qualidadeDia, alimentosRicos, novaDoItem } from './nutricao.js';
+import { normalizar, diaSemana, somarDias } from './utils.js';
 
 export const CATEGORIAS_DESPENSA = [
   'Proteínas',
@@ -112,17 +112,27 @@ export function metaAguaEFSA({ sexo = 'M', pesoKg = 0, treino = false, calor = f
 
 // ---------- Diversidade de plantas (~30 tipos diferentes/semana) ----------
 
-const RX_PLANTA_GRUPO = /(verdura|hortali|fruta|leguminos|nozes|semente|cereal)/i;
-const RX_PLANTA_EXCLUIR = /\b(arroz branco|farinha refinada|acucar|sugar|refrigerante|suco de caixa|biscoito|bolacha|pao de forma|macarrao|salgadinho|chocolate ao leite|margarina|oleo de soja|frango|carne|peixe|ovo|leite|iogurte|queijo|manteiga|whey|bacon|presunto|salsicha|linguica|mortadela)\b/;
-const RX_PLANTA_NOME = /\b(abacate|abacaxi|abobora|abobrinha|acelga|acerola|agriao|aipo|alcachofra|alecrim|alface|alho|ameixa|amendoa|amendoim|amora|araca|arroz integral|arroz negro|arroz vermelho|aspargo|aveia|banana|batata|berinjela|beterraba|brocolis|caju|camomila|canela|caqui|carambola|castanha|cebola|cebolinha|cenoura|cevada|chia|chicoria|chuchu|coentro|cogumelo|couve|cravo|cupuacu|curcuma|damasco|ervilha|escarola|espinafre|feijao|figo|framboesa|gengibre|gergelim|goiaba|grao de bico|hortela|inhame|jabuticaba|jaca|jilo|kiwi|laranja|lentilha|limao|linhaca|louro|maca|mamao|mandioca|mandioquinha|manga|manjericao|maracuja|melancia|melao|milho|mirtilo|morango|nabo|nozes|noz|oregano|palmito|pepino|pera|pessego|pimenta|pimentao|pistache|pitaya|quiabo|quinoa|rabanete|repolho|roma|rucula|salsa|salsinha|semente|soja|tamarindo|tangerina|tomate|tomilho|uva|vagem)\b/;
+const RX_PLANTA_GRUPO = /(verdura|hortali|fruta|leguminos|nozes|semente)/i;
+const RX_PLANTA_EXCLUIR = /\b(arroz branco|arroz tipo 1|arroz polido|farinha refinada|farinha de trigo|acucar|sugar|refrigerante|suco de caixa|biscoito|bolacha|pao frances|pao de forma|macarrao|salgadinho|chocolate ao leite|margarina|oleo de soja|frango|carne|peixe|ovo|leite|iogurte|queijo|manteiga|whey|bacon|presunto|salsicha|linguica|mortadela|geleia|compota|em calda|polvilho|tapioca|fast food)\b/;
+const RX_CEREAL_INTEGRAL = /\b(integral|aveia|quinoa|chia|linhaca|centeio|cevada|amaranto|sorgo|trigo sarraceno|arroz negro|arroz vermelho|arroz selvagem|farelo de aveia|farelo de trigo|germe de trigo|milho verde|milho cozido)\b/;
+const RX_PLANTA_NOME = /\b(abacate|abacaxi|abobora|abobrinha|acafrao|acelga|acerola|agriao|aipo|alcachofra|alecrim|alface|alho|amaranto|ameixa|amendoa|amendoim|amora|araca|arroz integral|arroz negro|arroz vermelho|arroz selvagem|aspargo|aveia|banana|batata|berinjela|beterraba|brocolis|caju|camomila|canela|caqui|carambola|cardamomo|castanha|cebola|cebolinha|cenoura|centeio|cevada|chia|chicoria|chuchu|coentro|cogumelo|cominho|couve|cravo|cupuacu|curcuma|damasco|erva doce|ervilha|escarola|espinafre|feijao|figo|framboesa|gengibre|gergelim|goiaba|grao de bico|hortela|inhame|jabuticaba|jaca|jilo|kiwi|laranja|lentilha|limao|linhaca|louro|maca|mamao|mandioca|mandioquinha|manga|manjericao|maracuja|melancia|melao|milho|mirtilo|morango|nabo|nozes|noz moscada|noz|oregano|palmito|paprica|pepino|pera|pessego|pimenta|pimentao|pistache|pitaya|quiabo|quinoa|rabanete|repolho|roma|rucula|salsa|salsinha|semente|soja|sorgo|tamarindo|tangerina|tomate|tomilho|trigo sarraceno|uva|vagem)\b/;
 
-function nomeBasePlanta(nome = '', grupo = '') {
+function nomeBasePlanta(nome = '', grupo = '', fonte = '') {
   const n = limparNome(String(nome || '').split(',')[0].split('—')[0].trim());
+  const nCompleto = limparNome(String(nome || ''));
   if (!n || n.length < 3) return null;
-  if (RX_PLANTA_EXCLUIR.test(n) && !/integral|castanha|amendoim|nozes|aveia/.test(n)) return null;
-  const match = n.match(RX_PLANTA_NOME);
+  const grp = String(grupo || '');
+  const fnt = String(fonte || '').toUpperCase();
+  // Ignora grupos explicitamente não vegetais
+  if (/(carne|pescado|ovo|leite|gordura|acucarad|fast food)/i.test(grp)) return null;
+  // Cereais refinados não contam; integrais sim
+  if (/cereal/i.test(grp) && !RX_CEREAL_INTEGRAL.test(nCompleto)) return null;
+  if (RX_PLANTA_EXCLUIR.test(nCompleto) && !RX_CEREAL_INTEGRAL.test(nCompleto) && !/\b(castanha|amendoim|nozes|amendoa|pistache|chia|linhaca|gergelim)\b/.test(nCompleto)) return null;
+  const match = nCompleto.match(RX_PLANTA_NOME);
   if (match) return match[1];
-  if (RX_PLANTA_GRUPO.test(String(grupo || '')) && !/(refinad|acucar|biscoit|bolo|doce)/.test(n)) {
+  // Alimentos da TACO/TBCA nos grupos vegetais contam mesmo se o nome não estiver na lista literal
+  const ehTabela = fnt === 'TACO' || fnt === 'TBCA' || !fnt;
+  if (ehTabela && RX_PLANTA_GRUPO.test(grp) && !/(refinad|acucar|biscoit|bolo|doce|suco em po|nectar)/.test(nCompleto)) {
     return n.split(' ').slice(0, 2).join(' ');
   }
   return null;
@@ -133,8 +143,10 @@ export function contarDiversidadePlantas(itens = [], foodById = new Map(), nDias
   const set = new Set();
   for (const it of itens) {
     if (!it || it.planejado) continue;
-    const f = it.foodId ? foodById.get(it.foodId) : null;
-    const chave = nomeBasePlanta(it.nome || f?.nome || '', f?.grupo || '');
+    const f = it.foodId && foodById?.get ? foodById.get(it.foodId) : null;
+    const fonte = f?.fonte || it.fonte || '';
+    const grupo = f?.grupo || it.grupo || it.por100?.grupo || '';
+    const chave = nomeBasePlanta(f?.nome || it.nome || '', grupo, fonte);
     if (chave) set.add(chave);
   }
   const lista = [...set].sort();
@@ -146,6 +158,20 @@ export function contarDiversidadePlantas(itens = [], foodById = new Map(), nDias
     plantasLista: lista.slice(0, 35),
     metaSemana: 30,
   };
+}
+
+/** Plantas distintas na semana calendário (segunda–domingo) que contém `dataRef`. */
+export function plantasDaSemana(diarios = [], dataRef, foodById = new Map()) {
+  const ini = somarDias(dataRef, -diaSemana(dataRef));
+  const fim = somarDias(ini, 6);
+  const itens = [];
+  for (const d of diarios || []) {
+    if (!d?.data || d.data < ini || d.data > fim) continue;
+    for (const lista of Object.values(d.refeicoes || {})) {
+      for (const it of lista || []) if (!it?.planejado) itens.push(it);
+    }
+  }
+  return { ...contarDiversidadePlantas(itens, foodById, 7), ini, fim };
 }
 
 // ---------- Trocas práticas locais ("trocar isto por aquilo") ----------
@@ -444,7 +470,7 @@ export function analisarSaudePeriodo(
         somaGordTrans += (Number(gTr100) * it.g) / 100;
         kcalComTrans += kItem;
       }
-      const novaG = Number(it.nova?.grupo ?? it.por100?.nova?.grupo ?? f?.nova?.grupo) || 0;
+      const novaG = novaDoItem(it, f) || 0;
       if (novaG >= 1 && novaG <= 4) {
         novaContagem[novaG] += 1;
         kcalComNova += kItem;

@@ -2500,6 +2500,156 @@ await Promise.all(pendentes);
   });
 }
 
+// ---------- v48-agy: busca fixa com +, unidade padrão g/mL, qualidade/sódio/plantas e reabridores ----------
+{
+  t('v48-agy (1): lista de busca e OFF mantêm botão + fixo com reticências em nomes longos', () => {
+    const css = readFileSync(new URL('../css/app.css', import.meta.url), 'utf8');
+    const addRow = css.slice(css.indexOf('.lista li.add-row'), css.indexOf('.add-check {'));
+    if (!addRow.includes('grid-template-columns: minmax(0, 1fr) 44px')) throw new Error('.add-row sem grid com coluna fixa 44px');
+    if (!addRow.includes('min-width: 0') || !addRow.includes('overflow: hidden') || !addRow.includes('text-overflow: ellipsis')) {
+      throw new Error('.add-row sem min-width:0 / overflow:hidden / text-overflow:ellipsis');
+    }
+    const offRow = css.slice(css.indexOf('.lista li.off-row'), css.indexOf('.add-dock {'));
+    if (!offRow.includes('grid-template-columns: minmax(0, 1fr) auto') || !offRow.includes('text-overflow: ellipsis')) {
+      throw new Error('.off-row sem grid ou reticências');
+    }
+    const addSrc = readFileSync(new URL('../js/views/adicionar.js', import.meta.url), 'utf8');
+    if (!addSrc.includes('class="nome-txt"') || !addSrc.includes('class="res-selos"') || !addSrc.includes('class="off-row"')) {
+      throw new Error('adicionar.js sem estrutura nome-txt/res-selos/off-row');
+    }
+    if (!addSrc.includes('unidadePadraoAlimento')) throw new Error('adicionar.js não usa unidadePadraoAlimento');
+    if (!addSrc.includes('verificarSodioAlto')) throw new Error('adicionar.js não verifica sódio alto');
+  });
+
+  t('v48-agy (2): unidade padrão sempre g (sólidos) ou mL (líquidos), nunca porção', async () => {
+    const F = await import('../js/foods.js');
+    const tab = JSON.parse(readFileSync(new URL('../porcoes.json', import.meta.url), 'utf8'));
+
+    // Detecção de líquidos por unidade, porção, grupo e nome
+    eq(F.ehLiquido({ nome: 'Bebida vegetal', unidade: 'ml' }), true, 'unidade ml');
+    eq(F.ehLiquido({ nome: 'Vitamina X', porcoes: [{ nome: 'copo (200 ml)', g: 200 }] }), true, 'porção copo ml');
+    eq(F.ehLiquido({ nome: 'Suco de uva integral', grupo: 'Bebidas (alcoólicas e não alcoólicas)' }), true, 'grupo Bebidas');
+    eq(F.ehLiquido({ nome: 'Bolo de leite', grupo: 'Cereais e derivados' }), false, 'bolo de leite é sólido');
+    eq(F.ehLiquido({ nome: 'Leite condensado', grupo: 'Leite e derivados' }), false, 'condensado é sólido');
+    eq(F.ehLiquido({ nome: 'Pão de forma', grupo: 'Cereais e derivados' }), false, 'pão é sólido');
+
+    // Sem histórico: 100 g (sólido) / 200 mL (líquido)
+    const sol = F.unidadePadraoAlimento({ id: 's1', nome: 'Arroz cozido', grupo: 'Cereais', porcoes: [{ nome: 'fatia', g: 40 }] }, { tabela: tab });
+    eq(sol.modo, 'g'); eq(sol.g, 100); eq(sol.porcao, null); eq(sol.rot, '100 g');
+    const liq = F.unidadePadraoAlimento({ id: 'l1', nome: 'Leite, de vaca, integral', grupo: 'Leite e derivados' }, { tabela: tab });
+    eq(liq.modo, 'ml'); eq(liq.qtd, 200); eq(liq.porcao.ml, true); eq(liq.rot, '200 mL'); aprox(liq.g, 206);
+
+    // Com histórico em porção: converte para g (sólido) ou mL (líquido), nunca porção
+    const solHist = F.unidadePadraoAlimento({ id: 's1', nome: 'Pão de forma' }, { ultima: { g: 75, porcao: { nome: 'fatia', g: 25, qtd: 3 } }, tabela: tab });
+    eq(solHist.modo, 'g'); eq(solHist.g, 75); eq(solHist.porcao, null); eq(solHist.rot, '75 g');
+    const liqHist = F.unidadePadraoAlimento({ id: 'l2', nome: 'Suco de laranja' }, { ultima: { g: 300, porcao: { nome: 'copo', g: 200, qtd: 1.5 } }, tabela: tab });
+    eq(liqHist.modo, 'ml'); eq(liqHist.qtd, 300); eq(liqHist.porcao.ml, true); eq(liqHist.rot, '300 mL');
+    const liqMlHist = F.unidadePadraoAlimento({ id: 'l3', nome: 'Leite, integral' }, { ultima: { g: 257.5, porcao: { nome: 'mL', g: 1.03, qtd: 250, ml: true } }, tabela: tab });
+    eq(liqMlHist.modo, 'ml'); eq(liqMlHist.qtd, 250); eq(liqMlHist.rot, '250 mL');
+  });
+
+  t('v48-agy (3a): NOVA, % das calorias de ultraprocessados e qualidadeDia', async () => {
+    const NU = await import('../js/nutricao.js');
+    const { criarItem } = await import('../js/diary.js');
+
+    const itUltra = criarItem({ id: 'c-1', nome: 'Biscoito recheado', fonte: 'rotulo', kcal: 500, prot: 5, carb: 70, gord: 22, fibra: 2, sodio_mg: 300, nova: { grupo: 4 } }, 100);
+    eq(itUltra.por100.nova.grupo, 4, 'criarItem preserva nova');
+    const itBanana = criarItem({ id: 'taco-10', nome: 'Banana, prata, crua', fonte: 'TACO', grupo: 'Frutas e derivados', kcal: 100, prot: 1.3, carb: 26, gord: 0.1, fibra: 2, sodio_mg: 0 }, 100);
+    eq(itBanana.por100.grupo, 'Frutas e derivados', 'criarItem preserva grupo');
+    const itSem = { id: 'r-1', rapido: true, nome: 'Almoço fora', n: { kcal: 400 } };
+    const itPresuntoTaco = { id: 'taco-99', foodId: 'taco-99', fonte: 'TACO', grupo: 'Carnes e derivados', nome: 'Presunto, cozido', n: { kcal: 150 } };
+
+    eq(NU.novaDoItem(itUltra), 4, 'NOVA explícito = 4');
+    eq(NU.novaDoItem(itBanana), 1, 'TACO fruta in natura = NOVA 1');
+    eq(NU.novaDoItem(itPresuntoTaco), null, 'TACO processado sem NOVA = null');
+    eq(NU.novaDoItem(itSem), null, 'adição rápida sem NOVA = null');
+
+    const u = NU.pctUltraprocessados([itUltra, itBanana, itSem, itPresuntoTaco]);
+    eq(u.kcalUltra, 500);
+    eq(u.kcalClassificada, 600, 'sem dado não entra no denominador');
+    aprox(u.pct, 83.3, 0.1);
+    const vazio = NU.pctUltraprocessados([itSem]);
+    eq(vazio.pct, null);
+
+    const q = NU.qualidadeDia({ kcal: 1000, prot: 100, fibra: 20, sodio_mg: 1000 }, { prot: 100, fibra: 20, sodio: 2000 }, [itUltra, itBanana]);
+    aprox(q.ultra.pct, 83.3, 0.1);
+  });
+
+  t('v48-agy (3b): aviso discreto ao cruzar 2.000 mg de sódio no dia', async () => {
+    const D = await import('../js/diary.js');
+    const base = D.diaVazio('2026-12-20');
+    const it1 = { id: '1', nome: 'Arroz cozido', n: { kcal: 200, sodio_mg: 1200 } };
+    const it2 = { id: '2', nome: 'Macarrão instantâneo, tempero', n: { kcal: 380, sodio_mg: 950 } };
+    const it3 = { id: '3', nome: 'Água', n: { kcal: 0, sodio_mg: 0 } };
+    const d1 = D.adicionarItem(base, 'almoco', 'Almoço', it1);
+    eq(D.verificarSodioAlto(base, d1, { adicionados: [it1] }), null, 'abaixo de 2000 mg');
+    const d2 = D.adicionarItem(d1, 'jantar', 'Jantar', it2);
+    const al = D.verificarSodioAlto(d1, d2, { adicionados: [it2] });
+    eq(al?.passou, true); eq(al.total, 2150); eq(al.responsavel, 'Macarrão instantâneo');
+    const msg = D.mensagemAlertaSodio(al);
+    if (!msg.includes('2.150 mg') || !msg.includes('Macarrão instantâneo')) throw new Error('mensagem inesperada: ' + msg);
+    // Já estava acima: não repete alerta de cruzamento
+    const d3 = D.adicionarItem(d2, 'ceia', 'Ceia', it3);
+    eq(D.verificarSodioAlto(d2, d3, { adicionados: [it3] }), null, 'já estava acima');
+    // Lote: escolhe o maior responsável em sódio
+    const dLote = D.aplicarLoteNoDia(d1, 'jantar', 'Jantar', [it3, it2]);
+    eq(D.verificarSodioAlto(d1, dLote, { adicionados: [it3, it2] }).responsavel, 'Macarrão instantâneo');
+  });
+
+  t('v48-agy (3c): plantas diferentes na semana (meta 30, grupos TACO/TBCA, semana seg–dom)', async () => {
+    const NP = await import('../js/nutri-plus.js');
+    const foods = [
+      { id: 'taco-1', nome: 'Banana, prata, crua', fonte: 'TACO', grupo: 'Frutas e derivados' },
+      { id: 'taco-2', nome: 'Banana, nanica, crua', fonte: 'TACO', grupo: 'Frutas e derivados' },
+      { id: 'taco-3', nome: 'Brócolis, cozido', fonte: 'TACO', grupo: 'Verduras, hortaliças e derivados' },
+      { id: 'taco-4', nome: 'Feijão, carioca, cozido', fonte: 'TACO', grupo: 'Leguminosas e derivados' },
+      { id: 'taco-5', nome: 'Aveia, flocos, crua', fonte: 'TACO', grupo: 'Cereais e derivados' },
+      { id: 'taco-6', nome: 'Arroz, tipo 1, cozido', fonte: 'TACO', grupo: 'Cereais e derivados' },
+      { id: 'taco-7', nome: 'Castanha-do-Brasil', fonte: 'TACO', grupo: 'Nozes e sementes' },
+      { id: 'taco-8', nome: 'Semente de chia', fonte: 'TBCA', grupo: 'Nozes e sementes' },
+      { id: 'taco-9', nome: 'Orégano, seco', fonte: 'TBCA', grupo: 'Miscelâneas' },
+      { id: 'taco-10', nome: 'Frango, peito, grelhado', fonte: 'TACO', grupo: 'Carnes e derivados' },
+    ];
+    const mapa = new Map(foods.map((f) => [f.id, f]));
+    const diarios = [
+      { data: '2026-12-13', refeicoes: { cafe: [{ foodId: 'taco-8', nome: 'Semente de chia' }] } }, // domingo anterior (fora!)
+      { data: '2026-12-14', refeicoes: { cafe: [{ foodId: 'taco-1', nome: 'Banana, prata, crua' }, { foodId: 'taco-2', nome: 'Banana, nanica, crua' }, { foodId: 'taco-5', nome: 'Aveia, flocos, crua' }] } }, // segunda
+      { data: '2026-12-16', refeicoes: { almoco: [{ foodId: 'taco-3', nome: 'Brócolis, cozido' }, { foodId: 'taco-4', nome: 'Feijão, carioca, cozido' }, { foodId: 'taco-6', nome: 'Arroz, tipo 1, cozido' }, { foodId: 'taco-10', nome: 'Frango' }] } },
+      { data: '2026-12-19', refeicoes: { lanche: [{ foodId: 'taco-7', nome: 'Castanha-do-Brasil' }, { foodId: 'taco-9', nome: 'Orégano, seco' }, { foodId: 'taco-8', nome: 'Semente de chia', planejado: true }] } },
+    ];
+    const pl = NP.plantasDaSemana(diarios, '2026-12-19', mapa); // semana 14/12 a 20/12
+    eq(pl.ini, '2026-12-14'); eq(pl.fim, '2026-12-20');
+    eq(pl.plantasUnicas, 6, 'banana deduplicada + aveia + brocolis + feijao + castanha + oregano; exclui arroz branco, frango, chia fora/planejada');
+    eq(pl.metaSemana, 30);
+    const dSrc = readFileSync(new URL('../js/views/diario.js', import.meta.url), 'utf8');
+    if (!dSrc.includes('plantasDaSemana') || !dSrc.includes('Ultraprocessados:')) throw new Error('diario.js sem plantasDaSemana ou Ultraprocessados');
+  });
+
+  t('v48-agy (4): quantidade e Ler rótulo registram reabridor com registrarReabridor', async () => {
+    const R = await import('../js/rascunhos.js');
+    const UI = await import('../js/ui.js');
+    const mem = new Map();
+    R.usarBackend({ get: async (k) => mem.get(k) ?? null, set: async (k, v) => { if (v == null) mem.delete(k); else mem.set(k, v); } });
+
+    let chamou = null;
+    UI.registrarReabridor('teste-reabrir', () => { chamou = true; });
+    await R.marcarFolhaAberta({ id: 'teste-reabrir', rota: '#adicionar', titulo: 'Teste' });
+    eq(await UI.reabrirPendente(), true);
+    eq(chamou, true);
+    await R.limparFolhaAberta();
+    eq(await UI.reabrirPendente(), false);
+
+    const qtdSrc = readFileSync(new URL('../js/views/quantidade.js', import.meta.url), 'utf8');
+    if (!qtdSrc.includes('registrarReabridor(ID_FOLHA_QUANTIDADE') || !qtdSrc.includes('id: ID_FOLHA_QUANTIDADE')) {
+      throw new Error('quantidade.js não registra reabridor ou não passa id');
+    }
+    const rotSrc = readFileSync(new URL('../js/views/foto-ia.js', import.meta.url), 'utf8');
+    if (!rotSrc.includes('registrarReabridor(ID_FOLHA_ROTULO') || !rotSrc.includes('marcarFolhaAberta')) {
+      throw new Error('foto-ia.js não registra reabridor ou não marca folha aberta');
+    }
+  });
+}
+
 // ---------- Resultado ----------
 await Promise.all(pendentes);
 console.log(`\n${ok} aprovados, ${falhas.length} reprovados`);

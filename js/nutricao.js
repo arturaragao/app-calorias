@@ -1,14 +1,79 @@
 // nutricao.js — qualidade do dia (heurística do app) e lacunas de micronutrientes → alimentos da TACO ricos neles.
 
 import { MICROS, refMicro, somarMicros } from './micros.js';
+import { normalizar } from './utils.js';
+
+// ---------- Classificação NOVA e % das calorias de ultraprocessados ----------
+
+const GRUPOS_IN_NATURA = new Set([
+  'frutas e derivados',
+  'verduras hortalicas e derivados',
+  'leguminosas e derivados',
+  'nozes e sementes',
+  'ovos e derivados',
+  'carnes e derivados',
+  'pescados e frutos do mar',
+  'cereais e derivados',
+  'leite e derivados',
+]);
+
+const RX_PROCESSADO_NOME = /\b(embutid|presunto|salsicha|linguica|mortadela|salame|bacon|nugget|empanad|hamburguer|almondega|apresuntado|peito de peru|kani|salsichao|conserva|enlatad|em lata|em calda|compota|geleia|doce de|cristalizad|salgadinh|biscoit|bolacha|pao de forma|pao frances|pao de queijo|pao\b|bolo\b|torta|pizza|lasanha|macarrao|miojo|instantane|cereal matinal|barra de cereal|achocolatado|bebida lactea|petit suisse|requeijao|queijo processado|queijo\b|sobremesa|sorvete|pudim|refrigerante|suco em po|nectar|po para|tempero pronto|caldo em cubo|molho pronto|maionese|margarina|frita\b|frito\b|industrializad|saborizad|adocad|defumad|curad|torrad|farinha\b|tapioca|polvilho|granola)\b/;
+const RX_BEBIDA_IN_NATURA = /^(agua|cafe infusao|cha\b)/;
+
+/**
+ * Classificação NOVA (1–4) de um item:
+ * 1) Usa `nova` explícito do item/snapshot/alimento quando existir (1–4).
+ * 2) Para itens da TACO/TBCA sem `nova` explícito: in natura / minimamente processados = NOVA 1.
+ * 3) Sem dado confiável = null (não entra no denominador).
+ */
+export function novaDoItem(item, food = null) {
+  const bruto = item?.nova?.grupo ?? item?.nova ?? item?.por100?.nova?.grupo ?? item?.por100?.nova ?? food?.nova?.grupo ?? food?.nova;
+  const n = Number(bruto);
+  if (Number.isFinite(n) && n >= 1 && n <= 4) return Math.round(n);
+
+  const fonte = String(item?.fonte || food?.fonte || '').toUpperCase();
+  const ehTabela = fonte === 'TACO' || fonte === 'TBCA' || /^(taco|tbca)-/i.test(String(item?.foodId || food?.id || ''));
+  if (!ehTabela || item?.rapido) return null;
+
+  const grupo = normalizar(item?.grupo || item?.por100?.grupo || food?.grupo || '');
+  const nome = normalizar(item?.nome || food?.nome || '');
+  if (!nome || RX_PROCESSADO_NOME.test(nome)) return null;
+  if (GRUPOS_IN_NATURA.has(grupo)) return 1;
+  if (grupo.startsWith('bebidas') && RX_BEBIDA_IN_NATURA.test(nome)) return 1;
+  return null;
+}
+
+/**
+ * Percentual das calorias vindas de ultraprocessados (NOVA 4) entre os itens com NOVA conhecida.
+ * Itens sem dado não entram na conta. Devolve { pct, kcalUltra, kcalClassificada, kcalTotal, cobertura, nUltra }.
+ */
+export function pctUltraprocessados(itens = [], foodById = null) {
+  let kcalTotal = 0, kcalClassificada = 0, kcalUltra = 0, nUltra = 0;
+  for (const it of itens || []) {
+    if (!it || it.planejado) continue;
+    const k = Number(it.n?.kcal) || 0;
+    if (!(k > 0)) continue;
+    kcalTotal += k;
+    const f = it.foodId && foodById?.get ? foodById.get(it.foodId) : null;
+    const nova = novaDoItem(it, f);
+    if (nova >= 1 && nova <= 4) {
+      kcalClassificada += k;
+      if (nova === 4) { kcalUltra += k; nUltra += 1; }
+    }
+  }
+  const cobertura = kcalTotal > 0 ? Math.round((kcalClassificada / kcalTotal) * 100) / 100 : 0;
+  const pct = kcalClassificada > 0 ? Math.round((kcalUltra / kcalClassificada) * 1000) / 10 : null;
+  return { pct, kcalUltra, kcalClassificada, kcalTotal, cobertura, nUltra };
+}
 
 /**
  * Pontuação 0–100 declarada como HEURÍSTICA do app (inspirada nas pontuações do Cronometer e na avaliação do Lifesum):
  * proteína × meta (30%), fibra × meta (25%), sódio dentro do limite (20%) e cobertura média dos micronutrientes com
  * referência DRI (25%, só se ≥ 50% das kcal tiverem dados de micronutrientes; senão os pesos são redistribuídos).
  * Faixas: < 40 baixa · 40–69 média · 70–84 boa · ≥ 85 ótima. Não é diagnóstico nem julgamento.
+ * Também devolve `ultra` (% das calorias de ultraprocessados quando houver dados NOVA / TACO in natura).
  */
-export function qualidadeDia(tot, meta, itens, { sexo = 'M', idade = 30 } = {}) {
+export function qualidadeDia(tot, meta, itens, { sexo = 'M', idade = 30, foodById = null } = {}) {
   if (!tot || !(tot.kcal > 0)) return null;
   const lim = (x) => Math.max(0, Math.min(1, x));
   const partes = [
@@ -26,7 +91,8 @@ export function qualidadeDia(tot, meta, itens, { sexo = 'M', idade = 30 } = {}) 
   if (!peso) return null;
   const nota = Math.round((validas.reduce((s, p) => s + p[1] * p[2], 0) / peso) * 100);
   const faixa = nota >= 85 ? 'ótima' : nota >= 70 ? 'boa' : nota >= 40 ? 'média' : 'baixa';
-  return { nota, faixa, partes: validas.map(([nome, , v]) => ({ nome, pct: Math.round(v * 100) })), comMicros: cobertura >= 0.5 };
+  const ultra = pctUltraprocessados(itens, foodById);
+  return { nota, faixa, partes: validas.map(([nome, , v]) => ({ nome, pct: Math.round(v * 100) })), comMicros: cobertura >= 0.5, ultra };
 }
 
 /** Micronutriente mais abaixo da referência na média do período ({ campo, nome, un, media, ref, frac } ou null). */

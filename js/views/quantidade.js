@@ -2,19 +2,22 @@
 // Usada ao adicionar um alimento e ao editar um item do diário. Teclado numérico próprio (o do Android não abre),
 // atalhos de ½ · 1 · 1½ · 2 porções e prévia do que sobra no dia depois do lançamento.
 
-import { estado, salvarConfig, lerDia, pesoAtual } from '../state.js';
+import { estado, salvarConfig, lerDia, gravarDia, pesoAtual } from '../state.js';
 import { ic } from '../icones.js';
-import { carregarBase, porcoesDe, rotuloFonte, ehLiquido, densidadeDe } from '../foods.js';
-import { nutrientesPorGramas, totalDia, ehTreino } from '../diary.js';
+import { carregarBase, porcoesDe, rotuloFonte, ehLiquido, densidadeDe, unidadePadraoAlimento } from '../foods.js';
+import { nutrientesPorGramas, totalDia, ehTreino, criarItem, adicionarItem, verificarSodioAlto, mensagemAlertaSodio } from '../diary.js';
 import { metaDoDia } from '../goals.js';
-import { abrirFolha, fecharFolha, esc, aviso, vibrar } from '../ui.js';
-import { ehFavorito, alternarFavorito, catalogo } from '../custom.js';
+import { abrirFolha, fecharFolha, esc, aviso, vibrar, registrarReabridor } from '../ui.js';
+import { salvarRascunho, lerRascunho, apagarRascunho } from '../rascunhos.js';
+import { ehFavorito, alternarFavorito, catalogo, registrarRecente } from '../custom.js';
 import { folhaAlimento } from './alimento-form.js';
 import { seloNovaHtml, badgeAlertasHtml, blocoRotuloHtml } from './foto-ia.js';
 import { avaliarSuspeito } from '../inteligencia.js';
 import { contextoSuspeito } from './sugestao.js';
 import { chaveData, fmtKcal, fmtMacro, fmtNum, fmtG, lerNumero } from '../utils.js';
 
+export const ID_FOLHA_QUANTIDADE = 'folha-quantidade';
+const CHAVE_RASC_QTD = 'quantidade';
 const ATALHOS = [[0.5, '½'], [1, '1'], [1.5, '1½'], [2, '2']];
 
 /** Restante do dia (kcal e proteína) antes deste lançamento; `descontar` = nutrientes do item em edição. */
@@ -36,14 +39,17 @@ export async function folhaQuantidade(food, opcoes) {
   const lista = [...porcoes, { nome: 'grama', g: 1, umG: true }];
   const ultima = estado.config.ultimaQtd[food.id];
   const dens = densidadeDe(food, tabela);   // g/mL (1 se não houver valor com fonte)
-  // porção própria do produto (rótulo/receita) vira o padrão quando não há última quantidade
-  const porcaoPropria = !ultima && !opcoes.g && food.porcoes?.length && !porcoes[0]?.aprox;
-  // mL (líquidos): g = mL × densidade; vem em mL se o item já era em mL, se a última vez foi em mL ou se é bebida
-  const ref = opcoes.porcao || (!opcoes.g ? ultima?.porcao : null);
-  let modo = ref?.ml ? 'ml' : opcoes.porcao || porcaoPropria ? 'porcao' : (ultima?.porcao && !opcoes.g ? 'porcao'
-    : !ultima && !opcoes.g && ehLiquido(food) ? 'ml' : 'g');
-  const porcaoIni = ref?.ml ? null : opcoes.porcao || ultima?.porcao || null;
-  const gIni = ref?.ml ? ref.qtd : opcoes.g ?? ultima?.g ?? (modo === 'ml' ? 200 : 100);
+  const editando = opcoes.g != null || !!opcoes.porcao;
+  const padrao = unidadePadraoAlimento(food, { ultima, tabela });
+  // Ao adicionar: sempre gramas (sólidos) ou mL (líquidos), nunca 'porção' (mantém porção só ao editar item salvo assim).
+  const ref = editando ? opcoes.porcao : null;
+  let modo = editando
+    ? (ref?.ml ? 'ml' : opcoes.porcao ? 'porcao' : (ehLiquido(food, tabela) ? 'ml' : 'g'))
+    : padrao.modo;
+  const porcaoIni = ref?.ml ? null : (editando ? opcoes.porcao : null);
+  const gIni = editando
+    ? (ref?.ml ? ref.qtd : opcoes.g ?? (modo === 'ml' ? 200 : 100))
+    : padrao.qtd;
   const refs = estado.config.refeicoes;
   const refIni = opcoes.refId || refs[0]?.id;
   const falta = ['kcal', 'prot', 'carb', 'gord'].filter((k) => food[k] == null);
@@ -53,6 +59,11 @@ export async function folhaQuantidade(food, opcoes) {
   const antes = await restanteAntes(data, opcoes.descontar).catch(() => null);
   const detRotulo = blocoRotuloHtml(food);
   const selosRot = `${seloNovaHtml(food.nova, { compacto: true })}${badgeAlertasHtml(food.alertas)}`;
+
+  let limparRascAoFechar = true;
+  let gravarRascQtd = () => {};
+  const onHideQtd = () => gravarRascQtd();
+  if (typeof window !== 'undefined') window.addEventListener('pagehide', onHideQtd);
 
   const painel = abrirFolha(opcoes.titulo || food.nome, `
     <div class="qtd-topo">
@@ -97,7 +108,14 @@ export async function folhaQuantidade(food, opcoes) {
       <button type="button" class="btn prim qtd-ok" data-ok>${esc(opcoes.botao || 'Adicionar')}</button>
     </div>
     <label class="linha-chave qtd-plan"><span>Planejado<small>Ainda não comi: não soma até confirmar</small></span>
-      <span class="chave"><input type="checkbox" name="planejado" ${opcoes.planejado ?? futuro ? 'checked' : ''}><i></i></span></label>`, { foco: false });
+      <span class="chave"><input type="checkbox" name="planejado" ${opcoes.planejado ?? futuro ? 'checked' : ''}><i></i></span></label>`, {
+    id: ID_FOLHA_QUANTIDADE,
+    foco: false,
+    fechar: () => {
+      if (typeof window !== 'undefined') window.removeEventListener('pagehide', onHideQtd);
+      if (limparRascAoFechar) apagarRascunho(CHAVE_RASC_QTD);
+    },
+  });
 
   const $p = (s) => painel.querySelector(s);
   const campoAtivo = () => $p(modo === 'porcao' ? '[name=qtd]' : '[name=g]');
@@ -114,6 +132,21 @@ export async function folhaQuantidade(food, opcoes) {
     const p = porcaoSel(), qtd = lerNumero($p('[name=qtd]').value);
     return { g: p.g * qtd, porcao: { nome: p.nome, g: p.g, qtd } };
   };
+  gravarRascQtd = () => {
+    if (!painel.isConnected) return;
+    const q = ler();
+    salvarRascunho(CHAVE_RASC_QTD, {
+      food,
+      g: Number.isFinite(q.g) && q.g > 0 ? q.g : undefined,
+      porcao: q.porcao || null,
+      refId: $p('[name=ref]')?.value || refIni,
+      data,
+      titulo: opcoes.titulo || '',
+      botao: opcoes.botao || 'Adicionar',
+      planejado: !!$p('[name=planejado]')?.checked,
+    });
+  };
+  gravarRascQtd();
   const erroDe = ({ g }) => (isNaN(g) || g <= 0 ? 'Informe uma quantidade maior que zero.' : g > 5000 ? 'Quantidade acima de 5000 g.' : '');
   let confirmado = false;   // lançamento suspeito: 2º toque em "Lançar mesmo assim" confirma
   const atualizar = () => {
@@ -139,6 +172,7 @@ export async function folhaQuantidade(food, opcoes) {
       pv.innerHTML = plan ? 'Planejado: não muda o restante de hoje até você confirmar.'
         : `Depois disto: ${k >= 0 ? `faltam <b>${fmtKcal(k)} kcal</b>` : `<b>${fmtKcal(-k)} kcal acima</b> da meta`}${pr > 0 ? ` · ${fmtG(pr)} g de proteína` : ' · proteína batida'}`;
     }
+    gravarRascQtd();
   };
   /** Teclado numérico: dígitos, vírgula e apagar no campo ativo. */
   const tecla = (k) => {
@@ -189,6 +223,7 @@ export async function folhaQuantidade(food, opcoes) {
       location.hash = '#receita?id=' + encodeURIComponent(food.id);
       return;
     } else if ('editarPorcoes' in t.dataset) {
+      limparRascAoFechar = false;
       return editarPorcoes(food, porcoes, () => folhaQuantidade(food, opcoes));
     } else if ('apagar' in t.dataset) {
       fecharFolha(); return opcoes.aoApagar();
@@ -209,8 +244,9 @@ export async function folhaQuantidade(food, opcoes) {
       const refId = $p('[name=ref]').value;
       estado.config.ultimaQtd[food.id] = { g: q.g, porcao: q.porcao };
       salvarConfig();
+      limparRascAoFechar = true;
       fecharFolha();
-      return opcoes.aoConfirmar({ ...q, refId, planejado: $p('[name=planejado]').checked });
+      return opcoes.aoConfirmar?.({ ...q, refId, planejado: $p('[name=planejado]').checked });
     } else return;
     atualizar();
   });
@@ -253,3 +289,38 @@ function editarPorcoes(food, atuais, voltar) {
     }
   });
 }
+
+/** Reabridor após recarga: restaura a tela de quantidade com o rascunho local salvo no kv. */
+export async function reabrirQuantidade() {
+  const r = await lerRascunho(CHAVE_RASC_QTD);
+  if (!r?.food) return false;
+  const data = r.data || estado.dataAtual;
+  await folhaQuantidade(r.food, {
+    titulo: r.titulo || undefined,
+    botao: r.botao || 'Adicionar',
+    g: r.g,
+    porcao: r.porcao || null,
+    refId: r.refId || estado.refeicaoAlvo,
+    data,
+    planejado: r.planejado,
+    aoConfirmar: async ({ g, porcao, refId, planejado }) => {
+      const ref = estado.config.refeicoes.find((x) => x.id === refId) || estado.config.refeicoes[0];
+      if (!ref) return;
+      const item = criarItem(r.food, g, porcao);
+      if (planejado) item.planejado = true;
+      const antes = await lerDia(data);
+      const depois = adicionarItem(antes, ref.id, ref.nome, item);
+      await gravarDia(depois);
+      const sodioAl = verificarSodioAlto(antes, depois, { adicionados: [item] });
+      registrarRecente(r.food.id);
+      aviso(`${r.food.nome} (${fmtKcal(item.n.kcal)} kcal) → ${ref.nome}`, {
+        sub: mensagemAlertaSodio(sodioAl),
+        ms: sodioAl ? 5000 : 3000,
+        acao: async () => { await gravarDia(antes); aviso('Desfeito'); },
+      });
+    },
+  });
+  return true;
+}
+
+registrarReabridor(ID_FOLHA_QUANTIDADE, reabrirQuantidade);

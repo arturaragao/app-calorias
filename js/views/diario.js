@@ -7,7 +7,8 @@ import { totalAgua, AGUA_PADRAO, metaAguaAtual } from './reg-agua.js';
 import { aplicarLayout, botaoOrganizar } from '../layout.js';
 import { metaDoDia } from '../goals.js';
 import { totalDia, totalRefeicao, refeicoesDoDia, removerItem, alterarQuantidade, substituirItem,
-  criarItemRapido, adicionarItem, copiarPara, criarItem, lancarSalva, ETIQUETAS, ehTreino, diaTeveTreino, alvoProteinaRefeicao, linhaDoTempo, confirmarPlanejado } from '../diary.js';
+  criarItemRapido, adicionarItem, copiarPara, criarItem, lancarSalva, ETIQUETAS, ehTreino, diaTeveTreino, alvoProteinaRefeicao, linhaDoTempo, confirmarPlanejado,
+  verificarSodioAlto, mensagemAlertaSodio } from '../diary.js';
 import { avisoKcalMacros, registrarRecente } from '../custom.js';
 import { diasSemBackup } from '../backup.js';
 import { contagemDoDia } from '../photos.js';
@@ -15,6 +16,8 @@ import { topo, esc, ICONES, iconeRef, $, aviso, abrirFolha, fecharFolha, vibrar,
 import { situacaoDia } from '../progress.js';
 import { microsMaisDistantes } from '../micros.js';
 import { qualidadeDia } from '../nutricao.js';
+import { plantasDaSemana } from '../nutri-plus.js';
+import { carregarBase } from '../foods.js';
 import { estadoVazio } from '../vazio.js';
 import { chaveData, somarDias, fmtData, fmtKcal, fmtG, fmtNum, lerNumero, DIAS_SEMANA, DIAS_CURTOS, diaSemana, idadeEm } from '../utils.js';
 import { pendenteToque } from '../drive.js';
@@ -159,8 +162,17 @@ function paginasHeroi({ tot, restante, frac, C }, so1 = false) {
   const micros = microsMaisDistantes(Object.values(dia.refeicoes).flat(), p.sexo, idadePerfil(p) || 30, 3);
   const pag2 = `<div class="macros-grandes">${anelMacro('prot', 'Proteína', tot.prot, meta.prot, 112)}
       <div class="macros-dir">${anelMacro('carb', 'Carboidrato', tot.carb, meta.carb, 76)}${anelMacro('gord', 'Gordura', tot.gord, meta.gord, 76)}</div></div>`;
-  const q = qualidadeDia(tot, meta, Object.values(dia.refeicoes).flat().filter((i) => !i.planejado), { sexo: p.sexo, idade: idadePerfil(p) || 30 });
-  const pag3 = `${q ? `<div class="q-linha"><span>Qualidade do dia <span class="mudo">(heurística)</span></span><b class="q-${q.faixa.replace('ó', 'o').replace('é', 'e')}">${q.faixa} · ${q.nota}</b></div>` : ''}${barra('fibra', 'Fibra', tot.fibra, meta.fibra)}${barra('sodio', 'Sódio (limite)', tot.sodio_mg, meta.sodio, 'mg', fmtKcal)}
+  const foodById = baseCache?.porId || null;
+  const q = qualidadeDia(tot, meta, Object.values(dia.refeicoes).flat().filter((i) => !i.planejado), { sexo: p.sexo, idade: idadePerfil(p) || 30, foodById });
+  const pl = usado?.plantasSem || null;
+  const ultraTxt = q?.ultra?.pct != null ? `${fmtNum(q.ultra.pct)}%` : '—';
+  const ultraCls = q?.ultra?.pct != null ? (q.ultra.pct >= 20 ? ' alerta' : q.ultra.pct < 15 ? ' ok' : '') : '';
+  const plCls = pl ? (pl.plantasUnicas >= 30 ? ' ok' : '') : '';
+  const pag3 = `${q ? `<div class="q-linha"><span>Qualidade do dia <span class="mudo">(heurística)</span></span><b class="q-${q.faixa.replace('ó', 'o').replace('é', 'e')}">${q.faixa} · ${q.nota}</b></div>` : ''}
+    ${q || pl ? `<div class="q-extras num">
+      ${q ? `<span class="q-chip${ultraCls}">Ultraprocessados: <b>${ultraTxt}</b>${q.ultra?.pct != null ? ' kcal' : ''}</span>` : ''}
+      ${pl ? `<span class="q-chip${plCls}">Plantas na semana: <b>${pl.plantasUnicas} / 30</b></span>` : ''}
+    </div>` : ''}${barra('fibra', 'Fibra', tot.fibra, meta.fibra)}${barra('sodio', 'Sódio (limite)', tot.sodio_mg, meta.sodio, 'mg', fmtKcal)}
     ${micros.length ? `<p class="secao" style="margin:12px 0 6px">Mais longe da referência hoje${micros[0].temEstimativa ? ` <span class="micro-est-tag">${ic('sparkles', 'p')} inclui estimativas</span>` : ''}</p>
       ${micros.map((m) => barra(m.estimado ? 'micro est' : 'micro', m.nome, m.val, m.ref, m.un, (x) => fmtMicro(x))).join('')}
       ${micros[0].cobertura < 0.8 ? '<p class="mudo" style="margin:4px 0 0;font-size:var(--fs-12)">Parcial: há itens sem micronutrientes (adição rápida, rótulo).</p>' : ''}`
@@ -211,7 +223,7 @@ async function mudarDia(chave) {
 
 // v47: o que não aparece no 1º quadro (fotos, chips "Ontem/De sempre", pontos de aderência da semana, avisos de backup/dobras,
 // páginas 2 e 3 do resumo) é lido e desenhado depois da pintura; a última leitura do mesmo dia é reaproveitada para não piscar.
-let secundario = null, usado = null, gerDiario = 0;
+let secundario = null, usado = null, gerDiario = 0, baseCache = null;
 const aposPintar = (f) => requestAnimationFrame(() => setTimeout(f, 0));
 
 function htmlNotas(bk, dias, ehHoje) {
@@ -342,22 +354,36 @@ async function desenhar() {
 async function completarDiario(vivo, { ativos, peso, ehHoje, restMacros }) {
   if (!vivo()) return;
   const data = estado.dataAtual;
-  const [fotosLidas, dias, bk, ontem, recentes, sits] = await Promise.all([
+  const [fotosLidas, dias, bk, ontem, recentes, sits, baseLida] = await Promise.all([
     contagemDoDia(data).catch(() => ({})),
     estado.config.dobras?.lembrete !== false ? diasDesdeUltima().catch(() => null) : null,
     diasSemBackup().catch(() => ({ dias: 0 })),
     lerDia(somarDias(data, -1)),
     diariosRecentes(30).catch(() => []),
     situacoesSemana(somarDias(data, -diaSemana(data)), ativos, peso),
+    baseCache ? Promise.resolve(baseCache) : carregarBase().catch(() => null),
   ]);
+  if (baseLida && !baseCache) baseCache = baseLida;
   if (!vivo() || estado.dataAtual !== data) return;
   const refs = refeicoesDoDia(dia, estado.config.refeicoes);
   const novoChips = calcularChips(refs, ontem, recentes);
-  const novo = { data, ehHoje, sits, fotos: fotosLidas, chips: novoChips, notas: htmlNotas(bk, dias, ehHoje) };
+  const diariosSem = [dia, ...recentes.filter((d) => d.data !== data)];
+  const plantasSem = plantasDaSemana(diariosSem, data, baseCache?.porId || new Map());
+  const novo = { data, ehHoje, sits, fotos: fotosLidas, chips: novoChips, notas: htmlNotas(bk, dias, ehHoje), plantasSem };
   const antes = usado;
   secundario = novo; usado = novo; fotosCont = novo.fotos; chips = novo.chips;
   const mudou = (k) => JSON.stringify(antes[k]) !== JSON.stringify(novo[k]);
   const molde = (html) => { const t = document.createElement('template'); t.innerHTML = html; return t.content; };
+  if (mudou('plantasSem') || baseLida) {
+    const totNow = totalDia(dia);
+    const restNow = meta.kcal - totNow.kcal;
+    const fracNow = meta.kcal > 0 ? Math.min(totNow.kcal / meta.kcal, 1) : 0;
+    const p3 = tela.querySelector('.heroi-pag[data-pag="2"]');
+    if (p3) {
+      const pags = paginasHeroi({ tot: totNow, restante: restNow, frac: fracNow, C: 2 * Math.PI * 64 });
+      p3.innerHTML = pags[2];
+    }
+  }
   if (mudou('sits')) {
     const el = tela.querySelector('.semana');
     if (el) { const n = molde(faixaSemana(ativos, sits)).firstElementChild; n.hidden = el.hidden; el.replaceWith(n); }
@@ -624,10 +650,16 @@ async function clique(e) {
   if (e.target.closest('[data-chip-sempre]')) {
     const itens = chips[refId]?.sempre || [];
     const antes = dia;
-    await gravarDia(lancarSalva(dia, refId, nomeRef, { itens }));
+    const depois = lancarSalva(dia, refId, nomeRef, { itens });
+    await gravarDia(depois);
+    const sodioAl = verificarSodioAlto(antes, depois, { adicionados: itens });
     vibrar(10);
     await desenhar();
-    return aviso(`${itens.length} item(ns) → ${nomeRef}`, { acao: async () => { await gravarDia(antes); desenhar(); } });
+    return aviso(`${itens.length} item(ns) → ${nomeRef}`, {
+      sub: mensagemAlertaSodio(sodioAl),
+      ms: sodioAl ? 5000 : 3000,
+      acao: async () => { await gravarDia(antes); desenhar(); },
+    });
   }
   if (e.target.closest('[data-painel-ref]')) return painelRefeicao(dia, meta, refId, { aoMudar: desenhar });
   if (e.target.closest('[data-fotos]')) return folhaFotos(estado.dataAtual, refId, nomeRef, desenhar);
@@ -639,10 +671,16 @@ async function clique(e) {
   if (e.target.closest('[data-apagar]')) return apagar(refId, item.id);
   if (e.target.closest('[data-confirmar]')) {
     const antes = dia;
-    await gravarDia(confirmarPlanejado(dia, refId, item.id));
+    const depois = confirmarPlanejado(dia, refId, item.id);
+    await gravarDia(depois);
+    const sodioAl = verificarSodioAlto(antes, depois, { adicionados: [item] });
     vibrar(12);
     await desenhar();
-    return aviso(`${item.nome}: comido`, { acao: async () => { await gravarDia(antes); desenhar(); } });
+    return aviso(`${item.nome}: comido`, {
+      sub: mensagemAlertaSodio(sodioAl),
+      ms: sodioAl ? 5000 : 3000,
+      acao: async () => { await gravarDia(antes); desenhar(); },
+    });
   }
   if (e.target.closest('[data-editar]') && item.rapido) return folhaRapida(item, refId);
   if (e.target.closest('[data-editar]')) {
@@ -676,10 +714,16 @@ function lerCodigoPara(refId) {
         const antes = dia;
         const novo = criarItem(food, g, porcao);
         if (planejado) novo.planejado = true;
-        await gravarDia(adicionarItem(dia, r, ref.nome, novo));
+        const depois = adicionarItem(dia, r, ref.nome, novo);
+        await gravarDia(depois);
+        const sodioAl = verificarSodioAlto(antes, depois, { adicionados: [novo] });
         registrarRecente(food.id);
         await desenhar();
-        aviso(`${food.nome} → ${ref.nome}`, { acao: async () => { await gravarDia(antes); desenhar(); } });
+        aviso(`${food.nome} → ${ref.nome}`, {
+          sub: mensagemAlertaSodio(sodioAl),
+          ms: sodioAl ? 5000 : 3000,
+          acao: async () => { await gravarDia(antes); desenhar(); },
+        });
       },
     }),
   });

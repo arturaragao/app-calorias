@@ -346,8 +346,8 @@ function renderSaude() {
       </div>
       <div class="nt-kpi">
         <b>${fmtNum(a.plantasSemanaEst)} / 30</b>
-        <span>Plantas diferentes / sem</span>
-        <small class="${plOk ? '' : 'atencao'}">${plOk ? 'Ótima diversidade' : 'Variar mais vegetais'}</small>
+        <span>${periodoSaude <= 7 ? 'Plantas diferentes na semana' : 'Plantas / sem (estim.)'}</span>
+        <small class="${plOk ? '' : 'atencao'}">${plOk ? 'Ótima diversidade' : `Faltam ${Math.max(0, 30 - Math.round(a.plantasSemanaEst))} para a meta`}</small>
       </div>
       <div class="nt-kpi">
         <b>${a.protMediaRef != null ? `${fmtNum(a.protMediaRef)} g` : '—'}</b>

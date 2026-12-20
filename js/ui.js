@@ -294,7 +294,7 @@ function ligarGestosAviso(a) {
   a.addEventListener('pointercancel', finalizar);
 }
 
-export function aviso(msg, { acao, rotulo = 'Desfazer', ms = 3000 } = {}) {
+export function aviso(msg, { acao, rotulo = 'Desfazer', ms = 3000, sub = '' } = {}) {
   const a = $('#aviso');
   if (!a) return;
   ligarGestosAviso(a);
@@ -302,7 +302,7 @@ export function aviso(msg, { acao, rotulo = 'Desfazer', ms = 3000 } = {}) {
   clearTimeout(timerAviso); timerAviso = null;
   clearTimeout(timerAvisoSaida); timerAvisoSaida = null;
   resetarEstiloAviso(a);
-  a.innerHTML = `<span class="aviso-msg">${esc(msg)}</span>${acao ? `<button type="button" class="aviso-acao">${esc(rotulo)}</button>` : ''}<button type="button" class="aviso-fechar" data-aviso-fechar aria-label="Fechar aviso">${ICONES.fechar}</button>`;
+  a.innerHTML = `<span class="aviso-msg">${esc(msg)}${sub ? `<small class="aviso-sub">${esc(sub)}</small>` : ''}</span>${acao ? `<button type="button" class="aviso-acao">${esc(rotulo)}</button>` : ''}<button type="button" class="aviso-fechar" data-aviso-fechar aria-label="Fechar aviso">${ICONES.fechar}</button>`;
   a.hidden = false;
   if (acao) a.querySelector('.aviso-acao').onclick = () => { esconderAvisoAgora(a); acao(); };
   a.querySelector('[data-aviso-fechar]').onclick = () => dispensarAvisoComSaida(a, 0);

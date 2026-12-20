@@ -54,6 +54,8 @@ export function criarItem(food, gramas, porcao = null) {
       ...Object.fromEntries(NUTRIENTES.map((k) => [k, food[k] ?? null])),
       ...(food.mic ? { mic: food.mic } : {}),
       ...(food.microsEstimados && Object.keys(food.microsEstimados).length ? { micEstimado: food.microsEstimados } : {}),
+      ...(food.nova != null ? { nova: food.nova } : {}),
+      ...(food.grupo ? { grupo: food.grupo } : {}),
     },
   };
 }
@@ -367,4 +369,37 @@ export function aplicarLoteNoDia(dia, refId, refNome, itens) {
   (d.refeicoes[refId] ||= []).push(...itens);
   d.nomes[refId] = refNome;
   return d;
+}
+
+// ---------- Aviso discreto de sódio alto (OMS: < 2.000 mg/dia) ----------
+
+export const LIMITE_SODIO_MG = 2000;
+
+/**
+ * Detecta quando o lançamento faz o total de sódio do dia cruzar de <= limite para > limite.
+ * Devolve { passou: true, antes, total, limite, responsavel, sodioItem } ou null.
+ */
+export function verificarSodioAlto(diaAntes, diaDepois, { limite = LIMITE_SODIO_MG, adicionados = [] } = {}) {
+  const antes = diaAntes ? totalDia(diaAntes).sodio_mg : 0;
+  const depois = diaDepois ? totalDia(diaDepois).sodio_mg : 0;
+  if (!(depois > limite) || antes > limite) return null;
+  const candidatos = (Array.isArray(adicionados) ? adicionados : [adicionados]).filter((it) => it && !it.planejado);
+  candidatos.sort((a, b) => (b.n?.sodio_mg || 0) - (a.n?.sodio_mg || 0));
+  const top = candidatos[0] || null;
+  return {
+    passou: true,
+    antes,
+    total: depois,
+    limite,
+    responsavel: top ? String(top.nome || '').split(',')[0].trim() : '',
+    sodioItem: top ? (top.n?.sodio_mg || 0) : 0,
+  };
+}
+
+/** Formata o texto curto e discreto do aviso de sódio. */
+export function mensagemAlertaSodio(alerta) {
+  if (!alerta?.passou) return '';
+  const fmt = (v) => Math.round(v).toLocaleString('pt-BR');
+  const base = `Sódio passou de ${fmt(alerta.limite)} mg (${fmt(alerta.total)} mg)`;
+  return alerta.responsavel ? `${base} — ${alerta.responsavel}` : base;
 }

@@ -65,7 +65,7 @@ export async function detalheDia(dia, meta, { rotulo, alvoProt }) {
   const km = kcalMacros(tot), kmTot = km.reduce((s, x) => s + x.v, 0);
   const metaKm = MACROS.map((m) => (meta[m.k] || 0) * m.kcalG), metaKmTot = metaKm.reduce((s, v) => s + v, 0);
   const perf = estado.perfil || {};
-  const q = qualidadeDia(tot, meta, Object.values(dia.refeicoes).flat().filter((i) => !i.planejado), { sexo: perf.sexo, idade: idadePerfil(perf) || 30 });
+  const q = qualidadeDia(tot, meta, Object.values(dia.refeicoes).flat().filter((i) => !i.planejado), { sexo: perf.sexo, idade: idadePerfil(perf) || 30, foodById: base?.porId || null });
 
   const corpo = () => `
     <div class="det-eq num">
@@ -75,7 +75,7 @@ export async function detalheDia(dia, meta, { rotulo, alvoProt }) {
     </div>
     ${q ? `<div class="qualidade q-${q.faixa.replace('ó', 'o').replace('é', 'e')}"><div><span class="mudo">Qualidade do dia</span><b>${q.faixa}</b></div>
       <span class="num q-nota">${q.nota}</span>
-      <p class="mudo">${q.partes.map((x) => `${x.nome} ${x.pct}%`).join(' · ')}. Heurística do app (proteína, fibra, sódio${q.comMicros ? ' e micronutrientes' : ''} × metas), não é julgamento.</p></div>` : ''}
+      <p class="mudo">${q.partes.map((x) => `${x.nome} ${x.pct}%`).join(' · ')}${q.ultra?.pct != null ? ` · Ultraprocessados ${fmtNum(q.ultra.pct)}% das kcal` : ''}. Heurística do app (proteína, fibra, sódio${q.comMicros ? ' e micronutrientes' : ''} × metas), não é julgamento.</p></div>` : ''}
     <div class="det-topo">
       ${rosca(km, { centro: `<b class="num">${fmtNum(pct(tot.kcal, meta.kcal) ?? 0)}%</b><span>da meta</span>` })}
       <ul class="det-leg">${MACROS.map((m, i) => `<li><i style="background:${m.cor}"></i><span>${m.nome}</span>

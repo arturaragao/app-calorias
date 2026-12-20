@@ -17,7 +17,8 @@ import { catalogo, registrarRecente, salvarReceita, salvarAlimento, avisoKcalMac
 import { correspondencias } from '../foods.js';
 import { MICROS } from '../micros.js';
 import { folhaAlimento } from './alimento-form.js';
-import { abrirFolha, fecharFolha, aviso, confirmar, esc, $, $$, ICONES, vibrar } from '../ui.js';
+import { abrirFolha, fecharFolha, aviso, confirmar, esc, $, $$, ICONES, vibrar, registrarReabridor } from '../ui.js';
+import { marcarFolhaAberta, limparFolhaAberta } from '../rascunhos.js';
 import { fmtKcal, fmtMacro, fmtNum, lerNumero, normalizar, uid } from '../utils.js';
 import { suportaVoz, ditar } from '../voz.js';
 
@@ -311,6 +312,8 @@ function extrairCamposResultado(res, codigo = '') {
   };
 }
 
+export const ID_FOLHA_ROTULO = 'folha-rotulo';
+
 /** Rótulo com até 3 fotos (tabela principal + frente e ingredientes opcionais), rascunho em kv e revisão NOVA/alertas. */
 export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', continuar = false } = {}) {
   if (!(await motorIA({ comImagem: true }))) return folhaChave(() => folhaRotulo({ aoSalvar, arquivo, codigo, continuar }));
@@ -342,11 +345,19 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
   window.addEventListener('pagehide', onHide);
 
   const p = abrirFolha('Ler rótulo', '', {
+    id: ID_FOLHA_ROTULO,
     foco: false,
     fechar: () => {
       window.removeEventListener('pagehide', onHide);
+      limparFolhaAberta();
       if (timerSave) persistirAgora();
     },
+  });
+  // Como corpoHtml inicia vazio, marca explicitamente para reabrir após recarga
+  marcarFolhaAberta({
+    id: ID_FOLHA_ROTULO,
+    rota: typeof location !== 'undefined' ? (location.hash || location.pathname) : '#adicionar',
+    titulo: 'Ler rótulo',
   });
 
   const nFotos = () => Object.values(rascunho.fotos).filter(Boolean).length;
@@ -703,6 +714,8 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
   desenhar();
   if (arquivo) await processarArquivoSlot('tabela', arquivo);
 }
+
+registrarReabridor(ID_FOLHA_ROTULO, () => folhaRotulo({ continuar: true }));
 
 function folhaChave(depois) {
   const p = abrirFolha('Chave do Gemini', `<form id="fk" novalidate>
