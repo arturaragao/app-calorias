@@ -84,3 +84,9 @@ export function uid() {
 export function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+
+/** Checagem central para conteúdo exclusivo do sexo feminino (ciclo menstrual, gestação etc.). */
+export function ehFeminino(perfilOuSexo) {
+  const s = typeof perfilOuSexo === 'string' ? perfilOuSexo : perfilOuSexo?.sexo;
+  return String(s || '').trim().toUpperCase() === 'F';
+}

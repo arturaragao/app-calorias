@@ -72,17 +72,30 @@ export async function autenticarWorker({ accessToken, idToken }) {
   return j;
 }
 
-export async function renovarDrivePeloWorker() {
+export async function renovarDrivePeloWorkerDetalhado() {
   const url = lerWorkerUrl();
   const ses = lerSessaoWorker();
-  if (!url || !ses) return null;
-  const r = await fetch(`${url}/drive/token`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${ses.token}` },
-  });
-  if (!r.ok) return null;
+  if (!url) return { ok: false, status: 0, erro: 'Servidor de backup não configurado.' };
+  if (!ses) return { ok: false, status: 0, erro: 'Sessão do servidor não está ativa neste aparelho.' };
+  let r;
+  try {
+    r = await fetch(`${url}/drive/token`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${ses.token}` },
+    });
+  } catch (e) {
+    return { ok: false, status: 0, erro: e?.message || 'Sem conexão com o servidor.' };
+  }
   const j = await r.json().catch(() => ({}));
-  return j?.access_token ? { t: j.access_token, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000 } : null;
+  if (!r.ok || !j?.access_token) {
+    return { ok: false, status: r.status, erro: j?.erro || `Falha ao renovar acesso ao Drive (HTTP ${r.status}).` };
+  }
+  return { ok: true, token: { t: j.access_token, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000 } };
+}
+
+export async function renovarDrivePeloWorker() {
+  const res = await renovarDrivePeloWorkerDetalhado();
+  return res.ok ? res.token : null;
 }
 
 export async function chamarGeminiPeloWorker(modelo, payload, { timeoutMs = 28000 } = {}) {

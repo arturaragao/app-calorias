@@ -14,7 +14,7 @@ import { idadePerfil } from './onboarding.js';
 import { tabelaMicros } from './micros-ui.js';
 import { carregarBase } from '../foods.js';
 import { esc } from '../ui.js';
-import { chaveData, fmtData, fmtKcal, fmtMacro, fmtMg, fmtNum, somarDias } from '../utils.js';
+import { chaveData, fmtData, fmtKcal, fmtMacro, fmtMg, fmtNum, somarDias, ehFeminino } from '../utils.js';
 
 const f1 = (v) => (v == null ? '—' : fmtNum(Math.round(v * 10) / 10));
 const f2 = (v) => fmtNum(Math.round(v * 100) / 100);
@@ -30,13 +30,15 @@ export async function gerarRelatorioPDF(n) {
   const comItens = brutos.filter((d) => Object.values(d.refeicoes).some((l) => l.length));
   const dias = comItens.map((d) => ({ data: d.data, tot: totalDia(d), meta: metaDoDia(estado.metas, d.data, pesoEm(d.data), { treino: ehTreino(d) }), tags: d.tags || [], prontidao: d.prontidao || null }))
     .sort((a, b) => (a.data < b.data ? -1 : 1));
-  const retencaoDatas = brutos.filter((d) => d?.prontidao?.ciclo === 'menstrual' || d?.prontidao?.ciclo === 'lutea').map((d) => d.data);
+  const retencaoDatas = ehFeminino(p)
+    ? brutos.filter((d) => d?.prontidao?.ciclo === 'menstrual' || d?.prontidao?.ciclo === 'lutea').map((d) => d.data)
+    : [];
   const plantaoDatas = brutos.filter((d) => d?.prontidao?.plantao || d?.tags?.includes('plantao')).map((d) => d.data);
   const ini = n ? somarDias(hoje, -(n - 1)) : (dias[0]?.data || pesos[0]?.data || hoje);
   const dP = P.noPeriodo(dias, n, hoje), pP = P.noPeriodo(pesos, n, hoje);
   const brP = comItens.filter((d) => d.data >= ini && d.data <= hoje);
   const tend = P.tendenciaPeso(pesos), tP = P.noPeriodo(tend, n, hoje);
-  const ritmo = P.ritmoSemanal(tend, hoje), gasto = P.tdeeAdaptativo(dias, tend, hoje, 28, { retencaoDatas, plantaoDatas });
+  const ritmo = P.ritmoSemanal(tend, hoje), gasto = P.tdeeAdaptativo(dias, tend, hoje, 28, { retencaoDatas, plantaoDatas, sexo: p?.sexo });
   const mm = P.mediasMacros(dP), ad = P.aderencia(dP);
   const mc = metaCalorica({ ...p, idade: idadePerfil(p) });
   const metaHoje = metaDoDia(estado.metas, hoje, pesoEm(hoje));

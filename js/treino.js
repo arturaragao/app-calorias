@@ -205,8 +205,30 @@ export function contarSeriesPorGrupo(sessoesOuSessao, catalogo = EXERCICIOS, { i
   return totais;
 }
 
+export const MIN_EXERCICIOS_SUGESTAO = 5;
+export const MAX_EXERCICIOS_SUGESTAO = 6;
+export const MIN_SERIES_SUGESTAO = 15;
+export const MAX_SERIES_SUGESTAO = 18;
+export const MIN_MINUTOS_SERIE = 3; // execução + descanso (180 s por série)
+
+/** Estima total de exercícios, total de séries e duração (min) de um treino. */
+export function estimarDuracaoTreino(exercicios = [], minPorSerie = MIN_MINUTOS_SERIE) {
+  const lista = Array.isArray(exercicios) ? exercicios : [];
+  let totalSeries = 0;
+  for (const ex of lista) {
+    if (Array.isArray(ex?.series)) totalSeries += ex.series.length;
+    else totalSeries += Math.max(0, Number(ex?.series) || 0);
+  }
+  const passo = Math.max(1, Number(minPorSerie) || MIN_MINUTOS_SERIE);
+  return {
+    totalExercicios: lista.length,
+    totalSeries,
+    duracaoMin: Math.round(totalSeries * passo),
+  };
+}
+
 /**
- * Calcula fadiga/recuperação e volume semanal (7d e 14d) por sub-região anatômica.
+ * Calcula fadiga/recuperação e volume (7d, 14d e 28d) por sub-região anatômica.
  * Decaimento exponencial: cada estímulo perde metade da fadiga a cada `meiaVidaH` horas.
  */
 export function calcularFadigaSubmusculos(sessoes = [], agoraMs = Date.now(), catalogo = EXERCICIOS) {
@@ -222,17 +244,21 @@ export function calcularFadigaSubmusculos(sessoes = [], agoraMs = Date.now(), ca
       status: 'fresco',
       series7d: 0,
       series14d: 0,
+      series28d: 0,
+      mediaSemanal28d: 0,
       ultimoEstimuloMs: null,
       ultimosExercicios: [],
     };
   }
+  const limite28 = agoraMs - 28 * DIA_MS;
   const limite14 = agoraMs - 14 * DIA_MS;
   const limite7 = agoraMs - 7 * DIA_MS;
 
   for (const ses of ordenarSessoes(sessoes)) {
     const tMs = ses.fimMs || ses.inicioMs || 0;
-    if (!tMs || tMs < limite14 || tMs > agoraMs + HORA_MS) continue;
+    if (!tMs || tMs < limite28 || tMs > agoraMs + HORA_MS) continue;
     const horas = Math.max(0, (agoraMs - tMs) / HORA_MS);
+    const dentro14 = tMs >= limite14;
     const dentro7 = tMs >= limite7;
 
     for (const item of ses.exercicios || []) {
@@ -246,11 +272,14 @@ export function calcularFadigaSubmusculos(sessoes = [], agoraMs = Date.now(), ca
         const alvo = estado[subId];
         if (!alvo) continue;
         const eq = efetivas * peso;
-        alvo.series14d += eq;
+        alvo.series28d += eq;
+        if (dentro14) alvo.series14d += eq;
         if (dentro7) alvo.series7d += eq;
-        // Decaimento exponencial: 4 séries efetivas primárias ≈ 60–75% fadiga aguda imediata
-        const dec = Math.exp((-LN2 * horas) / alvo.meiaVidaH);
-        alvo.cargaFadiga += eq * dec;
+        // Decaimento exponencial (últimos 14 dias; após 14d o resíduo é < 4%)
+        if (dentro14) {
+          const dec = Math.exp((-LN2 * horas) / alvo.meiaVidaH);
+          alvo.cargaFadiga += eq * dec;
+        }
         if (!alvo.ultimoEstimuloMs || tMs > alvo.ultimoEstimuloMs) alvo.ultimoEstimuloMs = tMs;
         if (alvo.ultimosExercicios.length < 3 && !alvo.ultimosExercicios.includes(def.nome)) {
           alvo.ultimosExercicios.push(def.nome);
@@ -276,6 +305,8 @@ export function calcularFadigaSubmusculos(sessoes = [], agoraMs = Date.now(), ca
     alvo.horasAteRecuperar = Math.max(0, horasRest);
     alvo.series7d = Math.round(alvo.series7d * 10) / 10;
     alvo.series14d = Math.round(alvo.series14d * 10) / 10;
+    alvo.series28d = Math.round(alvo.series28d * 10) / 10;
+    alvo.mediaSemanal28d = Math.round((alvo.series28d / 4) * 10) / 10;
     alvo.status = recuperacao >= 85 ? 'fresco' : recuperacao >= 55 ? 'recuperando' : 'fadigado';
     alvo.negligenciado = alvo.series7d < alvo.mev;
   }
@@ -309,74 +340,169 @@ export function detectarNegligenciados(estadoFadiga, equipamentosUsuario, catalo
 }
 
 /**
- * Monta uma sessão inteligente priorizando sub-regiões frescas e negligenciadas,
- * compatível com os equipamentos e limites da modalidade atual.
+ * Monta uma sessão inteligente de 5 a 6 exercícios (15 a 18 séries, ~45–55 min a ~3 min/série),
+ * avaliando os últimos dias e as últimas 2–4 semanas: prioridades do usuário, volume abaixo do
+ * mínimo e recuperação entram primeiro; grupos fadigados ficam fora (ou no máx. 1 leve se faltar opção).
+ * Respeita equipamentos disponíveis e o que a rotina do usuário já tem.
  */
 export function gerarSugestaoTreino(sessoes = [], equipamentosUsuario, catalogo = EXERCICIOS, opcoes = {}) {
   const foco = opcoes.foco || 'auto';
   const prioSet = new Set(opcoes.prioridades || []);
   const equipOpts = { qtdHalteres: opcoes.qtdHalteres, maxHalterKg: opcoes.maxHalterKg };
-  const qtd = Math.max(3, Math.min(8, Number(opcoes.qtdExercicios) || 5));
-  const fadiga = calcularFadigaSubmusculos(sessoes, opcoes.agoraMs || Date.now(), catalogo);
+  const cicloS = Math.max(60, Number(opcoes.cicloPadraoS) || MIN_MINUTOS_SERIE * 60);
+  const duracaoAlvoMin = Math.max(45, Math.min(55, Number(opcoes.duracaoAlvoMin) || 50));
+  const fadiga = opcoes.estadoFadiga || calcularFadigaSubmusculos(sessoes, opcoes.agoraMs || Date.now(), catalogo);
   const compativeis = catalogo.filter((e) => compativelComEquipamentos(e, equipamentosUsuario, equipOpts));
+  if (!compativeis.length) return [];
 
-  // pontua cada exercício: + recuperação média ponderada, + bônus se ataca sub-região negligenciada, - se ataca algo muito fadigado
-  const pontuados = compativeis
-    .filter((e) => foco === 'auto' || e.categoria === foco || (foco === 'sub' && opcoes.subId && (e.submusculos?.[opcoes.subId] || 0) >= 0.5))
-    .map((e) => {
-      let score = 0, pesoTotal = 0, penalidade = 0;
-      for (const [subId, peso] of Object.entries(e.submusculos || {})) {
-        const s = fadiga[subId];
-        if (!s) continue;
-        pesoTotal += peso;
-        score += (s.recuperacao / 100) * peso * 2;
-        if (s.series7d < s.mev) score += ((s.mev - s.series7d) / s.mev) * peso * 3;
-        if (prioSet.has(subId)) score += peso * 2.5;
-        if (s.status === 'fadigado') penalidade += peso * 2.2;
-        if (opcoes.subId && subId === opcoes.subId) score += peso * 5;
+  const idsRotinaPref = new Set((opcoes.rotinaPreferida?.exercicios || []).map((it) => it?.id).filter(Boolean));
+  const idsRotinas = new Set();
+  for (const r of (opcoes.rotinas || [])) {
+    for (const it of (r?.exercicios || [])) if (it?.id) idsRotinas.add(it.id);
+  }
+
+  // Avalia cada exercício compatível combinando últimos dias + últimas 2–4 semanas + prioridades + rotina
+  const avaliados = compativeis.map((e) => {
+    const subs = Object.entries(e.submusculos || {});
+    let primarios = subs.filter(([, p]) => p >= 0.75).map(([id]) => id);
+    if (!primarios.length && subs.length) {
+      const top = [...subs].sort((a, b) => b[1] - a[1])[0];
+      primarios = [top[0]];
+    }
+    const primarioFadigado = primarios.some((id) => fadiga[id]?.status === 'fadigado');
+    const recPrimaria = primarios.length
+      ? primarios.reduce((acc, id) => acc + (fadiga[id]?.recuperacao ?? 100), 0) / primarios.length
+      : 100;
+
+    let score = 0, pesoTotal = 0, penalidade = 0, temPrioridade = false;
+    for (const [subId, peso] of subs) {
+      const s = fadiga[subId];
+      if (!s) continue;
+      pesoTotal += peso;
+      score += (s.recuperacao / 100) * peso * 2.0;
+      if (s.mev > 0 && s.series7d < s.mev) {
+        score += ((s.mev - s.series7d) / s.mev) * peso * 3.0;
       }
-      const bonus = e.composto ? 0.4 : 0;
-      const norm = pesoTotal > 0 ? (score - penalidade) / Math.sqrt(pesoTotal) + bonus : bonus;
-      return { ex: e, score: norm };
-    })
-    .sort((a, b) => b.score - a.score);
+      const med14 = (s.series14d || 0) / 2;
+      const med28 = s.mediaSemanal28d ?? ((s.series28d || 0) / 4);
+      if (s.mev > 0 && med28 < s.mev) score += ((s.mev - med28) / s.mev) * peso * 2.0;
+      if (s.mev > 0 && med14 < s.mev) score += ((s.mev - med14) / s.mev) * peso * 1.2;
+      if (prioSet.has(subId)) {
+        score += peso * 3.5;
+        if (peso >= 0.5) temPrioridade = true;
+      }
+      if (s.status === 'fadigado') penalidade += peso * (primarios.includes(subId) ? 5.0 : 2.6);
+      if (opcoes.subId && subId === opcoes.subId) score += peso * 5.0;
+    }
+
+    const bonusComposto = e.composto ? 0.35 : 0;
+    const bonusRotina = !primarioFadigado
+      ? (idsRotinaPref.has(e.id) ? 1.6 : idsRotinas.has(e.id) ? 0.5 : 0)
+      : 0;
+    const noFoco = foco === 'auto'
+      || e.categoria === foco
+      || (foco === 'sub' && opcoes.subId && (e.submusculos?.[opcoes.subId] || 0) >= 0.5);
+    const norm = pesoTotal > 0 ? (score - penalidade) / Math.sqrt(pesoTotal) + bonusComposto + bonusRotina : bonusComposto + bonusRotina;
+    return { ex: e, score: norm, primarios, primarioFadigado, recPrimaria, temPrioridade, noFoco };
+  });
+
+  const ordScore = (a, b) => (b.score - a.score) || (b.recPrimaria - a.recPrimaria);
+  const frescosFoco = avaliados.filter((a) => !a.primarioFadigado && a.noFoco).sort(ordScore);
+  const frescosGerais = avaliados.filter((a) => !a.primarioFadigado && !a.noFoco).sort(ordScore);
+  const fadigadosLeves = avaliados
+    .filter((a) => a.primarioFadigado)
+    .sort((a, b) => (b.recPrimaria - a.recPrimaria) || (b.score - a.score));
+
+  let qtdAlvo;
+  if (opcoes.qtdExercicios != null) {
+    qtdAlvo = Math.max(MIN_EXERCICIOS_SUGESTAO, Math.min(MAX_EXERCICIOS_SUGESTAO, Number(opcoes.qtdExercicios) || MIN_EXERCICIOS_SUGESTAO));
+  } else {
+    const bonsDisponiveis = frescosFoco.length + (foco === 'auto' ? 0 : frescosGerais.length);
+    const temMuitasPrios = prioSet.size >= 3 || idsRotinaPref.size >= 6 || duracaoAlvoMin >= 52;
+    qtdAlvo = bonsDisponiveis >= MAX_EXERCICIOS_SUGESTAO && temMuitasPrios ? MAX_EXERCICIOS_SUGESTAO : MIN_EXERCICIOS_SUGESTAO;
+  }
+  const qtd = Math.min(qtdAlvo, compativeis.length);
 
   const escolhidos = [];
-  const pulados = [];
+  const escolhidosIds = new Set();
   const subCobertos = new Set();
-  for (const item of pontuados) {
-    if (escolhidos.length >= qtd) break;
-    // evita repetir 3 exercícios quase idênticos
-    const primarios = Object.entries(item.ex.submusculos || {}).filter(([, p]) => p >= 0.8).map(([id]) => id);
-    const jaTemTodos = primarios.length > 0 && primarios.every((id) => subCobertos.has(id));
-    if (jaTemTodos && pontuados.length > qtd * 2 && escolhidos.length < qtd - 1) {
-      pulados.push(item.ex);
-      continue;
+  const adicionarDaLista = (lista, { permitirRepetir = false, limite = qtd, leve = false } = {}) => {
+    const pulados = [];
+    for (const item of lista) {
+      if (escolhidos.length >= limite) break;
+      if (escolhidosIds.has(item.ex.id)) continue;
+      const jaTemTodos = item.primarios.length > 0 && item.primarios.every((id) => subCobertos.has(id));
+      if (!permitirRepetir && jaTemTodos && !item.temPrioridade && lista.length > qtd && escolhidos.length < qtd - 1) {
+        pulados.push(item);
+        continue;
+      }
+      escolhidos.push({ ...item, ehLeve: leve });
+      escolhidosIds.add(item.ex.id);
+      for (const id of item.primarios) subCobertos.add(id);
     }
-    escolhidos.push(item.ex);
-    for (const id of primarios) subCobertos.add(id);
-  }
-  // segunda passada: garante `qtd` quando o filtro de diversidade pulou candidatos demais
-  for (const ex of pulados) {
-    if (escolhidos.length >= qtd) break;
-    escolhidos.push(ex);
+    if (!permitirRepetir) {
+      for (const item of pulados) {
+        if (escolhidos.length >= limite) break;
+        if (escolhidosIds.has(item.ex.id)) continue;
+        escolhidos.push({ ...item, ehLeve: leve });
+        escolhidosIds.add(item.ex.id);
+      }
+    }
+  };
+
+  // 1) Sempre prioriza não-fadigados no foco
+  adicionarDaLista(frescosFoco);
+  // 2) Se não bastar, completa com não-fadigados de outros grupos (mantém fadigados de fora!)
+  if (escolhidos.length < qtd) adicionarDaLista(frescosGerais);
+  // 3) Somente se faltar opção fresca no catálogo inteiro, inclui no máximo 1 exercício leve de grupo fadigado
+  if (escolhidos.length < qtd && fadigadosLeves.length) {
+    adicionarDaLista(fadigadosLeves.slice(0, 1), { permitirRepetir: true, limite: Math.min(qtd, escolhidos.length + 1), leve: true });
   }
 
-  return escolhidos.map((ex) => {
+  // Distribuição de séries: média ~3 por exercício, total 15–18 (45–55 min a ~3 min/série)
+  const contagens = escolhidos.map((it) => (it.ehLeve ? 2 : 3));
+  const soma = () => contagens.reduce((s, n) => s + n, 0);
+  if (escolhidos.length >= MIN_EXERCICIOS_SUGESTAO) {
+    const alvoSeries = Math.max(
+      MIN_SERIES_SUGESTAO,
+      Math.min(MAX_SERIES_SUGESTAO, Math.round(duracaoAlvoMin / MIN_MINUTOS_SERIE)),
+    );
+    const ordemBump = escolhidos
+      .map((it, idx) => ({ idx, ehLeve: it.ehLeve, peso: (it.temPrioridade ? 2 : 0) + (it.ex.composto ? 1 : 0) + (it.score * 0.1) }))
+      .filter((x) => !x.ehLeve)
+      .sort((a, b) => b.peso - a.peso);
+    let i = 0;
+    while (soma() < Math.max(MIN_SERIES_SUGESTAO, alvoSeries) && ordemBump.length && i < ordemBump.length * 2) {
+      const idx = ordemBump[i % ordemBump.length].idx;
+      if (contagens[idx] < 4) contagens[idx] += 1;
+      i += 1;
+      if (soma() >= MAX_SERIES_SUGESTAO) break;
+    }
+    while (soma() > MAX_SERIES_SUGESTAO) {
+      const decIdx = [...ordemBump].reverse().find((x) => contagens[x.idx] > 2)?.idx;
+      if (decIdx == null) break;
+      contagens[decIdx] -= 1;
+    }
+  }
+
+  return escolhidos.map(({ ex, ehLeve }, idxEx) => {
     const sug = sugerirProximaCarga(ex.id, sessoes, ex.faixaReps, { equipamentos: ex.equipamentos || [], maxHalterKg: opcoes.maxHalterKg });
-    const numSeries = ex.composto ? 4 : 3;
+    const numSeries = contagens[idxEx];
     const limKg = Number(opcoes.maxHalterKg) > 0 && (ex.equipamentos || []).includes('halteres') ? Number(opcoes.maxHalterKg) : null;
-    const kgIni = limKg ? Math.min(sug?.kg ?? 0, limKg) : (sug?.kg ?? 0);
+    const baseKg = sug?.kg ?? 0;
+    const kgAjustado = ehLeve ? Math.round((baseKg * 0.8) * 2) / 2 : baseKg;
+    const kgIni = limKg ? Math.min(kgAjustado, limKg) : kgAjustado;
     return {
       id: ex.id,
       nome: ex.nome,
       faixaReps: ex.faixaReps,
-      descansoS: ex.descansoS || (ex.composto ? 90 : 60),
+      descansoS: cicloS,
+      ...(ehLeve ? { leve: true } : {}),
       series: Array.from({ length: numSeries }, (_, idx) => ({
         tipo: 'trabalho',
         kg: kgIni,
         reps: sug?.reps ?? ex.faixaReps[0],
-        rir: idx === numSeries - 1 ? 1 : 2,
+        rir: ehLeve ? 3 : (idx === numSeries - 1 ? 1 : 2),
         feita: false,
       })),
     };

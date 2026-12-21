@@ -6,7 +6,7 @@ import { estado, salvarMetas } from '../state.js';
 import { metaCalorica, registrarHistorico } from '../goals.js';
 import { calcularCheckin, checkinDisponivel, aplicarDeltaMetas, registrarCheckin, mediaMetas } from '../checkin.js';
 import { abrirFolha, fecharFolha, aviso, esc, ic, campoPasso, ligarPassos, valorDe, vibrar } from '../ui.js';
-import { chaveData, fmtKcal, fmtData, fmtNum, DIAS_SEMANA } from '../utils.js';
+import { chaveData, fmtKcal, fmtData, fmtNum, DIAS_SEMANA, ehFeminino } from '../utils.js';
 import { idadePerfil } from './onboarding.js';
 import { dadosHistorico, invalidarHistorico } from './dados.js';
 
@@ -118,7 +118,9 @@ export function abrirRitualCheckin(c, aoMudar) {
       <p class="mudo" style="margin:8px 0 12px">${c.pausado
         ? `Ajuste pausado por lacuna de registros recentes — retoma automaticamente após mais ${c.diasParaRetomar || 1} dia(s) válido(s). Mantenha ${fmtKcal(c.metaAtual)} kcal por enquanto.`
         : c.oscilacaoHidrica
-          ? `Oscilação hídrica esperada (${c.motivoOscilacao === 'ciclo' ? 'fase do ciclo' : c.motivoOscilacao === 'plantao' ? 'pós-plantão' : 'pós-plantão e fase do ciclo'}) — mantenha ${fmtKcal(c.metaAtual)} kcal esta semana.`
+          ? `Oscilação hídrica esperada (${ehFeminino(estado.perfil)
+            ? (c.motivoOscilacao === 'ciclo' ? 'fase do ciclo' : c.motivoOscilacao === 'plantao' ? 'pós-plantão' : 'pós-plantão e fase do ciclo')
+            : 'pós-plantão'}) — mantenha ${fmtKcal(c.metaAtual)} kcal esta semana.`
           : alinhada
             ? 'Sua meta atual já está bem alinhada ao seu gasto estimado.'
             : `Para manter seu ritmo planejado, a meta passa para ${fmtKcal(c.metaSugerida)} kcal a partir de hoje.${c.piso ? ' Limitada ao piso de segurança.' : ''}`}</p>

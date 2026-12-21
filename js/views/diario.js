@@ -23,8 +23,8 @@ import { qualidadeDia } from '../nutricao.js';
 import { plantasDaSemana } from '../nutri-plus.js';
 import { carregarBase } from '../foods.js';
 import { estadoVazio } from '../vazio.js';
-import { chaveData, somarDias, fmtData, fmtKcal, fmtG, fmtNum, lerNumero, DIAS_SEMANA, DIAS_CURTOS, diaSemana, idadeEm } from '../utils.js';
-import { pendenteToque } from '../drive.js';
+import { chaveData, somarDias, fmtData, fmtKcal, fmtG, fmtNum, lerNumero, DIAS_SEMANA, DIAS_CURTOS, diaSemana, idadeEm, ehFeminino } from '../utils.js';
+import { estadoDrive, infoAvisoBackup } from '../drive.js';
 import { folhaOQueComer, diariosRecentes, contextoSuspeito, primeiraSugestao, lancarCombo, refeicaoPeloHorario } from './sugestao.js';
 import { refeicaoDeSempre, avaliarSuspeito } from '../inteligencia.js';
 import { htmlFaixaProjeto, folhaProjeto } from './projeto-ui.js';
@@ -327,6 +327,7 @@ async function desenhar() {
   novos = idsAntes?.data === estado.dataAtual ? new Set([...idsAgora].filter((id) => !idsAntes.ids.has(id))) : new Set();
   idsAntes = { data: estado.dataAtual, ids: idsAgora };
   const ctxHeroi = { tot, restante, frac, C };
+  const avBackup = ehHoje ? infoAvisoBackup(estadoDrive()) : null;
   tela.innerHTML = `
     ${faixaSemana(ativos, sec.sits)}
     <div class="diario-acoes" data-bloco="acoes">
@@ -335,7 +336,7 @@ async function desenhar() {
     </div>
     ${ehHoje ? htmlFaixaProjeto(peso) : ''}
     ${ehHoje ? bannersRascunhosIAHtml(rascRotulo, rascMidias) : ''}
-    ${ehHoje && pendenteToque() ? '<button class="nota" data-drive>' + ic('cloud-upload', 'p') + ' Backup diário no Google Drive pendente — tocar para enviar.</button>' : ''}
+    ${avBackup ? `<button class="nota" data-drive>${ic('cloud-upload', 'p')} ${esc(avBackup.mensagem)}</button>` : ''}
     ${sec.notas}
     ${cartaoHeroi(ctxHeroi, true)}
     ${ehHoje && restante >= 50 ? `<section class="card agora-card" data-bloco="agora" aria-live="polite">${esqueleto(['', ''])}</section>` : ''}
@@ -982,7 +983,7 @@ async function alternarPlantao() {
   aviso(ativo ? 'Modo Plantão ativo · horários flexíveis' : 'Modo Plantão desativado');
 }
 
-function resumoProntidaoCurto(d) {
+function resumoProntidaoCurto(d, perfil = estado.perfil) {
   const p = d?.prontidao;
   if (!p) return 'Prontidão';
   const partes = [];
@@ -990,22 +991,25 @@ function resumoProntidaoCurto(d) {
   else if (p.sono === 'medio') partes.push('Sono médio');
   else if (p.sono === 'ruim') partes.push('Sono ruim');
   if (p.dor) partes.push(p.dor[0].toUpperCase() + p.dor.slice(1));
-  if (p.ciclo) partes.push(FASES_CICLO.find(([id]) => id === p.ciclo)?.[1] || p.ciclo);
+  if (ehFeminino(perfil) && p.ciclo) partes.push(FASES_CICLO.find(([id]) => id === p.ciclo)?.[1] || p.ciclo);
   return partes.length ? partes.join(' · ') : 'Prontidão';
 }
 
 function folhaProntidao() {
-  const pAtual = normalizarProntidao(dia.prontidao || { plantao: ehPlantao(dia) });
+  const fem = ehFeminino(estado.perfil);
+  const pAtual = normalizarProntidao(dia.prontidao || { plantao: ehPlantao(dia) }, { sexo: estado.perfil?.sexo });
   let sono = pAtual.sono;
   let dor = pAtual.dor;
   let plantao = pAtual.plantao;
-  let ciclo = pAtual.ciclo;
+  let ciclo = fem ? pAtual.ciclo : null;
   const sh = abrirFolha('Prontidão do dia', '<div id="pront-box"></div>');
   const pintar = () => {
     const box = $('#pront-box', sh);
     if (!box) return;
     box.innerHTML = `
-      <p class="mudo" style="margin-top:0">3 toques rápidos: cruza com seu peso, gasto real e treino de hoje (sem cobrança em pós-plantão ou retenção hídrica).</p>
+      <p class="mudo" style="margin-top:0">${fem
+        ? 'Toques rápidos: cruza com seu peso, gasto real e treino de hoje (sem cobrança em pós-plantão ou retenção hídrica).'
+        : '3 toques rápidos: cruza com seu peso, gasto real e treino de hoje (sem cobrança em pós-plantão ou noite mal dormida).'}</p>
       <div class="campo"><span>Sono</span>
         <div class="pront-grid">
           ${[['bom', 'Bom'], ['medio', 'Médio'], ['ruim', 'Ruim']].map(([id, r]) => `<button type="button" class="pront-pill" data-psono="${id}" aria-pressed="${sono === id}">${r}</button>`).join('')}
@@ -1022,11 +1026,11 @@ function folhaProntidao() {
           <button type="button" class="pront-pill" data-pplantao="1" aria-pressed="${plantao}">${ic('hospital', 'p')} Plantão</button>
         </div>
       </div>
-      <div class="campo"><span>Fase do ciclo (opcional)</span>
+      ${fem ? `<div class="campo"><span>Fase do ciclo (opcional)</span>
         <div class="pront-grid">
           ${FASES_CICLO.map(([id, r]) => `<button type="button" class="pront-pill" data-pciclo="${esc(id)}" aria-pressed="${(ciclo || '') === id}">${r}</button>`).join('')}
         </div>
-      </div>
+      </div>` : ''}
       <button type="button" class="btn prim bloco" style="margin-top:12px" data-psalvar>${ic('check', 'p')} Salvar prontidão</button>`;
     box.onclick = async (ev) => {
       const bs = ev.target.closest('[data-psono]');
@@ -1035,13 +1039,15 @@ function folhaProntidao() {
       if (bd) { dor = bd.dataset.pdor; return pintar(); }
       const bp = ev.target.closest('[data-pplantao]');
       if (bp) { plantao = bp.dataset.pplantao === '1'; return pintar(); }
-      const bc = ev.target.closest('[data-pciclo]');
-      if (bc) { ciclo = bc.dataset.pciclo || null; return pintar(); }
+      if (fem) {
+        const bc = ev.target.closest('[data-pciclo]');
+        if (bc) { ciclo = bc.dataset.pciclo || null; return pintar(); }
+      }
       if (ev.target.closest('[data-psalvar]')) {
         const tags = new Set(dia.tags || []);
         if (plantao) tags.add('plantao'); else tags.delete('plantao');
         if (sono === 'ruim') tags.add('sono'); else tags.delete('sono');
-        const novo = { ...dia, tags: [...tags], prontidao: normalizarProntidao({ sono, dor, plantao, ciclo, ts: Date.now() }) };
+        const novo = { ...dia, tags: [...tags], prontidao: normalizarProntidao({ sono, dor, plantao, ciclo: fem ? ciclo : null, ts: Date.now() }, { sexo: estado.perfil?.sexo }) };
         await gravarDia(novo);
         fecharFolha();
         await desenhar();

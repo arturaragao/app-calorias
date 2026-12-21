@@ -1,7 +1,7 @@
 // progress.js — cálculos da tela Progresso (funções puras, testadas).
 // dias: [{ data, tot: {kcal, prot, carb, gord, …}, meta: {kcal, prot, carb, gord} }] — só dias com algum item.
 
-import { dataDeChave, diaSemana, somarDias } from './utils.js';
+import { dataDeChave, diaSemana, somarDias, ehFeminino } from './utils.js';
 
 /** Média móvel por calendário: média dos pontos dos últimos `n` dias (inclui o dia). pontos ordenados. */
 export function mediaMovelDias(pontos, n = 7) {
@@ -159,18 +159,21 @@ export function tdeeAdaptativo(dias, tend, hoje, janela = 28, opts = {}) {
   const motivoPausa = pausado ? 'lacuna' : null;
   const diasParaRetomar = pausado ? Math.max(1, 3 - diasRetomada) : 0;
 
-  // Oscilação hídrica aguda: últimos 5 dias com plantão ou fase menstrual/lútea (inclui dias sem alimento via opts).
-  const retencaoSet = opts?.retencaoDatas instanceof Set ? opts.retencaoDatas : new Set(opts?.retencaoDatas || []);
+  // Oscilação hídrica aguda: últimos 5 dias com plantão (ou fase menstrual/lútea, somente para perfil feminino).
+  const permiteCiclo = opts?.sexo === undefined ? true : ehFeminino(opts.sexo);
+  const retencaoSet = !permiteCiclo ? new Set() : (opts?.retencaoDatas instanceof Set ? opts.retencaoDatas : new Set(opts?.retencaoDatas || []));
   const plantaoSet = opts?.plantaoDatas instanceof Set ? opts.plantaoDatas : new Set(opts?.plantaoDatas || []);
   const iniOsc = somarDias(hoje, -4);
   let temPlantao = false, temCiclo = false;
   for (const dt of plantaoSet) if (dt >= iniOsc && dt <= hoje) temPlantao = true;
-  for (const dt of retencaoSet) if (dt >= iniOsc && dt <= hoje) temCiclo = true;
+  if (permiteCiclo) for (const dt of retencaoSet) if (dt >= iniOsc && dt <= hoje) temCiclo = true;
   for (const d of dias) {
     if (!d?.data || d.data < iniOsc || d.data > hoje) continue;
     if (d.tags?.includes('plantao') || d.prontidao?.plantao) temPlantao = true;
-    const ciclo = d.prontidao?.ciclo;
-    if (ciclo === 'menstrual' || ciclo === 'lutea') temCiclo = true;
+    if (permiteCiclo) {
+      const ciclo = d.prontidao?.ciclo;
+      if (ciclo === 'menstrual' || ciclo === 'lutea') temCiclo = true;
+    }
   }
   const oscilacaoHidrica = temPlantao || temCiclo;
   const motivoOscilacao = temCiclo && temPlantao ? 'ciclo_e_plantao' : temCiclo ? 'ciclo' : temPlantao ? 'plantao' : null;

@@ -1,7 +1,7 @@
 // views/drive-ui.js — cartão "Backup no Google Drive" (Ajustes), restaurar (Ajustes e primeiro uso) e envio com um toque.
 
 import { validarBackup, importar } from '../backup.js';
-import { estadoDrive, salvarEstadoDrive, clientId, obterToken, enviarBackup, baixarBackup, desconectar, sincronizarAgora, horaUltimoSync, statusSync } from '../drive.js';
+import { estadoDrive, salvarEstadoDrive, clientId, obterToken, enviarBackup, baixarBackup, desconectar, sincronizarAgora, horaUltimoSync, statusSync, infoAvisoBackup } from '../drive.js';
 import { lerSessaoAuth, sairConta } from '../auth.js';
 import { syncInstancia } from '../sync-rede.js';
 import { $, esc, aviso, confirmar } from '../ui.js';
@@ -58,7 +58,7 @@ export function cartaoDrive() {
 export function ligarCartaoDrive(tela, aoMudar) {
   const raiz = $('#drive', tela);
   const desenhar = () => {
-    const st = estadoDrive(), id = clientId(), sess = lerSessaoAuth();
+    const st = estadoDrive(), id = clientId(), sess = lerSessaoAuth(), avBackup = infoAvisoBackup(st);
     const blocoConta = !id ? '' : sess
       ? `<p class="mudo" style="margin:0 0 8px">Acesso autorizado: <b>${esc(sess.nome)}</b> <button type="button" class="btn peq suave" data-dr="sair" style="margin-left:6px">Sair da conta</button></p>`
       : `<p class="mudo" style="margin:0 0 8px">Login obrigatório ativado para as contas autorizadas ao reabrir o app.</p>`;
@@ -73,7 +73,8 @@ export function ligarCartaoDrive(tela, aoMudar) {
         <button class="btn" data-dr="restaurar">Restaurar do Drive</button></div>
       <button class="btn peq suave" data-dr="trocar-id" style="margin-top:8px">Trocar ID do cliente</button>` : `
       ${blocoConta}
-      <p class="mudo" style="margin-top:0">${st.ultimo ? `Última sincronização: <b>${quando(st.ultimo)}</b>${horaUltimoSync() ? ` (${statusSync() === 'ok' ? 'em dia' : statusSync()})` : ''}.` : 'Conectado. Nenhum envio ainda.'}</p>
+      <p class="mudo" style="margin-top:0">${st.ultimo ? `Último backup: <b>${quando(st.ultimo)}</b>${avBackup ? ` (${avBackup.horasFalha} h sem enviar)` : statusSync() === 'ok' ? ' (em dia)' : ' (automático)'}.` : 'Conectado. O primeiro backup será enviado automaticamente.'}</p>
+      ${avBackup ? `<p class="nota" style="margin:0 0 8px">${esc(avBackup.mensagem)}</p>` : ''}
       <label class="linha" style="margin-bottom:6px"><input type="checkbox" data-dr-op="auto" ${st.auto ? 'checked' : ''} style="flex:0;width:22px;height:22px"><span>Sincronização automática em tempo real</span></label>
       <label class="linha" style="margin-bottom:8px"><input type="checkbox" data-dr-op="fotos" ${st.fotos ? 'checked' : ''} style="flex:0;width:22px;height:22px"><span>Incluir fotos (arquivo maior)</span></label>
       <div class="grade2"><button class="btn prim" data-dr="sync">Sincronizar agora</button>

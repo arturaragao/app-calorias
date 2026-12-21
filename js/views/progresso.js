@@ -24,7 +24,7 @@ import { estadoVazio } from '../vazio.js';
 import { numerosCoach, contarEtiquetas, guardarResposta } from '../coach.js';
 import { coachSemanal, motorIA, rotuloCota } from '../ia.js';
 import { topo, esc, $, seg, aviso, abrirFolha, fecharFolha, ICONES, confirmar } from '../ui.js';
-import { chaveData, fmtData, fmtKcal, fmtMacro, fmtMg, fmtNum, lerNumero, somarDias, DIAS_CURTOS } from '../utils.js';
+import { chaveData, fmtData, fmtKcal, fmtMacro, fmtMg, fmtNum, lerNumero, somarDias, DIAS_CURTOS, ehFeminino } from '../utils.js';
 
 const PERIODOS = [['7', '1S'], ['30', '1M'], ['90', '3M'], ['180', '6M'], ['365', '1A'], ['0', 'Tudo']];
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
@@ -74,7 +74,9 @@ export async function render(tela, opts = {}) {
     const dias = brutos.map((d) => ({ data: d.data, tot: totalDia(d), meta: metaDoDia(estado.metas, d.data, pesoEm(d.data), { treino: ehTreino(d) }), tags: d.tags || [], prontidao: d.prontidao || null }))
       .sort((a, b) => (a.data < b.data ? -1 : 1));
     const tend = P.tendenciaPeso(pesos);
-    const retencaoDatas = todosDiarios.filter((d) => d?.prontidao?.ciclo === 'menstrual' || d?.prontidao?.ciclo === 'lutea').map((d) => d.data);
+    const retencaoDatas = ehFeminino(estado.perfil)
+      ? todosDiarios.filter((d) => d?.prontidao?.ciclo === 'menstrual' || d?.prontidao?.ciclo === 'lutea').map((d) => d.data)
+      : [];
     const plantaoDatas = todosDiarios.filter((d) => d?.prontidao?.plantao || d?.tags?.includes('plantao')).map((d) => d.data);
     memo = { diario: diarioLinhas, pesos: pesosBrutos, assin, todosDiarios, brutos, dias, tend, serieGasto: null,
       retencaoDatas, plantaoDatas,
@@ -311,7 +313,7 @@ export async function render(tela, opts = {}) {
 
   // ---------- Gasto real ----------
   function cardGasto() {
-    const g = P.tdeeAdaptativo(dias, tend, hoje, 28, { retencaoDatas: M.retencaoDatas, plantaoDatas: M.plantaoDatas });
+    const g = P.tdeeAdaptativo(dias, tend, hoje, 28, { retencaoDatas: M.retencaoDatas, plantaoDatas: M.plantaoDatas, sexo: estado.perfil?.sexo });
     const p = estado.perfil, sg = serieGasto || [];
     const mc = metaCalorica({ ...p, idade: idadePerfil(p) });
     if (!g) {
@@ -355,7 +357,9 @@ export async function render(tela, opts = {}) {
       <div class="sub-num num" style="margin-top:8px"><span>Comeu em média <b>${fk(g.mediaKcal)}</b></span><span>Tendência <b>${sinal(g.deltaKg, f2)} kg</b> em ${g.periodo} dias</span>
         <span>Fórmula previa <b>${fk(mc.tdee)}</b> (${sinal(g.tdee - mc.tdee, fk)})</span></div>
       ${g.pausado ? `<div class="tdee-aviso">${ic('pause', 'p')} <span>Ajuste pausado por lacuna de registros — retoma automaticamente após mais <b>${g.diasParaRetomar} dia(s)</b> válido(s).</span></div>` : ''}
-      ${g.oscilacaoHidrica ? `<div class="tdee-aviso">${ic('droplet', 'p')} <span>Oscilação hídrica esperada (${g.motivoOscilacao === 'ciclo' ? 'fase do ciclo' : g.motivoOscilacao === 'plantao' ? 'pós-plantão' : 'pós-plantão e fase do ciclo'}) — evite cortar calorias agora.</span></div>` : ''}
+      ${g.oscilacaoHidrica ? `<div class="tdee-aviso">${ic('droplet', 'p')} <span>Oscilação hídrica esperada (${ehFeminino(estado.perfil)
+        ? (g.motivoOscilacao === 'ciclo' ? 'fase do ciclo' : g.motivoOscilacao === 'plantao' ? 'pós-plantão' : 'pós-plantão e fase do ciclo')
+        : 'pós-plantão'}) — evite cortar calorias agora.</span></div>` : ''}
       <div class="nota" style="margin-top:10px">Para <b>${obj}</b>, a meta sugerida é <b class="num">${fk(sug)} kcal</b>
         (atual ${fk(atual)}${Math.abs(dif) >= 1 ? `, ${sinal(dif, fk)}` : ''}).${sug === mc.piso ? ' Limitada ao piso de segurança.' : ''}
         <span class="mudo">Objetivo e ritmo vêm do seu <a href="#perfil">perfil</a>.</span></div>

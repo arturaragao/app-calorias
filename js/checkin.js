@@ -2,7 +2,7 @@
 // Usa o gasto real (progress.tdeeAdaptativo, balanço energético com a TENDÊNCIA do peso) e propõe a meta para o objetivo do perfil.
 
 import { tdeeAdaptativo, metaSugerida, ritmoSemanal, inicioSemana } from './progress.js';
-import { diaSemana } from './utils.js';
+import { diaSemana, ehFeminino } from './utils.js';
 
 /** Média das kcal das metas (modo semanal = média dos 7 dias). */
 export const mediaMetas = (m) => (m.modo === 'semana' ? m.semana.reduce((s, c) => s + c.kcal, 0) / 7 : m.base.kcal);
@@ -26,7 +26,7 @@ export function checkinDisponivel({ checkin, feitos = [], hoje, diaConfig = 0 })
  * Devolve null sem dados suficientes, ou o check-in da semana (segunda-feira = chave).
  */
 export function calcularCheckin({ dias, tend, hoje, perfil, metas, mc, tdeeOpts = {} }) {
-  const g = tdeeAdaptativo(dias, tend, hoje, 28, tdeeOpts);
+  const g = tdeeAdaptativo(dias, tend, hoje, 28, { ...tdeeOpts, sexo: tdeeOpts?.sexo ?? perfil?.sexo });
   if (!g) return null;
   const sugerida = metaSugerida(g.tdee, mc.ajuste, mc.piso);
   const atual = Math.round(mediaMetas(metas));
@@ -55,7 +55,7 @@ const n2 = (v) => (Math.round(v * 100) / 100).toLocaleString('pt-BR');
 const kc = (v) => Math.round(v).toLocaleString('pt-BR');
 
 /** Explicação curta (3 frases), só com os números — sem julgar se a pessoa "seguiu" a dieta. */
-export function textoCheckin(c) {
+export function textoCheckin(c, perfil) {
   const sinal = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + n2(Math.abs(v));
   const ritmo = c.ritmoReal == null ? 'ritmo ainda indefinido'
     : `ritmo real ${sinal(c.ritmoReal)} kg/semana (planejado ${sinal(c.ritmoPlan)})`;
@@ -67,9 +67,12 @@ export function textoCheckin(c) {
     ];
   }
   if (c.oscilacaoHidrica) {
-    const causa = c.motivoOscilacao === 'ciclo' ? 'fase do ciclo'
-      : c.motivoOscilacao === 'plantao' ? 'pós-plantão'
-        : 'pós-plantão e fase do ciclo';
+    const fem = perfil === undefined ? true : ehFeminino(perfil);
+    const causa = fem
+      ? (c.motivoOscilacao === 'ciclo' ? 'fase do ciclo'
+        : c.motivoOscilacao === 'plantao' ? 'pós-plantão'
+          : 'pós-plantão e fase do ciclo')
+      : 'pós-plantão';
     return [
       `Gasto estimado: ${kc(c.tdee)} kcal/dia (oscilação hídrica esperada: ${causa}).`,
       `Tendência: ${ritmo}.`,

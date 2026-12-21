@@ -12,7 +12,7 @@ import { aplicarTema } from '../app.js';
 import { uid, chaveData, fmtNum, fmtKcal, lerNumero, fmtData } from '../utils.js';
 import { exportar, apagarTudo } from '../backup.js';
 import { cartaoDrive, ligarCartaoDrive, confirmarEImportar } from './drive-ui.js';
-import { estadoDrive, statusSync, horaUltimoSync, clientId } from '../drive.js';
+import { estadoDrive, statusSync, horaUltimoSync, clientId, infoAvisoBackup } from '../drive.js';
 import { lerSessaoAuth } from '../auth.js';
 import { cartaoSync, ligarCartaoSync } from './sync-ui.js';
 import { lerChave, lerChaves, salvarChave, chaveValida, rotuloCota, lerPonte, salvarPonte, testarPonte, lerPerfilModelo, salvarPerfilModelo } from '../ia.js';
@@ -68,12 +68,12 @@ function resumoDrive() {
   const st = estadoDrive();
   const sess = lerSessaoAuth();
   if (!st.conectado) return sess ? `${sess.nome} · sem backup` : 'Não conectado';
+  if (infoAvisoBackup(st)) return 'Falha há > 24 h';
   const ss = statusSync();
   const h = horaUltimoSync();
   if (ss === 'ok') return h ? `Sincronizado · ${h}` : 'Sincronizado';
-  if (ss === 'pendente') return 'Pendente';
   if (ss === 'offline') return 'Sem conexão';
-  return 'Conectado';
+  return h ? `Automático · último ${h}` : 'Automático';
 }
 
 function resumoPonte() {

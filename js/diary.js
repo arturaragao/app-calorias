@@ -2,7 +2,7 @@
 // Dia = { data, nomes: {refId: nome}, refeicoes: {refId: [item]} }
 // item = { id, ts (lançamento), foodId, nome, fonte, g, porcao: {nome, g, qtd} | null, n: {kcal,…}, falta: [] }
 
-import { uid, diaSemana, normalizar } from './utils.js';
+import { uid, diaSemana, normalizar, ehFeminino } from './utils.js';
 
 export const NUTRIENTES = ['kcal', 'prot', 'carb', 'gord', 'fibra', 'sodio_mg'];
 
@@ -28,12 +28,13 @@ export const DORES_ARTICULARES = [
 export const FASES_CICLO = [
   ['', 'Não marcar'], ['menstrual', 'Menstrual'], ['folicular', 'Folicular'], ['lutea', 'Lútea'],
 ];
-export function normalizarProntidao(p = {}) {
+export function normalizarProntidao(p = {}, opts = {}) {
+  const permiteCiclo = opts?.sexo === undefined ? true : ehFeminino(opts.sexo);
   return {
     sono: ['bom', 'medio', 'ruim'].includes(p?.sono) ? p.sono : null,
     plantao: !!p?.plantao,
     dor: String(p?.dor || ''),
-    ciclo: ['menstrual', 'folicular', 'lutea'].includes(p?.ciclo) ? p.ciclo : null,
+    ciclo: permiteCiclo && ['menstrual', 'folicular', 'lutea'].includes(p?.ciclo) ? p.ciclo : null,
     ts: Number(p?.ts) || Date.now(),
   };
 }

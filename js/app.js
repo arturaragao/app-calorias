@@ -4,7 +4,7 @@ import { iniciarDB, db, db as bancoDados } from './db.js';
 import { estado, carregarEstado } from './state.js';
 import { $, $$, aviso, abrirFolha, fecharFolha, esqueleto, esc, rascunhoPendente, reabrirPendente } from './ui.js';
 import { chaveData } from './utils.js';
-import { clientId, agendarPush, puxarSeMaisNovo, tokenValido, estadoDrive, backupDevido, obterToken, enviarBackup, baixarBackup } from './drive.js';
+import { clientId, agendarPush, agendarBackupAuto, executarBackupAuto, puxarSeMaisNovo, tokenValido, estadoDrive, obterToken, baixarBackup } from './drive.js';
 import { montarBackup, importar, mesclarBackup } from './backup.js';
 import { syncNovoDisponivel, iniciarSyncReal, syncInstancia } from './sync-rede.js';
 import { abrirDetalhesSync } from './views/sync-ui.js';
@@ -287,14 +287,11 @@ async function mesclarComDrive() {
   await Promise.race([trabalho, new Promise((ok) => setTimeout(() => { cancelado = true; ok(); }, 15000))]);
 }
 
-/** No modo novo o Drive guarda só uma cópia por dia (arquivo inteiro). */
-async function backupDiarioDrive() {
+/** No modo novo o Drive guarda uma cópia automática (após alterações ≥ 1 h e ao abrir se > 24 h), via sessão do Worker. */
+async function backupDiarioDrive(motivo = 'intervalo') {
   try {
-    const alterado = Number(localStorage.getItem('alteradoEm')) || 0;
-    if (!backupDevido(estadoDrive(), alterado, Date.now())) return;
-    const token = await obterToken();
-    if (token) await enviarBackup(token);
-  } catch (e) { console.warn('Backup diário no Drive:', e?.message || e); }
+    await executarBackupAuto({ motivo });
+  } catch (e) { console.warn('Backup automático no Drive:', e?.message || e); }
 }
 
 let obtendoSessao = null, ultimaTentativaSessao = 0;
@@ -366,8 +363,8 @@ function ligarSyncNovo() {
       puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto, forcar: true }).catch(() => {});
     },
   });
-  setTimeout(backupDiarioDrive, 20000);
-  setInterval(() => { if (document.visibilityState === 'visible') backupDiarioDrive(); }, 30 * 60000);
+  setTimeout(() => backupDiarioDrive('abertura'), 5000);
+  setInterval(() => { if (document.visibilityState === 'visible') backupDiarioDrive('intervalo'); }, 30 * 60000);
 }
 
 function aquecerAppEmOcioso() {
@@ -480,17 +477,25 @@ async function iniciarAppPosAuth() {
 
   if (!syncListenersLigados) {
     syncListenersLigados = true;
-    window.addEventListener('dieta-mudou', () => { if (!modoNovo) agendarPush(); });
+    window.addEventListener('dieta-mudou', () => {
+      if (modoNovo) agendarBackupAuto();
+      else agendarPush();
+    });
     window.addEventListener('dieta-sync-status', atualizarIndicadorSync);
     window.addEventListener('dieta-treino-ativo', atualizarIndicadorTreino);
     window.addEventListener('focus', () => { if (!modoNovo) tentarSessaoSozinho(); });
-    window.addEventListener('online', () => { atualizarIndicadorSync(); tentarSessaoSozinho(); });
+    window.addEventListener('online', () => {
+      atualizarIndicadorSync();
+      tentarSessaoSozinho();
+      if (modoNovo) backupDiarioDrive('abertura');
+    });
     window.addEventListener('offline', atualizarIndicadorSync);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
         atualizarIndicadorTreino();
         verificarTreinoEsquecido();
         tentarSessaoSozinho();                                 // modo novo: só renova se a sessão estiver vencendo
+        if (modoNovo) backupDiarioDrive('abertura');
       } else {
         notificarTreinoEsquecidoSePermitido();
         if (!modoNovo && tokenValido()) puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto, forcar: true }).catch(() => {});

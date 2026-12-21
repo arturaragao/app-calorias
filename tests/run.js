@@ -3353,6 +3353,7 @@ t('v50-a: lógica pura do arrastar (moverIndice)', async () => {
     if (!res.problemas.some((p) => p.tipo === 'prontidao')) throw new Error('faltou chip de prontidão');
     if (!/plantão|sono/i.test(res.recomendacao)) throw new Error('recomendação deveria citar plantão/sono: ' + res.recomendacao);
     const dossie = CM53.montarDossieIntegrado({
+      perfil: { sexo: 'F' },
       dias: [{ data: '2026-12-20', refeicoes: {}, tags: ['plantao'], prontidao: { sono: 'ruim', plantao: true, dor: 'ombro', ciclo: 'lutea' } }],
       agoraMs: Date.parse('2026-12-20T15:00:00Z'),
     });
@@ -3452,6 +3453,140 @@ t('v50-a: lógica pura do arrastar (moverIndice)', async () => {
     const fotoIaSrc = readFileSync(new URL('../js/views/foto-ia.js', import.meta.url), 'utf8');
     if (!fotoIaSrc.includes('rotMotor') || !fotoIaSrc.includes('verificarPonteRapido')) {
       throw new Error('foto-ia.js precisa do seletor de motor/modelo Tailscale');
+    }
+  });
+}
+
+// ---------- v59-a: Treino sugerido, backup automático Drive e conteúdo por sexo ----------
+{
+  const TR = await import('../js/treino.js');
+  const EX = await import('../js/exercicios.js');
+  const TH = await import('../js/treino-hoje.js');
+  const DR = await import('../js/drive.js');
+  const UT = await import('../js/utils.js');
+  const DY = await import('../js/diary.js');
+  const PR = await import('../js/progress.js');
+  const CK = await import('../js/checkin.js');
+  const CM = await import('../js/coach-memoria.js');
+  const IA = await import('../js/ia.js');
+  const { readFileSync } = await import('node:fs');
+
+  t('v59-a: treino sugerido tem 5–6 exercícios, 15–18 séries e 45–55 min', () => {
+    const agora = Date.parse('2026-12-21T18:00:00Z');
+    const sug = TR.gerarSugestaoTreino([], EX.EQUIPAMENTOS_PADRAO, EX.EXERCICIOS, { agoraMs: agora });
+    const est = TR.estimarDuracaoTreino(sug);
+    if (est.totalExercicios < 5 || est.totalExercicios > 6) throw new Error(`exercícios fora de 5–6: ${est.totalExercicios}`);
+    if (est.totalSeries < 15 || est.totalSeries > 18) throw new Error(`séries fora de 15–18: ${est.totalSeries}`);
+    if (est.duracaoMin < 45 || est.duracaoMin > 55) throw new Error(`duração fora de 45–55 min: ${est.duracaoMin}`);
+    const th = TH.calcularTreinoHoje({
+      rotinas: [{ id: 'curta', nome: 'Peito rápido', exercicios: [{ id: 'supino-reto-barra', series: 3 }, { id: 'crucifixo-halter', series: 3 }] }],
+      sessoes: [],
+      estadoFadiga: TR.calcularFadigaSubmusculos([], agora, EX.EXERCICIOS),
+      equipamentos: EX.EQUIPAMENTOS_PADRAO,
+      catalogo: EX.EXERCICIOS,
+      hoje: '2026-12-21',
+      agoraMs: agora,
+    });
+    if (!th.sugestao) throw new Error('calcularTreinoHoje deveria devolver sugestao');
+    if (th.sugestao.totalExercicios < 5 || th.sugestao.totalExercicios > 6) throw new Error(`cartão sugeriu ${th.sugestao.totalExercicios} ex.`);
+    if (th.sugestao.totalSeries < 15 || th.sugestao.totalSeries > 18) throw new Error(`cartão sugeriu ${th.sugestao.totalSeries} séries`);
+    if (th.sugestao.duracaoMin < 45 || th.sugestao.duracaoMin > 55) throw new Error(`cartão estimou ${th.sugestao.duracaoMin} min`);
+  });
+
+  t('v59-a: treino sugerido exclui grupo fadigado e inclui grupo prioritário', () => {
+    const agora = Date.parse('2026-12-21T18:00:00Z');
+    const sesPeitoPesado = {
+      id: 'w-fad', data: '2026-12-21', inicioMs: agora - 4 * 3600000, fimMs: agora - 3 * 3600000,
+      exercicios: [
+        { id: 'supino-reto-barra', series: Array.from({ length: 6 }, () => ({ tipo: 'trabalho', kg: 80, reps: 8, feita: true })) },
+        { id: 'supino-inclinado-barra', series: Array.from({ length: 6 }, () => ({ tipo: 'trabalho', kg: 70, reps: 8, feita: true })) },
+      ],
+    };
+    const fad = TR.calcularFadigaSubmusculos([sesPeitoPesado], agora, EX.EXERCICIOS);
+    if (fad.peito_med.status !== 'fadigado') throw new Error(`peito_med deveria estar fadigado, está ${fad.peito_med.status}`);
+    const sug = TR.gerarSugestaoTreino([sesPeitoPesado], EX.EQUIPAMENTOS_PADRAO, EX.EXERCICIOS, {
+      prioridades: ['latissimo', 'biceps'],
+      estadoFadiga: fad,
+      agoraMs: agora,
+    });
+    const mapa = new Map(EX.EXERCICIOS.map((e) => [e.id, e]));
+    for (const item of sug) {
+      const def = mapa.get(item.id);
+      if ((def?.submusculos?.peito_med || 0) >= 0.75 || (def?.submusculos?.peito_sup || 0) >= 0.75) {
+        throw new Error(`grupo fadigado entrou na sugestão: ${item.id}`);
+      }
+    }
+    const bateuPrio = sug.some((item) => {
+      const s = mapa.get(item.id)?.submusculos || {};
+      return (s.latissimo || 0) >= 0.5 || (s.biceps || 0) >= 0.5;
+    });
+    if (!bateuPrio) throw new Error('grupo prioritário (latissimo/biceps) deveria entrar na sugestão');
+  });
+
+  t('v59-a: regra de backup automático (1 h após mudança, 24 h ao abrir, aviso só após 24 h falhando)', () => {
+    const H = 3600000;
+    const base = { conectado: true, auto: true, ultimo: 100 * H, falhaDesde: 0, falhaMsg: '', falhaCodigo: '' };
+    eq(DR.deveFazerBackupAuto({ st: base, alterado: 100.5 * H, agora: 100.8 * H, motivo: 'alteracao' }), false, 'menos de 1 h');
+    eq(DR.deveFazerBackupAuto({ st: base, alterado: 100.5 * H, agora: 101.1 * H, motivo: 'alteracao' }), true, 'após 1 h com alteração');
+    eq(DR.deveFazerBackupAuto({ st: base, alterado: 99 * H, agora: 105 * H, motivo: 'alteracao' }), false, 'sem alteração nova');
+    eq(DR.deveFazerBackupAuto({ st: base, alterado: 99 * H, agora: 123 * H, motivo: 'abertura' }), false, 'abertura < 24 h sem alteração');
+    eq(DR.deveFazerBackupAuto({ st: base, alterado: 99 * H, agora: 125 * H, motivo: 'abertura' }), true, 'abertura > 24 h mesmo sem alteração');
+    eq(DR.deveFazerBackupAuto({ st: { ...base, ultimo: 0 }, alterado: 0, agora: 10 * H, motivo: 'abertura' }), true, 'nunca enviado');
+    eq(DR.deveFazerBackupAuto({ st: { ...base, auto: false }, alterado: 101 * H, agora: 200 * H, motivo: 'abertura' }), false, 'auto desligado');
+    eq(DR.deveFazerBackupAuto({ st: { ...base, conectado: false }, alterado: 101 * H, agora: 200 * H, motivo: 'abertura' }), false, 'desconectado');
+
+    eq(DR.infoAvisoBackup(base, 200 * H), null, 'sem falha não exibe aviso');
+    eq(DR.infoAvisoBackup({ ...base, falhaDesde: 100 * H, falhaMsg: 'Sem token', falhaCodigo: 'sem_rt' }, 120 * H), null, 'falha < 24 h não exibe aviso');
+    const av = DR.infoAvisoBackup({ ...base, falhaDesde: 100 * H, falhaMsg: 'Drive permanente ainda não conectado.', falhaCodigo: 'sem_rt' }, 125 * H);
+    if (!av || !av.mensagem.includes('Drive permanente') || !av.acao.includes('Configurações')) {
+      throw new Error('aviso > 24 h deveria incluir motivo real e ação');
+    }
+    const diarioSrc = readFileSync(new URL('../js/views/diario.js', import.meta.url), 'utf8');
+    if (diarioSrc.includes('Backup diário no Google Drive pendente')) {
+      throw new Error('aviso antigo "pendente" ainda existe no Diário');
+    }
+  });
+
+  t('v59-a: conteúdo exclusivo feminino some para homem e aparece para mulher', () => {
+    eq(UT.ehFeminino({ sexo: 'F' }), true);
+    eq(UT.ehFeminino('f'), true);
+    eq(UT.ehFeminino({ sexo: 'M' }), false);
+    eq(UT.ehFeminino(null), false);
+    eq(UT.ehFeminino({}), false);
+
+    eq(DY.normalizarProntidao({ ciclo: 'lutea', sono: 'bom' }, { sexo: 'M' }).ciclo, null, 'homem não guarda ciclo');
+    eq(DY.normalizarProntidao({ ciclo: 'lutea', sono: 'bom' }, { sexo: 'F' }).ciclo, 'lutea', 'mulher guarda ciclo');
+
+    const dias = Array.from({ length: 20 }, (_, i) => ({
+      data: UT.somarDias('2026-12-01', i),
+      tot: { kcal: 2200, prot: 150, carb: 230, gord: 70 },
+      prontidao: i === 19 ? { ciclo: 'menstrual' } : null,
+    }));
+    const tend = Array.from({ length: 20 }, (_, i) => ({ data: UT.somarDias('2026-12-01', i), y: 80 - i * 0.02 }));
+    const gM = PR.tdeeAdaptativo(dias, tend, '2026-12-20', 28, { sexo: 'M', retencaoDatas: ['2026-12-20'] });
+    const gF = PR.tdeeAdaptativo(dias, tend, '2026-12-20', 28, { sexo: 'F', retencaoDatas: ['2026-12-20'] });
+    eq(gM.oscilacaoHidrica, false, 'homem não ativa oscilação por ciclo');
+    eq(gF.oscilacaoHidrica, true, 'mulher ativa oscilação por ciclo');
+    eq(gF.motivoOscilacao, 'ciclo');
+
+    const txtM = CK.textoCheckin({ tdee: 2400, metaAtual: 2100, oscilacaoHidrica: true, motivoOscilacao: 'ciclo', ritmoReal: null, ritmoPlan: 0 }, { sexo: 'M' }).join(' ');
+    const txtF = CK.textoCheckin({ tdee: 2000, metaAtual: 1700, oscilacaoHidrica: true, motivoOscilacao: 'ciclo', ritmoReal: null, ritmoPlan: 0 }, { sexo: 'F' }).join(' ');
+    if (/ciclo/i.test(txtM)) throw new Error(`textoCheckin masculino vazou ciclo: ${txtM}`);
+    if (!/ciclo/i.test(txtF)) throw new Error(`textoCheckin feminino deveria citar ciclo: ${txtF}`);
+
+    const dossieM = CM.montarDossieIntegrado({ perfil: { sexo: 'M', peso: 80 }, dias: [['2026-12-20', { data: '2026-12-20', prontidao: { ciclo: 'menstrual' }, refeicoes: {} }]], agoraMs: Date.parse('2026-12-21T12:00:00Z') });
+    const dossieF = CM.montarDossieIntegrado({ perfil: { sexo: 'F', peso: 60 }, dias: [['2026-12-20', { data: '2026-12-20', prontidao: { ciclo: 'menstrual' }, refeicoes: {} }]], agoraMs: Date.parse('2026-12-21T12:00:00Z') });
+    if ('cicloAtual' in dossieM.prontidao7d) throw new Error('dossiê masculino não pode conter cicloAtual');
+    eq(dossieF.prontidao7d.cicloAtual, 'menstrual');
+
+    const limpoM = IA.sanitizarDossieIA({ perfil: { sexo: 'M' }, prontidao7d: { cicloAtual: 'lutea', diasPlantao: 1 } });
+    if ('cicloAtual' in limpoM.prontidao7d) throw new Error('sanitizarDossieIA não removeu cicloAtual');
+    const promptM = IA.promptEspecialista('personal', { sexo: 'M' });
+    if (/ciclo menstrual|gesta[cç]|amament/i.test(promptM)) throw new Error('prompt masculino não pode citar ciclo/gestação/amamentação');
+
+    const diarioSrc = readFileSync(new URL('../js/views/diario.js', import.meta.url), 'utf8');
+    if (!diarioSrc.includes('${fem ? `<div class="campo"><span>Fase do ciclo (opcional)</span>')) {
+      throw new Error('Fase do ciclo precisa estar protegida por ehFeminino no Diário');
     }
   });
 }

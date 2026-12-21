@@ -6,30 +6,92 @@
 
 import { exportar, importar, montarBackup, mesclarBackup } from './backup.js';
 import { lerSessaoAuth } from './auth.js';
-import { lerWorkerUrl, lerSessaoWorker, renovarDrivePeloWorker } from './worker-cli.js';
+import { lerWorkerUrl, lerSessaoWorker, renovarDrivePeloWorker, renovarDrivePeloWorkerDetalhado } from './worker-cli.js';
 
 export const CLIENT_ID_PADRAO = '52135680165-osm3mvv6adf2id28e67u5s67rs1kf6js.apps.googleusercontent.com';   // mesmo ID OAuth público do Rádio/Pato (origem https://arturaragao.github.io)
 export const NOME_ARQUIVO = 'app-calorias-backup.json';
 const ESCOPO = 'https://www.googleapis.com/auth/drive.file';
 const API = 'https://www.googleapis.com/drive/v3/files', UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
 const LIMITE_MULTIPART = 4.5 * 1048576;
-export const HORAS_ENTRE_BACKUPS = 20;      // backup "diário" (pendente após 20 h com dados alterados)
-const MIN_COM_TOKEN = 10 * 60000;           // com token válido, envia mudanças no máx. a cada 10 min
+export const HORAS_ENTRE_BACKUPS = 20;      // compatibilidade com backupDevido()
+export const INTERVALO_ALTERACAO_MS = 60 * 60000;   // após alterações: intervalo mínimo de ~1 h
+export const INTERVALO_ABERTURA_MS = 24 * 3600000;  // ao abrir: envia se o último tiver mais de 24 h
+export const LIMITE_AVISO_FALHA_MS = 24 * 3600000;  // aviso só aparece se falhar por mais de 24 h
+const MIN_COM_TOKEN = 10 * 60000;           // modo legado: envia mudanças no máx. a cada 10 min
 
 // ---------- Estado local (só deste aparelho; não vai no backup) ----------
 
 const lerLS = (k, padrao) => { try { return JSON.parse(localStorage.getItem(k)) ?? padrao; } catch { return padrao; } };
 const gravarLS = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
-export const estadoDrive = () => ({ conectado: false, auto: true, fotos: false, ultimo: 0, ultimoRemotoMs: 0, fileId: '', clientId: '', ...lerLS('drive', {}) });
+export const estadoDrive = () => ({
+  conectado: false, auto: true, fotos: false, ultimo: 0, ultimoRemotoMs: 0, fileId: '', clientId: '',
+  falhaDesde: 0, falhaMsg: '', falhaCodigo: '',
+  ...lerLS('drive', {}),
+});
 export const salvarEstadoDrive = (mud) => gravarLS('drive', { ...estadoDrive(), ...mud });
 export const clientId = () => estadoDrive().clientId || CLIENT_ID_PADRAO;
 const alteradoEm = () => Number(lerLS('alteradoEm', 0)) || 0;
 
 // ---------- Puras (testáveis) ----------
 
-/** Backup pendente: conectado, automático, dados mudaram desde o último envio e já passou o intervalo. */
+/** Backup pendente (regra clássica): conectado, automático, dados mudaram desde o último envio e já passou o intervalo. */
 export function backupDevido(st, alterado, agora, minMs = HORAS_ENTRE_BACKUPS * 3600000) {
   return !!(st.conectado && st.auto && alterado > (st.ultimo || 0) && agora - (st.ultimo || 0) >= minMs);
+}
+
+/**
+ * Regra nova de backup automático no Google Drive (sem precisar pedir login a cada vez):
+ * - Depois de alterações ('alteracao'/'intervalo'): intervalo mínimo de ~1 h.
+ * - Ao abrir o app ('abertura'): envia se o último backup tiver mais de 24 h (mesmo sem edição local),
+ *   ou se houve alteração e já passou 1 h.
+ */
+export function deveFazerBackupAuto({
+  st,
+  alterado = 0,
+  agora = Date.now(),
+  motivo = 'alteracao',
+  minAlteracaoMs = INTERVALO_ALTERACAO_MS,
+  maxSemBackupMs = INTERVALO_ABERTURA_MS,
+} = {}) {
+  if (!st?.conectado || !st?.auto) return false;
+  const ultimo = Number(st.ultimo) || 0;
+  if (ultimo === 0) return motivo === 'abertura' || alterado > 0;
+  const tempo = agora - ultimo;
+  if (motivo === 'abertura') {
+    return tempo >= maxSemBackupMs || (alterado > ultimo && tempo >= minAlteracaoMs);
+  }
+  return alterado > ultimo && tempo >= minAlteracaoMs;
+}
+
+/**
+ * Só devolve aviso quando o backup estiver falhando há mais de 24 h,
+ * com o motivo real e o que o usuário precisa fazer. Nunca mostra aviso "pendente".
+ */
+export function infoAvisoBackup(st, agora = Date.now(), limiteMs = LIMITE_AVISO_FALHA_MS) {
+  if (!st?.conectado || !st?.auto) return null;
+  const desde = Number(st.falhaDesde) || 0;
+  if (!desde || agora - desde < limiteMs) return null;
+  const horasFalha = Math.max(24, Math.floor((agora - desde) / 3600000));
+  const codigo = String(st.falhaCodigo || '');
+  const motivo = String(st.falhaMsg || 'Não foi possível enviar o backup ao Google Drive.');
+  let acao = 'Toque aqui para tentar enviar novamente.';
+  if (codigo === 'sem_rt') {
+    acao = 'Abra Configurações › Conta Google e Backup e toque em Conectar ao Drive.';
+  } else if (codigo === 'auth') {
+    acao = 'Toque aqui para entrar com o Google e reconectar o Drive.';
+  } else if (codigo === 'sem_sessao') {
+    acao = 'Toque aqui ou na bolinha de sincronização para entrar novamente com o Google.';
+  } else if (codigo === 'offline') {
+    acao = 'Verifique sua internet; o app tentará enviar sozinho ao reconectar.';
+  }
+  return {
+    desde,
+    horasFalha,
+    codigo,
+    motivo,
+    acao,
+    mensagem: `Backup no Google Drive falhou há ${horasFalha} h: ${motivo} ${acao}`,
+  };
 }
 
 /** Corpo multipart/related do upload do Drive (metadados JSON + conteúdo). */
@@ -209,7 +271,15 @@ export function enviarBackup(token) {
       catch (e) { if (e.status !== 404 || !st.fileId) throw e; res = await subir(token, blob, null); }
       const remMs = Date.parse(res?.modifiedTime || '') || Date.now();
       verificadoNestaSessao = true;
-      salvarEstadoDrive({ fileId: res.id, ultimo: Date.now(), ultimoRemotoMs: remMs, conectado: true });
+      salvarEstadoDrive({
+        fileId: res.id,
+        ultimo: Date.now(),
+        ultimoRemotoMs: remMs,
+        conectado: true,
+        falhaDesde: 0,
+        falhaMsg: '',
+        falhaCodigo: '',
+      });
       return blob.size;
     } finally {
       enviando = null;
@@ -309,12 +379,70 @@ export async function baixarBackup(token) {
 
 // ---------- Automático ----------
 
-/** Envia em silêncio se há token válido e dados novos. Chamado ao abrir e ao sair do app. */
+let timerBackupAuto = null;
+
+function registrarFalhaBackup(msg, codigo = '', agora = Date.now()) {
+  const atual = estadoDrive();
+  salvarEstadoDrive({
+    falhaDesde: atual.falhaDesde > 0 ? atual.falhaDesde : agora,
+    falhaMsg: String(msg || 'Erro desconhecido ao enviar backup.').slice(0, 200),
+    falhaCodigo: codigo,
+  });
+}
+
+/**
+ * Executa o backup automático usando a sessão salva no Worker (sem pedir login a cada vez).
+ * Registra o motivo real em caso de falha; o aviso no app só aparece após 24 h falhando.
+ */
+export async function executarBackupAuto({ motivo = 'intervalo' } = {}) {
+  const st = estadoDrive();
+  const agora = Date.now();
+  if (!deveFazerBackupAuto({ st, alterado: alteradoEm(), agora, motivo })) return { ok: false, pulado: true };
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    registrarFalhaBackup('Sem conexão com a internet.', 'offline', agora);
+    return { ok: false, codigo: 'offline', erro: 'Sem conexão com a internet.' };
+  }
+  let token = tokenValido();
+  if (!token) {
+    if (!lerWorkerUrl() || !lerSessaoWorker()) {
+      const msg = 'Sessão do servidor não está ativa neste aparelho.';
+      registrarFalhaBackup(msg, 'sem_sessao', agora);
+      return { ok: false, codigo: 'sem_sessao', erro: msg };
+    }
+    const ren = await renovarDrivePeloWorkerDetalhado();
+    if (!ren.ok) {
+      const codigo = ren.status === 404 ? 'sem_rt' : ren.status === 401 ? 'auth' : '';
+      registrarFalhaBackup(ren.erro, codigo, agora);
+      return { ok: false, codigo, erro: ren.erro };
+    }
+    gravarLS('driveToken', ren.token);
+    token = ren.token.t;
+  }
+  try {
+    const bytes = await enviarBackup(token);
+    return { ok: true, bytes };
+  } catch (e) {
+    const msg = e?.message || 'Erro ao enviar backup para o Google Drive.';
+    const codigo = e?.status === 401 || /expirou/i.test(msg) ? 'auth' : '';
+    registrarFalhaBackup(msg, codigo, agora);
+    return { ok: false, codigo, erro: msg };
+  }
+}
+
+/** Agenda tentativa de backup automático após alterações locais (debounced, respeita intervalo mínimo de ~1 h). */
+export function agendarBackupAuto(delayMs = 30000) {
+  clearTimeout(timerBackupAuto);
+  timerBackupAuto = setTimeout(() => {
+    executarBackupAuto({ motivo: 'alteracao' }).catch((e) => console.warn('Backup automático no Drive:', e?.message || e));
+  }, delayMs);
+}
+
+/** Envia em silêncio se há token válido e dados novos. Chamado ao abrir e ao sair do app (modo legado). */
 export async function tentarAuto() {
   const st = estadoDrive(), token = tokenValido();
   if (!token || !navigator.onLine || !backupDevido(st, alteradoEm(), Date.now(), MIN_COM_TOKEN)) return false;
   try { await enviarBackup(token); return true; } catch (e) { console.warn('Backup automático no Drive falhou', e); return false; }
 }
 
-/** Para o aviso do Diário: backup diário vencido e sem token (precisa de um toque). */
-export const pendenteToque = () => !tokenValido() && backupDevido(estadoDrive(), alteradoEm(), Date.now());
+/** Mantido por compatibilidade: só sinaliza alerta quando o backup está falhando há mais de 24 h. */
+export const pendenteToque = () => !!infoAvisoBackup(estadoDrive(), Date.now());

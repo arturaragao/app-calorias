@@ -7,7 +7,7 @@
 import { localDisponivel, promptLocal } from './ia-local.js';
 import { restantesHoje, registrarUso, limiteDiario } from './ia-cota.js';
 import { lerWorkerUrl, lerSessaoWorker, chamarGeminiPeloWorker } from './worker-cli.js';
-import { uid } from './utils.js';
+import { uid, ehFeminino } from './utils.js';
 
 const CHAVE_LS = 'geminiChave', MODELO_LS = 'geminiModelo';
 const PONTE_URL_LS = 'ponteIaUrl', PONTE_TOKEN_LS = 'ponteIaToken', PONTE_MODO_LS = 'ponteIaModo';
@@ -1007,13 +1007,29 @@ const ESQUEMA_ESPECIALISTA = {
   required: ['resposta'],
 };
 
-function promptEspecialista(papel) {
+/** Remove campos exclusivos do sexo feminino (ex.: ciclo menstrual) de qualquer payload enviado à IA. */
+export function sanitizarDossieIA(dossie = {}) {
+  if (!dossie || typeof dossie !== 'object') return dossie;
+  if (ehFeminino(dossie.perfil)) return dossie;
+  const copia = structuredClone(dossie);
+  if (copia.prontidao7d && typeof copia.prontidao7d === 'object') {
+    delete copia.prontidao7d.cicloAtual;
+    delete copia.prontidao7d.ciclo;
+  }
+  if (copia.ciclo != null) delete copia.ciclo;
+  return copia;
+}
+
+export function promptEspecialista(papel, perfil = null) {
   const base = papel === 'personal'
     ? `Você é um Personal Trainer e fisiologista do exercício brasileiro de alto nível (referências: Brad Schoenfeld, Mike Israetel/RP, Eric Helms).
 Especialidade: hipertrofia sustentável, força, longevidade articular, saúde metabólica e ganho de massa com pouca gordura.`
     : `Você é um Nutricionista esportivo e clínico brasileiro baseado em evidências (referências: Helms, Morton, OMS, EFSA, Guia Alimentar Brasileiro, TACO/TBCA).
 Especialidade: saúde e longevidade primeiro, recomposição corporal, micronutrientes, fibras, sódio/potássio, hidratação e hábitos sustentáveis.`;
-  return montarPromptComPrincipios(`${base}
+  const regraSexo = ehFeminino(perfil)
+    ? ''
+    : '\nUsuário do sexo masculino: adapte fisiologia, referências e recomendações exclusivamente para o perfil masculino.';
+  return montarPromptComPrincipios(`${base}${regraSexo}
 Use os dados reais do dossiê integrado do usuário (treino + dieta + corpo + equipamentos + exames + memória de longo prazo).
 Explique de forma clara, direta (colega) e científica o "porquê" fisiológico ou biomecânico (sem enrolação, sem elogios vazios, sem inventar dados).
 Se o usuário perguntar sobre "perda de gordura localizada", seja honesto com a ciência (déficit energético global reduz gordura sistêmica; não há queima localizada relevante).
@@ -1026,14 +1042,15 @@ Devolva APENAS JSON válido no esquema pedido:
 
 /** Conversa com Personal IA ou Nutricionista IA usando o dossiê longitudinal e histórico recente. */
 export async function conversarEspecialista({ papel = 'personal', pergunta, dossie = {}, historico = [], idsCatalogo = [] } = {}) {
+  const dossieLimpo = sanitizarDossieIA(dossie);
   const histTxt = (historico || []).slice(-6).map((m) => `${m.papel === 'usuario' ? 'Usuário' : 'Especialista'}: ${m.texto}`).join('\n');
   const catTxt = papel === 'personal' && idsCatalogo.length
     ? `\nIDs de exercícios disponíveis (use somente estes ao preencher treino_sugerido): ${idsCatalogo.slice(0, 90).join(', ')}`
     : '';
-  const txt = `${promptEspecialista(papel)}
+  const txt = `${promptEspecialista(papel, dossieLimpo?.perfil)}
 
 DOSSIÊ INTEGRADO DO USUÁRIO (JSON):
-${JSON.stringify(dossie)}${catTxt}
+${JSON.stringify(dossieLimpo)}${catTxt}
 
 HISTÓRICO RECENTE:
 ${histTxt || '(primeira mensagem)'}

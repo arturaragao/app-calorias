@@ -5,6 +5,7 @@ import { SUBMUSCULO_POR_ID } from './exercicios.js';
 import { calcular1RM, volumeSessao } from './treino.js';
 import { totalDia, distribuicaoRefeicoes, REFEICOES_PADRAO } from './diary.js';
 import { metaAguaEFSA, ultimosValoresExames, alertasExames } from './nutri-plus.js';
+import { ehFeminino } from './utils.js';
 
 const r0 = (v) => (v == null || !Number.isFinite(v) ? null : Math.round(v));
 const r1 = (v) => (v == null || !Number.isFinite(v) ? null : Math.round(v * 10) / 10);
@@ -168,7 +169,8 @@ export function montarDossieIntegrado({
   const diasPlantao = dias7.filter((d) => d.prontidao?.plantao || d.tags?.includes('plantao')).length;
   const noitesSonoRuim = dias7.filter((d) => d.prontidao?.sono === 'ruim' || d.tags?.includes('sono')).length;
   const dores = [...new Set(dias7.map((d) => d.prontidao?.dor).filter(Boolean))];
-  const cicloAtual = [...dias7].reverse().find((d) => d.prontidao?.ciclo)?.prontidao?.ciclo || null;
+  const fem = ehFeminino(perfil);
+  const cicloAtual = fem ? ([...dias7].reverse().find((d) => d.prontidao?.ciclo)?.prontidao?.ciclo || null) : null;
 
   return {
     perfil: {
@@ -215,7 +217,7 @@ export function montarDossieIntegrado({
       despensaEmCasa: emCasa,
     },
     exames: Object.keys(exCompacto).length ? { ultimos: exCompacto, alertas: exAlertas.map((a) => `${a.titulo}: ${a.valor} ${a.unidade} (${a.acao})`) } : null,
-    prontidao7d: { diasPlantao, noitesSonoRuim, dores, cicloAtual },
+    prontidao7d: fem ? { diasPlantao, noitesSonoRuim, dores, cicloAtual } : { diasPlantao, noitesSonoRuim, dores },
     memoriaLonga: (Array.isArray(memoriaLonga) ? memoriaLonga : []).slice(-40),
   };
 }

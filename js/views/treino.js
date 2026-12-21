@@ -5,7 +5,7 @@ import { estado, salvarConfig, lerDia, gravarDia, pesoAtual } from '../state.js'
 import { htmlFaixaProjeto, folhaProjeto } from './projeto-ui.js';
 import { ic } from '../icones.js';
 import { topo, esc, $, aviso, abrirFolha, fecharFolha, vibrar, confirmar } from '../ui.js';
-import { chaveData, somarDias, fmtData, fmtNum, lerNumero } from '../utils.js';
+import { chaveData, somarDias, fmtData, fmtNum, lerNumero, ehFeminino } from '../utils.js';
 import {
   EQUIPAMENTOS, EQUIPAMENTOS_PADRAO, MODALIDADES_TREINO, MODELOS_ROTINA_MODALIDADE,
   METAS_VOLUME_PRESETS, ROTINAS_PADRAO_INFERIOR,
@@ -15,7 +15,7 @@ import {
 import {
   calcular1RM, calcularAnilhas, volumeSessao, ordenarSessoes, ultimaExecucao,
   sugerirProximaCarga, calcularFadigaSubmusculos, detectarNegligenciados,
-  gerarSugestaoTreino, resumoSessao, importarHevyCSV, extrairRotinasDoHistorico,
+  gerarSugestaoTreino, estimarDuracaoTreino, resumoSessao, importarHevyCSV, extrairRotinasDoHistorico,
   decodificarCsvBytes, limparTextoCorrompido, contarSeriesPorGrupo,
   calcularFimSugerido, gerarSeriesAquecimento, equivalentesExercicio,
 } from '../treino.js';
@@ -224,12 +224,13 @@ async function carregarDados(forcar = false) {
     lerDia(hoje).catch(() => null),
     lerDia(somarDias(hoje, -1)).catch(() => null),
   ]);
+  const fem = ehFeminino(estado.perfil);
   prontidaoRecenteCache = [dHoje, dOntem].filter(Boolean).map((d) => ({
     data: d.data,
     sono: d.prontidao?.sono || (d.tags?.includes('sono') ? 'ruim' : null),
     plantao: !!(d.prontidao?.plantao || d.tags?.includes('plantao')),
     dor: d.prontidao?.dor || '',
-    ciclo: d.prontidao?.ciclo || null,
+    ciclo: fem ? (d.prontidao?.ciclo || null) : null,
   }));
   pesoRecente = pAtual || estado.perfil?.peso || 0;
   sessoesCache = ordenarSessoes(ws.map(([, v]) => v).filter(Boolean).map((s) => ({
@@ -383,6 +384,9 @@ function assinaturaHojeAtual() {
     feedbacksRP: cfgTreino().feedbacksRP || {},
     memoriaFatos: estado.config.iaMemoria?.fatos || [],
     prontidaoRecente: prontidaoRecenteCache,
+    equipamentos: equipsUsuario(),
+    maxHalterKg: equipOptsUsuario().maxHalterKg ?? null,
+    catalogoTam: catalogoAtual().length,
     hoje: chaveData(),
   });
 }
@@ -409,18 +413,17 @@ function htmlCartaoTreinoHojeSkeleton() {
 function htmlCartaoTreinoHoje(dados) {
   if (!dados) return htmlCartaoTreinoHojeSkeleton();
   const prox = dados.proximo?.rotina || null;
+  const sug = dados.sugestao || null;
   const cat = catalogoAtual();
-  const nomeProx = prox ? limparTextoCorrompido(prox.nome) : 'Treino inteligente';
-  const qtdEx = prox?.exercicios?.length || 0;
-  const metaProx = prox
-    ? [
-      qtdEx ? `${qtdEx} ${qtdEx === 1 ? 'exercício' : 'exercícios'}` : '',
-      dados.proximo.diasDesdeProxima === 0
-        ? 'feito hoje'
-        : dados.proximo.diasDesdeProxima > 0
-          ? `há ${dados.proximo.diasDesdeProxima}d`
-          : (sessoesCache.length ? 'ainda não feito' : 'pronto para estrear'),
-    ].filter(Boolean).join(' · ')
+  const nomeProx = sug
+    ? limparTextoCorrompido(sug.baseRotinaNome || sug.nome)
+    : (prox ? limparTextoCorrompido(prox.nome) : 'Treino inteligente');
+  const est = sug || estimarDuracaoTreino(prox?.exercicios || []);
+  const qtdEx = est.totalExercicios || 0;
+  const totalSeries = est.totalSeries || 0;
+  const duracaoMin = est.duracaoMin || 0;
+  const metaProx = qtdEx
+    ? `${qtdEx} ${qtdEx === 1 ? 'exercício' : 'exercícios'} · ${totalSeries} séries · ~${duracaoMin} min`
     : `${equipsUsuario().length} equipamentos disponíveis`;
 
   const badgeCls = dados.diasSemTreinar !== null && dados.diasSemTreinar >= 4
@@ -454,7 +457,14 @@ function htmlCartaoTreinoHoje(dados) {
       </div>`
     : '';
 
-  const previewEx = prox?.exercicios?.slice(0, 2).map((it) => formatarNomeExercicio(buscarExercicio(it.id, cat)?.nome || limparTextoCorrompido(it.nome) || it.id)).join(', ');
+  const previewEx = (sug?.exercicios || prox?.exercicios || []).map((it) => formatarNomeExercicio(buscarExercicio(it.id, cat)?.nome || limparTextoCorrompido(it.nome) || it.id)).join(', ');
+  const attrComecar = sessaoAtiva
+    ? 'data-iniciar-vazio'
+    : sug?.exercicios?.length
+      ? 'data-iniciar-sugestao'
+      : prox
+        ? `data-iniciar-rotina="${esc(prox.id)}"`
+        : 'data-gerar-auto';
 
   return `<article class="th-card" aria-label="Treino de hoje">
     <div class="th-head">
@@ -473,11 +483,12 @@ function htmlCartaoTreinoHoje(dados) {
       </button>
       <div class="th-info">
         <div>
-          <div class="th-rotulo">${prox ? 'Próximo da rotina' : 'Sugestão de hoje'}</div>
+          <div class="th-rotulo">${sug ? 'Treino montado' : prox ? 'Próximo da rotina' : 'Sugestão de hoje'}</div>
           <div class="th-nome">${esc(nomeProx)}</div>
-          <div class="th-meta">${esc(metaProx || previewEx || 'Monte sua rotina')}</div>
+          <div class="th-meta num">${esc(metaProx)}</div>
+          ${previewEx ? `<div class="th-preview" title="${esc(previewEx)}">${esc(previewEx)}</div>` : ''}
         </div>
-        <button type="button" class="hv-btn-azul th-btn-start" ${sessaoAtiva ? 'data-iniciar-vazio' : prox ? `data-iniciar-rotina="${esc(prox.id)}"` : 'data-gerar-auto'}>
+        <button type="button" class="hv-btn-azul th-btn-start" ${attrComecar}>
           ${ic('play', 'p')} <span>${rotuloAcao}</span>
         </button>
         ${focoChips ? `<div class="th-foco-bloco">
@@ -512,6 +523,11 @@ function agendarTreinoHoje(seqAtual) {
       feedbacksRP: cfgTreino().feedbacksRP || {},
       memoriaFatos: estado.config.iaMemoria?.fatos || [],
       prontidaoRecente: prontidaoRecenteCache,
+      equipamentos: equipsUsuario(),
+      catalogo: catalogoAtual(),
+      maxHalterKg: equipOptsUsuario().maxHalterKg ?? null,
+      qtdHalteres: equipOptsUsuario().qtdHalteres ?? null,
+      cicloPadraoS: cfgTreino().cicloPadraoS ?? 180,
       hoje: chaveData(),
       agoraMs: Date.now(),
     });
@@ -823,6 +839,17 @@ function ligarEventosHome() {
     }
     if (e.target.closest('[data-sinc-hevy]')) return sincronizarRotinasDoHistorico();
     if (e.target.closest('[data-iniciar-vazio]')) return sessaoAtiva ? desenharSessao() : iniciarSessao({ nome: 'Treino livre', exercicios: [] });
+    if (e.target.closest('[data-iniciar-sugestao]')) {
+      const sug = cacheTreinoHoje.dados?.sugestao;
+      if (sug?.exercicios?.length) {
+        return iniciarSessao({
+          nome: sug.baseRotinaNome || sug.nome || 'Treino de hoje',
+          exercicios: structuredClone(sug.exercicios),
+          rotinaId: sug.baseRotinaId || null,
+        });
+      }
+      return iniciarTreinoInteligente('auto');
+    }
     if (e.target.closest('[data-gerar-auto]')) return iniciarTreinoInteligente('auto');
     const irRot = e.target.closest('[data-iniciar-rotina]');
     if (irRot) return iniciarPorRotina(irRot.dataset.iniciarRotina);
@@ -894,15 +921,23 @@ async function iniciarTreinoInteligente(foco, subId = null, prioridadesExtras = 
   const basePrios = estado.config.projeto?.prioridades || [];
   const prios = prioridadesExtras?.length ? [...new Set([...prioridadesExtras, ...basePrios])] : basePrios;
   const exercicios = gerarSugestaoTreino(sessoesCache, equipsUsuario(), catalogoAtual(), {
-    foco, subId, qtdExercicios: 5, prioridades: prios, ...equipOptsUsuario(),
+    foco,
+    subId,
+    prioridades: prios,
+    rotinas: rotinasCache,
+    rotinaPreferida: cacheTreinoHoje.dados?.proximo?.rotina || null,
+    estadoFadiga: fadigaAtual,
+    cicloPadraoS: cfgTreino().cicloPadraoS ?? 180,
+    ...equipOptsUsuario(),
   });
+  const est = estimarDuracaoTreino(exercicios);
   const nome = subId
     ? `Foco: ${SUBMUSCULO_POR_ID[subId]?.curto || 'Região'}`
     : prioridadesExtras?.length
       ? `Foco: ${prioridadesExtras.slice(0, 2).map((id) => SUBMUSCULO_POR_ID[id]?.curto || id).join(' + ')}${prioridadesExtras.length > 2 ? ` +${prioridadesExtras.length - 2}` : ''}`
       : 'Treino inteligente';
   if (await iniciarSessao({ nome, exercicios })) {
-    aviso('Treino montado com base nos músculos descansados e abaixo da meta.');
+    aviso(`Treino montado: ${est.totalExercicios} exercícios · ${est.totalSeries} séries (~${est.duracaoMin} min).`);
   }
 }
 

@@ -1,7 +1,9 @@
 // treino-hoje.js — lógica pura (sem DOM, sem IA) do cartão "Treino de hoje" e da ordem das abas/cartões de Treino.
 // Reaproveita dados já calculados por treino.js (fadiga, sessões, rotinas) e segue as regras de prioridade da aba Corpo.
 
-import { ordenarSessoes, limparTextoCorrompido } from './treino.js';
+import {
+  ordenarSessoes, limparTextoCorrompido, gerarSugestaoTreino, estimarDuracaoTreino, MIN_MINUTOS_SERIE,
+} from './treino.js';
 import { SUBMUSCULO_POR_ID } from './exercicios.js';
 import { chaveData } from './utils.js';
 
@@ -455,6 +457,11 @@ export function calcularTreinoHoje({
   feedbacksRP = {},
   memoriaFatos = [],
   prontidaoRecente = [],
+  equipamentos = [],
+  catalogo = [],
+  maxHalterKg = null,
+  qtdHalteres = null,
+  cicloPadraoS = MIN_MINUTOS_SERIE * 60,
   hoje = chaveData(),
   agoraMs = Date.now(),
 } = {}) {
@@ -475,12 +482,39 @@ export function calcularTreinoHoje({
     problemas,
     temSessoes: (sessoes || []).length > 0,
   });
+
+  let sugestao = null;
+  if (Array.isArray(catalogo) && catalogo.length && Array.isArray(equipamentos) && equipamentos.length) {
+    const exercicios = gerarSugestaoTreino(sessoes, equipamentos, catalogo, {
+      prioridades,
+      rotinas,
+      rotinaPreferida: proximo?.rotina || null,
+      estadoFadiga,
+      maxHalterKg,
+      qtdHalteres,
+      cicloPadraoS,
+      agoraMs,
+    });
+    if (exercicios.length) {
+      const est = estimarDuracaoTreino(exercicios, MIN_MINUTOS_SERIE);
+      const baseNome = proximo?.rotina ? limparTextoCorrompido(proximo.rotina.nome) : '';
+      sugestao = {
+        nome: baseNome ? `${baseNome} (sugerido)` : 'Treino de hoje',
+        baseRotinaId: proximo?.rotina?.id || null,
+        baseRotinaNome: baseNome || null,
+        exercicios,
+        ...est,
+      };
+    }
+  }
+
   const perguntaPersonal = proximo?.rotina
     ? `Hoje é dia de "${limparTextoCorrompido(proximo.rotina.nome)}". ${recomendacao} O que você recomenda ajustar?`
     : `${recomendacao} Monte uma sugestão curta para o treino de hoje.`;
 
   return {
     proximo,
+    sugestao,
     foco: focoInfo.focar,
     evitar: focoInfo.evitar,
     totalAbaixoMev: focoInfo.totalAbaixoMev,
@@ -493,7 +527,7 @@ export function calcularTreinoHoje({
 }
 
 /** Assinatura leve para guardar o resultado em memória e recalcular só quando algo muda. */
-export function assinaturaTreinoHoje({ rotinas = [], sessoes = [], prioridades = [], feedbacksRP = {}, memoriaFatos = [], prontidaoRecente = [], hoje = chaveData() } = {}) {
+export function assinaturaTreinoHoje({ rotinas = [], sessoes = [], prioridades = [], feedbacksRP = {}, memoriaFatos = [], prontidaoRecente = [], equipamentos = [], maxHalterKg = null, catalogoTam = 0, hoje = chaveData() } = {}) {
   const ultSes = sessoes?.[0];
   return [
     hoje,
@@ -507,5 +541,8 @@ export function assinaturaTreinoHoje({ rotinas = [], sessoes = [], prioridades =
     Object.values(feedbacksRP || {}).map((f) => `${f?.dorArticular || 0}${f?.dorMuscular || 0}${f?.esforco || 0}`).join(''),
     (memoriaFatos || []).length,
     (prontidaoRecente || []).map((p) => `${p?.plantao ? 1 : 0}${p?.sono || ''}${p?.dor || ''}`).join(','),
+    (equipamentos || []).join(','),
+    maxHalterKg ?? '',
+    catalogoTam,
   ].join('|');
 }
