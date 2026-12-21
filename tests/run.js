@@ -1730,7 +1730,7 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
       throw new Error('graficoExercicioSVG sem pontos/tooltip interativos');
     }
     const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-    if (!sw.includes("const VERSAO = 'v51'")) throw new Error('sw.js não está em v51');
+    if (!sw.includes("const VERSAO = 'v52'")) throw new Error('sw.js não está em v52');
     if (/caches\.open\([^)]*midia/.test(sw) || sw.includes("resp.type === 'opaque'")) {
       throw new Error('sw.js ainda faz cache opaco pesado!');
     }
@@ -3024,6 +3024,79 @@ t('v50-a: lógica pura do arrastar (moverIndice)', async () => {
     if (!html.includes('mm-overlay')) throw new Error('faltou camada de cor');
     const htmlInt = MM.renderMapaMuscular({ latissimo: { status: 'fresco', recuperacao: 95, series7d: 4 } });
     if (!htmlInt.includes('mm-hits') || !htmlInt.includes('data-sub="latissimo"')) throw new Error('faltou camada interativa separada');
+  });
+}
+
+// ---------- v52: regressão layout.js (navIniciada), arraste, faixa semanal e limite de halteres ----------
+{
+  const { aplicarLayout } = await import('../js/layout.js');
+  const { estado } = await import('../js/state.js');
+
+  t('v52: aplicarLayout não lança navIniciada is not defined e reordena/oculta blocos', () => {
+    const prevDoc = globalThis.document;
+    const prevConfig = estado.config;
+    const fazerNo = (bloco = null) => {
+      const no = {
+        dataset: bloco ? { bloco } : {},
+        hidden: false,
+        parentElement: null,
+        replaceWith(novo) {
+          const p = this.parentElement;
+          const idx = p.children.indexOf(this);
+          if (idx >= 0) {
+            p.children[idx] = novo;
+            novo.parentElement = p;
+          }
+        },
+      };
+      return no;
+    };
+    const pai = { children: [] };
+    const bSemana = fazerNo('semana');
+    const bJejum = fazerNo('jejum');
+    const bAgua = fazerNo('agua');
+    for (const el of [bSemana, bJejum, bAgua]) {
+      el.parentElement = pai;
+      pai.children.push(el);
+    }
+    const raiz = { querySelectorAll: () => [bSemana, bJejum, bAgua] };
+    globalThis.document = {
+      querySelector: () => null,
+      createComment: () => fazerNo(null),
+    };
+    estado.config = { layout: { diario: { ordem: ['agua', 'semana'], ocultos: ['jejum'] } } };
+    try {
+      aplicarLayout(raiz, 'diario');
+      aplicarLayout(raiz, 'diario');
+      const ordem = pai.children.map((el) => el.dataset.bloco);
+      if (ordem.indexOf('agua') > ordem.indexOf('semana')) {
+        throw new Error(`ordem incorreta: ${ordem.join(',')}`);
+      }
+      eq(bJejum.hidden, true, 'jejum oculto');
+      eq(bAgua.hidden, false, 'agua visível');
+    } finally {
+      if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+      estado.config = prevConfig;
+    }
+  });
+
+  t('v52: limpeza de arraste entre rotas, faixa semanal com workouts e maxHalterKg ao salvar modalidade', () => {
+    const appSrc = readFileSync(new URL('../js/app.js', import.meta.url), 'utf8');
+    if (!/function limparHandlers[\s\S]*?_desligarArrastar\?\.\(\)/.test(appSrc)) {
+      throw new Error('limparHandlers em js/app.js precisa chamar _desligarArrastar?.()');
+    }
+    const corpoSrc = readFileSync(new URL('../js/views/corpo.js', import.meta.url), 'utf8');
+    if (!/function limpar\([\s\S]*?_desligarArrastar\?\.\(\)/.test(corpoSrc)) {
+      throw new Error('limpar em js/views/corpo.js precisa chamar _desligarArrastar?.()');
+    }
+    const treinoSrc = readFileSync(new URL('../js/views/treino.js', import.meta.url), 'utf8');
+    if (/selecionados\.has\('halteres'\)\s*\?\s*\(cfgTreino\(\)\.maxHalterKg/.test(treinoSrc)) {
+      throw new Error('js/views/treino.js não pode reusar cfgTreino().maxHalterKg ao sair de academia_completa');
+    }
+    const diarioSrc = readFileSync(new URL('../js/views/diario.js', import.meta.url), 'utf8');
+    if (!/situacoesSemana[\s\S]*?diaTeveTreino\(d,\s*c,\s*workouts\)/.test(diarioSrc)) {
+      throw new Error('situacoesSemana em js/views/diario.js precisa usar diaTeveTreino(d, c, workouts)');
+    }
   });
 }
 

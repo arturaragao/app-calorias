@@ -60,6 +60,7 @@ export function aplicarTema(tema) {
 const HANDLERS_TELA = ['onclick', 'oninput', 'onchange', 'onkeydown', 'onsubmit',
   'onpointerdown', 'onpointermove', 'onpointerup', 'onpointercancel', 'oncontextmenu'];
 function limparHandlers(tela) {
+  tela._desligarArrastar?.();
   for (const h of HANDLERS_TELA) tela[h] = null;
   const topoEl = $('#topo');
   if (topoEl) topoEl.onclick = null;

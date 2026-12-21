@@ -1922,7 +1922,6 @@ function folhaEquipamentos() {
     const modInfo = MODALIDADES_TREINO[modSel];
     const modelos = MODELOS_ROTINA_MODALIDADE[modSel] || [];
     const temHalter = selecionados.has('halteres');
-    const usarLimite = modSel === 'halteres_corpo' || Number(cfg.maxHalterKg) > 0;
 
     $('#eq-corpo', p).innerHTML = `
       <p class="mudo" style="margin-top:0">Escolha onde você treina hoje. O catálogo, o radar e o gerador de treinos respeitam os equipamentos e o limite de halteres.</p>
@@ -1990,7 +1989,7 @@ function folhaEquipamentos() {
         ...cfgTreino(),
         modalidade: modSel,
         qtdHalteres: modSel === 'halteres_corpo' ? qtdHalteres : 2,
-        maxHalterKg: modSel === 'academia_completa' ? null : (selecionados.has('halteres') ? (cfgTreino().maxHalterKg ?? null) : null),
+        maxHalterKg: modSel === 'academia_completa' ? null : (selecionados.has('halteres') ? maxHalterKg : null),
       };
       await salvarConfig();
       fecharFolha();

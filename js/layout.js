@@ -30,6 +30,14 @@ export function salvarOrdem(tela, novaOrdem) {
   return ordem;
 }
 
+let navIniciada = false;
+const tentarNav = () => {
+  if (!estado.config) return false;
+  aplicarLayoutNav();
+  navIniciada = true;
+  return true;
+};
+
 /** Reordena e esconde os [data-bloco] dentro de `raiz`, por contêiner. */
 export function aplicarLayout(raiz, tela) {
   if (typeof document !== 'undefined' && estado.config && !navIniciada) tentarNav();
@@ -94,13 +102,6 @@ export function aplicarLayoutNav() {
 
 // Auto-inicialização segura da barra de navegação sem precisar editar js/app.js
 if (typeof document !== 'undefined') {
-  let navIniciada = false;
-  const tentarNav = () => {
-    if (!estado.config) return false;
-    aplicarLayoutNav();
-    navIniciada = true;
-    return true;
-  };
   const mo = new MutationObserver(() => {
     if (estado.config && !navIniciada) tentarNav();
   });
@@ -113,7 +114,7 @@ if (typeof document !== 'undefined') {
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciarObservador, { once: true });
   else setTimeout(iniciarObservador, 0);
-  window.addEventListener('hashchange', () => { if (estado.config) aplicarLayoutNav(); });
+  window.addEventListener('hashchange', () => { if (estado.config && !navIniciada) tentarNav(); });
 }
 
 /** Botão discreto no fim da tela. */

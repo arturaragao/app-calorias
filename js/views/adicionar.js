@@ -24,7 +24,7 @@ import { motorIA, CHAVE_RASCUNHO_ROTULO } from '../ia.js';
 import { estadoVazio } from '../vazio.js';
 import { folhaSalvas } from './salvas.js';
 import { db } from '../db.js';
-import { aplicarLayout } from '../layout.js';
+import { aplicarLayout, ligarArrastarBlocos } from '../layout.js';
 import { refeicaoPeloHorario as sugerirRefeicao } from './sugestao.js';
 
 const LOTE = 30;
@@ -124,6 +124,7 @@ export async function render(tela) {
     </div>`;
 
   aplicarLayout(tela, 'adicionar');
+  ligarArrastarBlocos(tela, 'adicionar');
 
   const ini30 = somarDias(chaveData(), -30), ini60 = somarDias(chaveData(), -60);
   let [cat, diaryRows, rascRotulo, eqMapaCache] = await Promise.all([

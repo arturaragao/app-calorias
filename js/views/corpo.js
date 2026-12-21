@@ -21,6 +21,7 @@ const HANDLERS = ['onclick', 'oninput', 'onchange', 'onkeydown', 'onsubmit',
   'onpointerdown', 'onpointermove', 'onpointerup', 'onpointercancel', 'oncontextmenu'];
 
 function limpar(el) {
+  el._desligarArrastar?.();
   for (const h of HANDLERS) el[h] = null;
 }
 

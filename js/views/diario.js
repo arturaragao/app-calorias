@@ -98,13 +98,13 @@ function desenharTopo() {
 const SIT_ROTULO = { meta: 'na meta', acima: 'acima da meta', abaixo: 'abaixo da meta' };
 
 /** Situação de cada dia passado da semana (cor do ponto, como o calendário do Progresso); hoje fica neutro. */
-async function situacoesSemana(ini, ativos, peso) {
+async function situacoesSemana(ini, ativos, peso, workouts = []) {
   const hoje = chaveData(), out = {};
   await Promise.all(Array.from({ length: 7 }, async (_, i) => {
     const c = somarDias(ini, i);
     if (!ativos.has(c) || c >= hoje) return;
     const d = c === estado.dataAtual ? dia : await lerDia(c);
-    out[c] = situacaoDia({ tot: totalDia(d), meta: metaDoDia(estado.metas, c, peso, { treino: ehTreino(d) }) });
+    out[c] = situacaoDia({ tot: totalDia(d), meta: metaDoDia(estado.metas, c, peso, { treino: diaTeveTreino(d, c, workouts) }) });
   }));
   return out;
 }
@@ -346,7 +346,7 @@ async function desenhar() {
     if (!vivo()) return;
     completarHeroi(ctxHeroi);
     ligarHeroi();
-    setTimeout(() => completarDiario(vivo, { ativos, peso, ehHoje, restMacros }), 0);
+    setTimeout(() => completarDiario(vivo, { ativos, peso, ehHoje, restMacros, workouts }), 0);
   });
   if (ehHoje && estado.config.jejum?.ativo) desenharJejum();
   if (ehHoje) import('./checkin-ui.js').then((m) => m.cartaoCheckin(tela.querySelector('.checkin-card'), desenhar)).catch(() => {});
@@ -360,7 +360,7 @@ async function desenhar() {
 }
 
 /** 2ª etapa do desenho: lê o que não aparece no topo e atualiza só os pedaços afetados (sem refazer a tela). */
-async function completarDiario(vivo, { ativos, peso, ehHoje, restMacros }) {
+async function completarDiario(vivo, { ativos, peso, ehHoje, restMacros, workouts = [] }) {
   if (!vivo()) return;
   const data = estado.dataAtual;
   const [fotosLidas, dias, bk, ontem, recentes, sits, baseLida, eqLido] = await Promise.all([
@@ -369,7 +369,7 @@ async function completarDiario(vivo, { ativos, peso, ehHoje, restMacros }) {
     diasSemBackup().catch(() => ({ dias: 0 })),
     lerDia(somarDias(data, -1)),
     diariosRecentes(30).catch(() => []),
-    situacoesSemana(somarDias(data, -diaSemana(data)), ativos, peso),
+    situacoesSemana(somarDias(data, -diaSemana(data)), ativos, peso, workouts),
     baseCache ? Promise.resolve(baseCache) : carregarBase().catch(() => null),
     lerEquivalentesKv(db).catch(() => ({})),
   ]);

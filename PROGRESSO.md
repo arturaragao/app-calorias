@@ -1,6 +1,8 @@
 # PROGRESSO
 
-**Etapa atual:** v48 (**Dieta** — botão + fixo na busca, g/mL por padrão, % ultraprocessados, aviso de sódio, plantas/semana, micronutrientes por equivalente TBCA/TACO, reabrir folha após recarga).
+**Etapa atual:** v52 (**Dieta** — correção do erro `navIniciada` ao abrir abas, limpeza de arraste entre telas, faixa semanal considerando treinos e restauração do limite de 24 kg nos halteres).
+
+**Dieta v52 (2026-12-20)** — Corrige `ReferenceError: navIniciada is not defined` em `js/layout.js` (que bloqueava Diário, Adicionar, Evolução e Registros); limpa listeners de arraste ao trocar de tela em `app.js`/`corpo.js` e liga arraste na aba Adicionar; `situacoesSemana` no Diário agora considera `workouts` registrados; salvar modalidade em Treino restaura `maxHalterKg` (24 kg) ao voltar de Academia Completa; evita religar arraste da `.nav` a cada `hashchange`.
 
 **Dieta v48 (2026-12-20)** — Antigravity (2 tarefas) + Duet: + fixo em coluna de 44 px e nome com reticências; unidade padrão g/mL; % kcal de ultraprocessados (NOVA), aviso ao passar de 2.000 mg de sódio, contador de plantas distintas na semana (meta 30); equivalente TBCA/TACO para micronutrientes (impresso > equivalente > estimado por IA, com origem visível); reabrir folha de quantidade/rótulo após recarga. 281 testes.
 
