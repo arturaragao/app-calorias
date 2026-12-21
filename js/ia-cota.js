@@ -4,7 +4,7 @@
 import { chaveData } from './utils.js';
 
 const USO_LS = 'iaUso', LIMITE_LS = 'iaLimite';
-export const LIMITE_PADRAO = 20;
+export const LIMITE_PADRAO = 60;
 
 const ler = (s, k) => { try { return s?.getItem(k) ?? null; } catch { return null; } };
 const gravar = (s, k, v) => { try { s?.setItem(k, v); } catch {} };

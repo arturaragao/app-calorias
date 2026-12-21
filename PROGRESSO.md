@@ -1,6 +1,8 @@
 # PROGRESSO
 
-**Etapa atual:** v53 (**Dieta** — as 8 melhorias: itens recorrentes 1 toque, gerador de séries de aquecimento, saldo semanal, TDEE resiliente a faltas/ciclo/plantão, troca rápida por exercício equivalente, prontidão diária, pulsos proteicos e modo Dia de Plantão).
+**Etapa atual:** v54 (**Dieta** — câmera traseira direta em todo o app, leitura de rótulo rápida sem thinking e com fallback real, rodízio de múltiplas chaves Google no app e no Worker, cota padrão 60/dia e plano B via Gemini/Claude).
+
+**Dieta v54 (2026-12-20)** — Câmera traseira direta via `getUserMedia` (fallback para `<input capture="environment">`) em rótulo, prato, cardápio, restaurante, fotos de refeição, progresso corporal, exames e lista/cupom; compressão de rótulo otimizada (1152 px / 0,74); `thinkingBudget: 0` no Gemini 2.5 e timeout 28 s com fallback real entre modelos e rodízio de múltiplas chaves Google (até 3+ contas) no app e no Cloudflare Worker (`GEMINI_API_KEYS`); limite diário padrão subiu de 20 para 60; plano B no rótulo para copiar prompt, abrir app Gemini/Claude e colar resposta JSON.
 
 **Dieta v53 (2026-12-20)** — Implementação completa das 8 melhorias: (1) itens recorrentes com 1 toque por dia da semana e sincronização; (2) gerador de séries de aquecimento arredondadas para barra/anilhas da casa, halteres e máquinas; (3) saldo semanal ("banco da semana") de kcal e proteína no Diário sem vermelho punitivo; (4) gasto real (TDEE) resiliente a lacunas ≥4 dias e oscilações hídricas (pós-plantão/fase do ciclo), segurando ajuste no check-in semanal; (5) troca rápida de exercício por equivalente compatível com equipamento de casa; (6) prontidão diária (sono, dor articular, plantão, ciclo) integrada ao cartão Treino de hoje e ao dossiê IA; (7) indicador de pulsos proteicos (limiar de leucina) no resumo do Diário; (8) modo Dia de Plantão com horários flexíveis e Chef priorizando opções portáteis.
 

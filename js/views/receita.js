@@ -9,6 +9,7 @@ import { fmtKcal, fmtMacro, fmtNum, lerNumero } from '../utils.js';
 import { ic } from '../icones.js';
 import { paresCoccao, pesoProntoEstimado } from '../planejamento.js';
 import { comprimir, fotosDe, gravarFotos } from '../photos.js';
+import { ligarBotaoCamera } from './camera.js';
 import { correspondencias } from '../foods.js';
 
 let rec, cat, tela, pares, fotoPendente = null;
@@ -35,7 +36,7 @@ export async function render(t) {
     </form>
     <div class="acoes-rolar" role="group" aria-label="Ações da receita">
       <button class="btn peq suave" data-importar>${ic('clipboard-paste')} Importar texto ou link</button>
-      <label class="btn peq suave">${ic('camera')} Foto da receita<input type="file" accept="image/*" data-foto-rec hidden></label>
+      <label class="btn peq suave">${ic('camera')} Foto da receita<input type="file" accept="image/*" capture="environment" data-foto-rec hidden></label>
       ${rec.id ? `<button class="btn peq" data-escalar>${ic('scaling')} Escalar</button><button class="btn peq" data-duplicar-rec>${ic('copy')} Duplicar</button>` : ''}</div>
     <div class="card"><div class="card-tit"><h2>Ingredientes</h2><button class="btn peq" data-add-ing>+ Ingrediente</button></div>
       <ul class="itens" id="ings"></ul></div>
@@ -44,13 +45,19 @@ export async function render(t) {
     <div class="linha">${rec.id ? '<button class="btn perigo" data-apagar>Excluir</button>' : ''}<button class="btn prim" data-salvar>Salvar receita</button></div>`;
   desenharIngs();
   desenharFoto();
-  tela.onchange = async (e) => {
-    if (!e.target.matches('[data-foto-rec]')) return;
-    const arq = e.target.files[0];
-    if (!arq) return;
+  const aplicarFotoRec = async (arq) => {
     try { fotoPendente = await comprimir(arq); } catch { return aviso('Não consegui ler essa imagem.'); }
     if (rec.id) { await gravarFotos('receita', rec.id, [{ id: 'capa', blob: fotoPendente, ts: Date.now() }]); fotoPendente = null; }
     desenharFoto();
+  };
+  ligarBotaoCamera(tela.querySelector('[data-foto-rec]')?.closest('label'), {
+    titulo: 'Foto da receita',
+    aoCapturar: aplicarFotoRec,
+  });
+  tela.onchange = async (e) => {
+    if (!e.target.matches('[data-foto-rec]')) return;
+    const arq = e.target.files[0];
+    if (arq) await aplicarFotoRec(arq);
   };
   const f = $('#fr', tela);
   f.addEventListener('input', () => { lerCabecalho(); desenharTotais(); });

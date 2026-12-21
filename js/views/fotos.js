@@ -3,14 +3,19 @@
 import { fotosDe, gravarFotos, adicionarFoto } from '../photos.js';
 import { ic } from '../icones.js';
 import { abrirFolha, esc, aviso, ICONES } from '../ui.js';
+import { ligarBotaoCamera } from './camera.js';
 import { fmtData } from '../utils.js';
 
 export async function folhaFotos(data, refId, nomeRef, aoMudar) {
   let urls = [];
   const limpar = () => { urls.forEach(URL.revokeObjectURL); urls = []; };
   const p = abrirFolha(`Fotos — ${nomeRef} (${fmtData(data)})`, `
-    <label class="btn prim bloco" style="margin-bottom:10px">${ic('camera')} Tirar ou escolher foto
-      <input type="file" accept="image/*" id="arq" hidden></label>
+    <div class="grade2" style="margin-bottom:10px">
+      <label class="btn prim" data-cam-ref>${ic('camera')} Tirar foto
+        <input type="file" accept="image/*" capture="environment" id="arq" hidden></label>
+      <label class="btn">${ic('upload')} Galeria
+        <input type="file" accept="image/*" id="arq-gal" hidden></label>
+    </div>
     <p class="mudo">A foto é comprimida (~1280 px) e fica só neste aparelho. Para estimar porções, mande a foto ao Claude no chat e lance pela Adição rápida.</p>
     <div id="lst"></div>`, { fechar: () => { limpar(); aoMudar?.(); } });
 
@@ -26,10 +31,7 @@ export async function folhaFotos(data, refId, nomeRef, aoMudar) {
   };
   await desenhar();
 
-  p.querySelector('#arq').onchange = async (e) => {
-    const arq = e.target.files[0];
-    e.target.value = '';
-    if (!arq) return;
+  const salvarArq = async (arq) => {
     try {
       const tam = await adicionarFoto(data, refId, arq);
       aviso(`Foto salva (${Math.round(tam / 1024)} KB)`);
@@ -38,6 +40,17 @@ export async function folhaFotos(data, refId, nomeRef, aoMudar) {
       console.error(err);
       aviso('Não foi possível salvar a foto neste navegador.');
     }
+  };
+  ligarBotaoCamera(p.querySelector('[data-cam-ref]'), { titulo: `Foto — ${nomeRef}`, aoCapturar: salvarArq });
+  p.querySelector('#arq').onchange = async (e) => {
+    const arq = e.target.files[0];
+    e.target.value = '';
+    if (arq) await salvarArq(arq);
+  };
+  p.querySelector('#arq-gal').onchange = async (e) => {
+    const arq = e.target.files[0];
+    e.target.value = '';
+    if (arq) await salvarArq(arq);
   };
   let timer;
   p.addEventListener('input', (e) => {

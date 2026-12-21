@@ -7,6 +7,7 @@ import { metaDoDia } from '../goals.js';
 import { erroCombinacao, fracaoProximaRefeicao } from '../inteligencia.js';
 import { estimarRestaurante, motorIA, rotuloCota } from '../ia.js';
 import { comprimir } from '../photos.js';
+import { ligarBotaoCamera } from './camera.js';
 import { abrirFolha, fecharFolha, aviso, esc, ic, ICONES, $, $$, vibrar } from '../ui.js';
 import { fmtKcal, fmtMacro, fmtNum } from '../utils.js';
 import { refeicaoPeloHorario } from './sugestao.js';
@@ -23,19 +24,23 @@ export async function folhaRestaurante({ data = estado.dataAtual, refId = refeic
       <label class="btn">Da galeria<input type="file" accept="image/*" hidden></label></div>
     <p class="mudo ia-cota" id="cota"></p>`, { foco: false });
   rotuloCota({ comImagem: true }).then((t) => { if ($('#cota', p)) $('#cota', p).textContent = t; }).catch(() => {});
+  const processarArq = async (arq) => {
+    let blob;
+    try { blob = await comprimir(arq); } catch { return aviso('Não consegui ler essa imagem.'); }
+    p.innerHTML = p.innerHTML.split('</h2>')[0] + '</h2><p class="mudo" role="status">Lendo o cardápio…</p>';
+    try {
+      const r = await estimarRestaurante(blob);
+      await escolher(p, r, { data, refId, aoLancar });
+    } catch (e) {
+      p.insertAdjacentHTML('beforeend', `<p class="erro">${esc(e.message)}</p>`);
+    }
+  };
+  const camLbl = p.querySelector('input[capture="environment"]')?.closest('label');
+  ligarBotaoCamera(camLbl, { titulo: 'Fotografar cardápio', aoCapturar: processarArq });
   $$('input[type=file]', p).forEach((inp) => {
     inp.onchange = async () => {
       const arq = inp.files[0];
-      if (!arq) return;
-      let blob;
-      try { blob = await comprimir(arq); } catch { return aviso('Não consegui ler essa imagem.'); }
-      p.innerHTML = p.innerHTML.split('</h2>')[0] + '</h2><p class="mudo" role="status">Lendo o cardápio…</p>';
-      try {
-        const r = await estimarRestaurante(blob);
-        await escolher(p, r, { data, refId, aoLancar });
-      } catch (e) {
-        p.insertAdjacentHTML('beforeend', `<p class="erro">${esc(e.message)}</p>`);
-      }
+      if (arq) await processarArq(arq);
     };
   });
   if (arquivo) entregarImagem(p, arquivo);

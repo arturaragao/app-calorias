@@ -19,6 +19,23 @@ export const TOOLS_GEMINI_PERMITIDAS = new Set(['url_context', 'google_search'])
 const COTA_PADRAO_DIA = 400;
 const COTA_TTL_SEG = 2 * 86400;
 const LIMITE_ENVIO = 6 * 1024 * 1024; // /sync/enviar
+const STATUS_RETRY_CHAVE = new Set([401, 403, 429, 500, 502, 503, 504]);
+
+export function chavesGeminiEnv(env) {
+  const bruto = [
+    ...String(env?.GEMINI_API_KEYS || '').split(/[,;\r\n]+/),
+    String(env?.GEMINI_API_KEY || ''),
+  ];
+  const vistas = new Set();
+  const out = [];
+  for (const raw of bruto) {
+    const k = raw.trim();
+    if (!k || vistas.has(k)) continue;
+    vistas.add(k);
+    out.push(k);
+  }
+  return out;
+}
 export { ContaSync } from './conta-sync.js';
 const enc = new TextEncoder();
 
@@ -188,9 +205,11 @@ export default {
     const rota = url.pathname;
 
     if (rota === '/health' && request.method === 'GET') {
+      const nChaves = chavesGeminiEnv(env).length;
       return json({
         ok: true,
-        ia: !!env.GEMINI_API_KEY,
+        ia: nChaves > 0,
+        iaChaves: nChaves,
         drive: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.DIETA_KV),
         sync: !!env.CONTA_SYNC,
       }, 200, request);
@@ -290,7 +309,8 @@ export default {
     if (rota === '/ia/gemini' && request.method === 'POST') {
       const ses = await exigirSessao(request, env);
       if (!ses) return json({ erro: 'Sessão inválida.' }, 401, request);
-      if (!env.GEMINI_API_KEY) return json({ erro: 'Chave GEMINI_API_KEY não configurada no servidor.' }, 503, request);
+      const chaves = chavesGeminiEnv(env);
+      if (!chaves.length) return json({ erro: 'Chave GEMINI_API_KEY não configurada no servidor.' }, 503, request);
       const cl = Number(request.headers.get('content-length') || 0);
       if (cl > MAX_CORPO_GEMINI_BYTES) return json({ erro: 'Corpo da requisição excede 8 MB.' }, 413, request);
       const bruto = await request.text();
@@ -303,14 +323,41 @@ export default {
       if (!val.ok) return json({ erro: val.erro }, 400, request);
       const cota = await consumirCotaDiaria(env.DIETA_KV, ses.email, env.IA_COTA_DIARIA || COTA_PADRAO_DIA);
       if (!cota.ok) return json({ erro: `Cota diária da IA atingida (${cota.limite}/dia).` }, 429, request);
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${mod}:generateContent`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
-        body: JSON.stringify(payload),
-      });
-      const txt = await r.text();
-      return new Response(txt, {
-        status: r.status,
+      const inicio = Math.floor(Date.now() / 60000) % chaves.length;
+      const corpoGemini = JSON.stringify(payload);
+      let ultStatus = 502;
+      let ultTxt = JSON.stringify({ erro: 'Falha ao consultar Gemini.' });
+      for (let i = 0; i < chaves.length; i++) {
+        const chave = chaves[(inicio + i) % chaves.length];
+        const ctl = new AbortController();
+        const tm = setTimeout(() => ctl.abort(), 16000);
+        let r, txt;
+        try {
+          r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${mod}:generateContent`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': chave },
+            body: corpoGemini,
+            signal: ctl.signal,
+          });
+          txt = await r.text();
+        } catch (e) {
+          ultStatus = e?.name === 'AbortError' ? 504 : 502;
+          ultTxt = JSON.stringify({ error: { message: e?.name === 'AbortError' ? 'Tempo limite atingido na chave Gemini.' : 'Falha de rede ao consultar Gemini.' } });
+          continue;
+        } finally {
+          clearTimeout(tm);
+        }
+        if (r.ok || !STATUS_RETRY_CHAVE.has(r.status) || i === chaves.length - 1) {
+          return new Response(txt, {
+            status: r.status,
+            headers: { 'Content-Type': 'application/json; charset=utf-8', ...corsHeaders(request) },
+          });
+        }
+        ultStatus = r.status;
+        ultTxt = txt;
+      }
+      return new Response(ultTxt, {
+        status: ultStatus,
         headers: { 'Content-Type': 'application/json; charset=utf-8', ...corsHeaders(request) },
       });
     }

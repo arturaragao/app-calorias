@@ -23,7 +23,7 @@ export async function comprimir(arquivo, { max = LADO_MAX, qualidade = QUALIDADE
 }
 
 /** Comprime e devolve como data URL JPEG (útil para guardar rascunho em kv entre recarregamentos). */
-export async function comprimirDataUrl(arquivo, opcoes = { max: 1600, qualidade: 0.8 }) {
+export async function comprimirDataUrl(arquivo, opcoes = { max: 1152, qualidade: 0.74 }) {
   const blob = await comprimir(arquivo, opcoes);
   return new Promise((ok, erro) => {
     const r = new FileReader();

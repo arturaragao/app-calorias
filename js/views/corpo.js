@@ -4,6 +4,7 @@ import { db } from '../db.js';
 import { estado } from '../state.js';
 import { ic } from '../icones.js';
 import { comprimir } from '../photos.js';
+import { ligarBotaoCamera } from './camera.js';
 import { motorIA, lerLaudoExameFoto } from '../ia.js';
 import {
   ANALITOS_EXAMES, ANALITO_POR_ID, referenciaPadraoAnalito,
@@ -332,23 +333,25 @@ async function renderExames(el) {
         <label class="btn">${ic('upload', 'p')} Galeria (até 3)<input type="file" accept="image/*" multiple hidden></label>
       </div>
       <div id="ex-foto-st" class="mudo" style="margin-top:10px"></div>`, { foco: false });
-    p.querySelectorAll('input[type=file]').forEach((inp) => {
-      inp.onchange = async () => {
-        const arqs = [...(inp.files || [])].slice(0, 3);
-        if (!arqs.length) return;
-        $('#ex-foto-st', p).textContent = 'Extraindo valores do laudo…';
-        try {
-          const blobs = await Promise.all(arqs.map((a) => comprimir(a)));
-          const ext = await lerLaudoExameFoto(blobs);
-          fecharFolha();
-          if (!Object.keys(ext.valores || {}).length) {
-            return aviso(ext.obs || 'Não encontrei valores legíveis na foto.');
-          }
-          setTimeout(() => abrirEditorExame(ext, true), 260);
-        } catch (err) {
-          $('#ex-foto-st', p).textContent = err?.message || 'Erro ao ler o laudo.';
+    const lerArqs = async (arqs) => {
+      if (!arqs.length) return;
+      $('#ex-foto-st', p).textContent = 'Extraindo valores do laudo…';
+      try {
+        const blobs = await Promise.all(arqs.map((a) => comprimir(a)));
+        const ext = await lerLaudoExameFoto(blobs);
+        fecharFolha();
+        if (!Object.keys(ext.valores || {}).length) {
+          return aviso(ext.obs || 'Não encontrei valores legíveis na foto.');
         }
-      };
+        setTimeout(() => abrirEditorExame(ext, true), 260);
+      } catch (err) {
+        $('#ex-foto-st', p).textContent = err?.message || 'Erro ao ler o laudo.';
+      }
+    };
+    const camLbl = p.querySelector('input[capture="environment"]')?.closest('label');
+    ligarBotaoCamera(camLbl, { titulo: 'Foto do laudo', aoCapturar: (blob) => lerArqs([blob]) });
+    p.querySelectorAll('input[type=file]').forEach((inp) => {
+      inp.onchange = () => lerArqs([...(inp.files || [])].slice(0, 3));
     });
   };
 

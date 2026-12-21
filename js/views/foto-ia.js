@@ -11,8 +11,10 @@ import { comprimir, comprimirDataUrl, dataUrlParaBlob, fotosDe, gravarFotos } fr
 import {
   estimarFoto, estimarTexto, estimarCardapio, lerRotulo, salvarChave, chaveValida, motorIA, rotuloCota,
   lerRascunhoRotulo, salvarRascunhoRotulo, limparRascunhoRotulo, rascunhoTemConteudo, normalizarRascunhoRotulo,
+  normalizarRotuloMulti, promptExternoRotulo, parsearJsonExterno,
   LIMITES_ROTULO_100G,
 } from '../ia.js';
+import { ligarBotaoCamera } from './camera.js';
 import { catalogo, registrarRecente, salvarReceita, salvarAlimento, avisoKcalMacros, nomesExistentes } from '../custom.js';
 import { correspondencias, carregarBase } from '../foods.js';
 import { MICROS } from '../micros.js';
@@ -60,7 +62,9 @@ function ligarColar(p) {
 /** Linha discreta com o motor e as chamadas restantes do dia (8.4). */
 async function mostrarCota(p, comImagem) {
   const t = await rotuloCota({ comImagem }).catch(() => '');
-  if (t && p.isConnected) p.querySelector('h2')?.insertAdjacentHTML('afterend', `<p class="mudo ia-cota">${esc(t)}</p>`);
+  if (!t || !p.isConnected) return;
+  p.querySelector('.ia-cota')?.remove();
+  p.querySelector('h2')?.insertAdjacentHTML('afterend', `<p class="mudo ia-cota">${esc(t)}</p>`);
 }
 
 /** Foto do prato. `aoLancar` redesenha a tela de origem depois de lançar (ou desfazer). */
@@ -88,13 +92,20 @@ export async function folhaFotoIA({ data = estado.dataAtual, refId = estado.refe
     b.textContent = fotos.length ? `Estimar com ${fotos.length} foto${fotos.length > 1 ? 's' : ''}` : 'Tire ou escolha até 3 fotos';
     $$('input[type=file]', p).forEach((i) => { i.closest('label').classList.toggle('desab', fotos.length >= 3); i.disabled = fotos.length >= 3; });
   };
+  const adicionarArqFoto = async (arq) => {
+    if (!arq || fotos.length >= 3) return;
+    try { const blob = await comprimir(arq); fotos.push({ blob, url: URL.createObjectURL(blob) }); } catch { return aviso('Não consegui ler essa imagem.'); }
+    desenharFotos();
+  };
+  ligarBotaoCamera(p.querySelector('input[capture="environment"]')?.closest('label'), {
+    titulo: 'Foto do prato',
+    aoCapturar: adicionarArqFoto,
+  });
   $$('input[type=file]', p).forEach((inp) => {
     inp.onchange = async () => {
       const arq = inp.files[0];
       inp.value = '';
-      if (!arq || fotos.length >= 3) return;
-      try { const blob = await comprimir(arq); fotos.push({ blob, url: URL.createObjectURL(blob) }); } catch { return aviso('Não consegui ler essa imagem.'); }
-      desenharFotos();
+      await adicionarArqFoto(arq);
     };
   });
   p.addEventListener('click', async (e) => {
@@ -171,17 +182,21 @@ export async function folhaCardapioIA({ data = estado.dataAtual, refId = estado.
     $$('[data-tipo]', p).forEach((x) => x.setAttribute('aria-pressed', x === b));
     $('#cd-dica', p).textContent = DICAS[tipo];
   };
+  const processarArqCardapio = async (arq) => {
+    if (!arq) return;
+    let blob;
+    try { blob = await comprimir(arq); } catch { return aviso('Não consegui ler essa imagem.'); }
+    const url = URL.createObjectURL(blob);
+    p.onclick = null;
+    await processar(p, () => estimarCardapio(blob, tipo), { url, data, refId, aoLancar, receita: tipo === 'receita',
+      origem: tipo === 'receita' ? 'Receita (IA)' : 'Cardápio (IA)', deNovo: () => folhaCardapioIA({ data, refId, aoLancar }) });
+  };
+  ligarBotaoCamera(p.querySelector('input[capture="environment"]')?.closest('label'), {
+    titulo: 'Fotografar cardápio ou receita',
+    aoCapturar: processarArqCardapio,
+  });
   $$('input[type=file]', p).forEach((inp) => {
-    inp.onchange = async () => {
-      const arq = inp.files[0];
-      if (!arq) return;
-      let blob;
-      try { blob = await comprimir(arq); } catch { return aviso('Não consegui ler essa imagem.'); }
-      const url = URL.createObjectURL(blob);
-      p.onclick = null;
-      await processar(p, () => estimarCardapio(blob, tipo), { url, data, refId, aoLancar, receita: tipo === 'receita',
-        origem: tipo === 'receita' ? 'Receita (IA)' : 'Cardápio (IA)', deNovo: () => folhaCardapioIA({ data, refId, aoLancar }) });
-    };
+    inp.onchange = () => processarArqCardapio(inp.files[0]);
   });
   ligarColar(p);
   if (arquivo) entregarImagem(p, arquivo);
@@ -318,7 +333,7 @@ export const ID_FOLHA_ROTULO = 'folha-rotulo';
 
 /** Rótulo com até 3 fotos (tabela principal + frente e ingredientes opcionais), rascunho em kv e revisão NOVA/alertas. */
 export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', continuar = false } = {}) {
-  if (!(await motorIA({ comImagem: true }))) return folhaChave(() => folhaRotulo({ aoSalvar, arquivo, codigo, continuar }));
+  const temMotor = !!(await motorIA({ comImagem: true }));
 
   const salvo = await lerRascunhoRotulo(db).catch(() => null);
   const temSalvo = !!(salvo && rascunhoTemConteudo(salvo));
@@ -331,6 +346,7 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
   let confirmado = false;
   let analisando = false;
   let erroCaptura = '';
+  let jsonExternoTxt = '';
   let ctrlEq = null;
   let eqSelecionado = null;
 
@@ -371,7 +387,7 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
     if (!arq) return;
     erroCaptura = '';
     try {
-      const { dataUrl } = await comprimirDataUrl(arq, { max: 1600, qualidade: 0.8 });
+      const { dataUrl } = await comprimirDataUrl(arq);
       rascunho.fotos[slotId] = dataUrl;
       mostrarBannerSalvo = false;
       await persistirAgora();
@@ -432,9 +448,27 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
       <button type="button" class="btn prim bloco" data-analisar ${qtd ? '' : 'disabled'}>
         ${qtd ? `Analisar rótulo (${qtd} ${qtd === 1 ? 'foto' : 'fotos'})` : 'Adicione ao menos 1 foto'}
       </button>
+      <button type="button" class="btn ${erroCaptura ? 'suave' : 'texto'} bloco" data-rotulo-externo style="margin-top:6px">
+        ${ic('sparkles', 'p')} Usar no app Gemini / Claude (sem limite)
+      </button>
       ${rascunho.resultado ? `<button type="button" class="btn bloco" data-ir-revisao style="margin-top:8px">Voltar para revisão salva</button>` : ''}
       ${qtd ? `<button type="button" class="btn texto perigo bloco" data-descartar style="margin-top:4px">Descartar rascunho</button>` : ''}`;
   };
+
+  let modoExterno = !temMotor;
+  const htmlExterno = () => `
+    <p class="mudo" style="margin-top:0">${temMotor ? 'Sem cota ou instável?' : 'IA do app não configurada neste aparelho.'} Copie o prompt, envie as fotos direto no app do <b>Gemini</b> ou <b>Claude</b> (seu plano Pro) e cole a resposta JSON aqui.</p>
+    <button type="button" class="btn prim bloco" data-ext-copiar>${ic('copy', 'p')} Copiar prompt</button>
+    <div class="ext-rot-links">
+      <a class="btn suave" href="https://gemini.google.com/app" target="_blank" rel="noopener">Abrir Gemini</a>
+      <a class="btn suave" href="https://claude.ai/new" target="_blank" rel="noopener">Abrir Claude</a>
+    </div>
+    <label class="campo" style="margin-top:8px"><span>Cole a resposta JSON aqui</span>
+      <textarea id="ext-rot-json" class="ext-rot-ta" placeholder='{"nome":"...","porcao_g":50,"kcal":120,...}'>${esc(jsonExternoTxt)}</textarea>
+    </label>
+    ${erroCaptura ? `<p class="erro">${esc(erroCaptura)}</p>` : ''}
+    <button type="button" class="btn prim bloco" data-ext-aplicar>${ic('check', 'p')} Colar e preencher</button>
+    ${temMotor ? '<button type="button" class="btn texto bloco" data-ext-voltar style="margin-top:4px">Voltar para as fotos</button>' : ''}`;
 
   const htmlCarregando = () => `
     <div class="rot-loading" role="status" aria-live="polite">
@@ -517,7 +551,7 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
   };
 
   const desenhar = () => {
-    const tit = rascunho.etapa === 'revisao' ? 'Revisar rótulo' : 'Ler rótulo';
+    const tit = modoExterno ? 'Rótulo via Gemini / Claude' : rascunho.etapa === 'revisao' ? 'Revisar rótulo' : 'Ler rótulo';
     p.querySelector('h2').textContent = tit;
     let body = p.querySelector('.rot-body');
     if (!body) {
@@ -525,9 +559,18 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
       body.className = 'rot-body';
       p.appendChild(body);
     }
-    body.innerHTML = analisando ? htmlCarregando() : rascunho.etapa === 'revisao' ? htmlRevisao() : htmlCaptura();
-    if (!analisando && rascunho.etapa === 'captura') mostrarCota(p, true);
-    else p.querySelector('.ia-cota')?.remove();
+    body.innerHTML = analisando ? htmlCarregando() : modoExterno ? htmlExterno() : rascunho.etapa === 'revisao' ? htmlRevisao() : htmlCaptura();
+    if (!analisando && !modoExterno && rascunho.etapa === 'captura') {
+      mostrarCota(p, true);
+      body.querySelectorAll('input[capture="environment"][data-arq-slot]').forEach((inp) => {
+        const slotId = inp.dataset.arqSlot;
+        const slotInfo = SLOTS_ROTULO.find((s) => s.id === slotId);
+        ligarBotaoCamera(inp.closest('label'), {
+          titulo: slotInfo ? slotInfo.titulo : 'Foto do rótulo',
+          aoCapturar: (blob) => processarArquivoSlot(slotId, blob),
+        });
+      });
+    } else p.querySelector('.ia-cota')?.remove();
     if (!analisando && rascunho.etapa === 'revisao') {
       const slot = body.querySelector('#rot-eq-slot');
       if (slot) {
@@ -667,6 +710,43 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
       return;
     }
     if (e.target.closest('[data-analisar]')) return analisar();
+    if (e.target.closest('[data-rotulo-externo]')) { erroCaptura = ''; modoExterno = true; desenhar(); return; }
+    if (e.target.closest('[data-ext-voltar]')) { erroCaptura = ''; modoExterno = false; desenhar(); return; }
+    if (e.target.closest('[data-ext-copiar]')) {
+      try {
+        await navigator.clipboard.writeText(promptExternoRotulo(rascunho.dica));
+        aviso('Prompt copiado! Cole no Gemini ou Claude com as fotos.');
+      } catch {
+        aviso('Não consegui copiar automaticamente.');
+      }
+      return;
+    }
+    if (e.target.closest('[data-ext-aplicar]')) {
+      const ta = p.querySelector('#ext-rot-json');
+      let txt = ta?.value?.trim() || '';
+      if (!txt && navigator.clipboard?.readText) {
+        try { txt = (await navigator.clipboard.readText()).trim(); if (ta) ta.value = txt; } catch {}
+      }
+      jsonExternoTxt = txt;
+      try {
+        const bruto = parsearJsonExterno(txt);
+        const res = normalizarRotuloMulti(bruto);
+        rascunho.resultado = res;
+        rascunho.campos = extrairCamposResultado(res, rascunho.codigo);
+        rascunho.etapa = 'revisao';
+        rascunho.incluirMicrosEst = !!res.microsEstimados;
+        modoExterno = false;
+        jsonExternoTxt = '';
+        erroCaptura = '';
+        await persistirAgora();
+        vibrar(12);
+        desenhar();
+      } catch (err) {
+        erroCaptura = err?.message || 'Não consegui interpretar o JSON colado.';
+        desenhar();
+      }
+      return;
+    }
     if (e.target.closest('[data-ir-revisao]') && rascunho.resultado) {
       rascunho.etapa = 'revisao';
       await persistirAgora();

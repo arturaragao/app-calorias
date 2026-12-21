@@ -85,15 +85,26 @@ export async function renovarDrivePeloWorker() {
   return j?.access_token ? { t: j.access_token, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000 } : null;
 }
 
-export async function chamarGeminiPeloWorker(modelo, payload) {
+export async function chamarGeminiPeloWorker(modelo, payload, { timeoutMs = 28000 } = {}) {
   const url = lerWorkerUrl();
   const ses = lerSessaoWorker();
   if (!url || !ses) return null;
-  const r = await fetch(`${url}/ia/gemini`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ses.token}` },
-    body: JSON.stringify({ modelo, payload }),
-  });
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  let r;
+  try {
+    r = await fetch(`${url}/ia/gemini`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ses.token}` },
+      body: JSON.stringify({ modelo, payload }),
+      signal: ctl.signal,
+    });
+  } catch (e) {
+    if (e?.name === 'AbortError') throw new Error(`Tempo limite atingido (${Math.round(timeoutMs / 1000)} s).`);
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
   const j = await r.json().catch(() => ({}));
   return { ok: r.ok, status: r.status, json: j };
 }

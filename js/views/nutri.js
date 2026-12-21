@@ -10,6 +10,7 @@ import { carregarBase, buscar } from '../foods.js';
 import { totalDia, ehTreino, ehPlantao, diaTeveTreino, criarItem, criarItemRapido, adicionarItem, distribuicaoRefeicoes, proximaRefeicao, alvoRefeicao } from '../diary.js';
 import { metaDoDia } from '../goals.js';
 import { comprimir } from '../photos.js';
+import { ligarBotaoCamera } from './camera.js';
 import { motorIA, escanearDespensaFoto, escanearListaOuCupomFoto, sugerirChefIA, analiseNutricionistaIA, analisarComprasIA } from '../ia.js';
 import { montarDossieIntegrado } from '../coach-memoria.js';
 import { refeicaoPeloHorario } from './sugestao.js';
@@ -848,8 +849,7 @@ function folhaAdicionarVarios(destino = 'despensa') {
     };
   }
 
-  const processarFotos = async (inp) => {
-    const arqs = [...(inp.files || [])].slice(0, 3);
+  const processarArqsLista = async (arqs) => {
     if (!arqs.length) return;
     if (!(await motorIA({ comImagem: true }))) {
       st.textContent = 'Configure Gemini (grátis) ou Ponte Privada em Configurações › IA para ler fotos.';
@@ -871,8 +871,9 @@ function folhaAdicionarVarios(destino = 'despensa') {
       st.textContent = err?.message || 'Erro ao analisar a foto.';
     }
   };
-  $('#lv-cam', p).onchange = (e) => processarFotos(e.target);
-  $('#lv-gal', p).onchange = (e) => processarFotos(e.target);
+  ligarBotaoCamera($('#lv-cam', p)?.closest('label'), { titulo: 'Foto de lista ou cupom', aoCapturar: (blob) => processarArqsLista([blob]) });
+  $('#lv-cam', p).onchange = (e) => processarArqsLista([...(e.target.files || [])].slice(0, 3));
+  $('#lv-gal', p).onchange = (e) => processarArqsLista([...(e.target.files || [])].slice(0, 3));
 
   btnRev.onclick = () => {
     const itens = parsearListaItensTexto(ta.value);
@@ -893,23 +894,24 @@ async function folhaFotoDespensa() {
     <div class="grade2"><label class="btn prim">${ic('camera', 'p')} Câmera<input type="file" accept="image/*" capture="environment" hidden></label>
       <label class="btn">${ic('upload', 'p')} Galeria<input type="file" accept="image/*" hidden></label></div>
     <div id="fd-st" class="mudo" style="margin-top:10px"></div>`, { foco: false });
+  const lerArqDesp = async (arq) => {
+    if (!arq) return;
+    $('#fd-st', p).textContent = 'Identificando alimentos na foto…';
+    try {
+      const blob = await comprimir(arq);
+      const res = await escanearDespensaFoto([blob]);
+      if (!res.itens.length) { $('#fd-st', p).textContent = res.obs || 'Nenhum alimento identificado.'; return; }
+      fecharFolha();
+      setTimeout(() => abrirPreviaItensLote(res.itens.map((x) => ({
+        nome: x.nome, categoria: x.categoria, quantidade: 1, unidade: 'un',
+      })), 'despensa', seqNav), 280);
+    } catch (err) {
+      $('#fd-st', p).textContent = err.message || 'Erro ao analisar a foto.';
+    }
+  };
+  ligarBotaoCamera(p.querySelector('input[capture="environment"]')?.closest('label'), { titulo: 'Foto da geladeira', aoCapturar: lerArqDesp });
   p.querySelectorAll('input[type=file]').forEach((inp) => {
-    inp.onchange = async () => {
-      const arq = inp.files?.[0];
-      if (!arq) return;
-      $('#fd-st', p).textContent = 'Identificando alimentos na foto…';
-      try {
-        const blob = await comprimir(arq);
-        const res = await escanearDespensaFoto([blob]);
-        if (!res.itens.length) { $('#fd-st', p).textContent = res.obs || 'Nenhum alimento identificado.'; return; }
-        fecharFolha();
-        setTimeout(() => abrirPreviaItensLote(res.itens.map((x) => ({
-          nome: x.nome, categoria: x.categoria, quantidade: 1, unidade: 'un',
-        })), 'despensa', seqNav), 280);
-      } catch (err) {
-        $('#fd-st', p).textContent = err.message || 'Erro ao analisar a foto.';
-      }
-    };
+    inp.onchange = () => lerArqDesp(inp.files?.[0]);
   });
 }
 

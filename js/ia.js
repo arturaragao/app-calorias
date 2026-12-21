@@ -18,12 +18,29 @@ export const salvarPerfilModelo = (m) => ls(PERFIL_MODELO_LS, m === 'rapido' ? '
 const URL_API = (m) => `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`;
 
 const ls = (k, v) => { try { if (v === undefined) return localStorage.getItem(k) || ''; if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch { return ''; } };
-export const lerChave = () => ls(CHAVE_LS);
+export const lerChaves = () => {
+  const bruto = ls(CHAVE_LS);
+  const vistas = new Set();
+  const out = [];
+  for (const raw of String(bruto || '').split(/[,;\r\n]+/)) {
+    const k = limparChave(raw);
+    if (!k || !chaveValida(k) || vistas.has(k)) continue;
+    vistas.add(k);
+    out.push(k);
+  }
+  return out;
+};
+export const lerChave = () => lerChaves()[0] || '';
 /** Limpa o que veio colado (espaços, quebras de linha, aspas). */
 export const limparChave = (c) => String(c || '').replace(/[\s"'`]/g, '');
 /** Checagem leve: chaves do Google podem ter letras, números, _ - e ponto (formato novo "AQ.…"). Quem valida de fato é a API. */
 export const chaveValida = (c) => /^[\w.-]{20,}$/.test(limparChave(c));
-export const salvarChave = (c) => ls(CHAVE_LS, limparChave(c));
+export const salvarChave = (c) => {
+  const txt = String(c || '').trim();
+  if (!txt) return ls(CHAVE_LS, '');
+  const lista = txt.split(/[,;\r\n]+/).map(limparChave).filter(Boolean);
+  ls(CHAVE_LS, lista.join('\n'));
+};
 
 // ---------- Ponte Privada (PC via Tailscale — Antigravity / Claude Code) ----------
 export const lerPonte = () => ({
@@ -618,50 +635,146 @@ async function chamar(partes, esquema, { preferirPrivada = false, permitirExtern
   if (await localDisponivel(comImagem)) {
     try { return await promptLocal(partes, esquema); } catch (e) { console.warn('IA do Chrome falhou; usando o Gemini', e); }
   }
-  return chamarGemini(await Promise.all(partes.map(async (p) => (p.blob ? imagem(p.blob) : { text: p.text }))), esquema);
+  const rapido = optsRapido(tarefa);
+  return chamarGemini(await Promise.all(partes.map(async (p) => (p.blob ? imagem(p.blob) : { text: p.text }))), esquema, { rapido });
 }
 
-/** API do Gemini: tenta os modelos em ordem (404 = próximo). Respeita o limite diário do app. */
-async function chamarGemini(partes, esquema) {
+const TAREFAS_RAPIDAS = new Set(['ler-rotulo', 'foto-prato', 'lista-cupom', 'ler-laudo']);
+const optsRapido = (tarefa) => TAREFAS_RAPIDAS.has(String(tarefa || ''));
+const STATUS_RETRY_MODELO = new Set([404, 429, 500, 502, 503, 504]);
+const STATUS_RETRY_CHAVE = new Set([401, 403, 429, 500, 502, 503, 504]);
+const STATUS_RETRY = STATUS_RETRY_MODELO;
+
+/** Monta payload para o app Gemini/Claude (plano B manual sem limite de cota de API). */
+export function promptExternoRotulo(dica = '') {
+  return [
+    'Analise as fotos deste rótulo de alimento (tabela nutricional, frente e ingredientes) e responda APENAS com um objeto JSON válido (sem texto antes ou depois), neste formato exato:',
+    '{',
+    '  "nome": "nome curto do produto",',
+    '  "marca": "marca ou string vazia",',
+    '  "porcao_desc": "ex.: 2 fatias",',
+    '  "porcao_g": 50,',
+    '  "base": "100g",',
+    '  "kcal": 0,',
+    '  "prot": 0,',
+    '  "carb": 0,',
+    '  "gord": 0,',
+    '  "fibra": 0,',
+    '  "sodio_mg": 0,',
+    '  "acucares_adicionados_g": null,',
+    '  "gord_sat_g": null,',
+    '  "ingredientes": ["ingrediente 1", "ingrediente 2"],',
+    '  "nova": 1',
+    '}',
+    'Regras: use ponto decimal, valores numéricos (null se ausente), e "nova" de 1 a 4 conforme a classificação NOVA (1=in natura, 2=ingrediente culinário, 3=processado, 4=ultraprocessado). Se os valores da tabela forem por porção e não por 100 g, defina "base": "porcao" e mantenha os valores da porção.',
+    dica ? `Observação adicional: ${String(dica).trim()}` : '',
+  ].filter(Boolean).join('\n');
+}
+
+/** Extrai objeto JSON de uma resposta colada do Gemini/Claude (prioriza bloco markdown ```json). */
+export function parsearJsonExterno(texto = '') {
+  const bruto = String(texto || '').trim();
+  if (!bruto) throw new Error('Cole a resposta JSON do Gemini ou Claude primeiro.');
+  const matchBloco = bruto.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidato = matchBloco ? matchBloco[1].trim() : bruto;
+  const ini = candidato.indexOf('{');
+  const fim = candidato.lastIndexOf('}');
+  if (ini < 0 || fim <= ini) throw new Error('Não encontrei um JSON válido na resposta colada.');
+  try {
+    const obj = JSON.parse(candidato.slice(ini, fim + 1));
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+      throw new Error('JSON inválido.');
+    }
+    if (obj.base == null && obj.por_100g === false) obj.base = 'porcao';
+    if (obj.base == null && obj.por_100g === true) obj.base = '100g';
+    if (obj.acucares_adicionados_g == null && obj.acucar_g != null) obj.acucares_adicionados_g = obj.acucar_g;
+    return obj;
+  } catch {
+    throw new Error('O JSON colado está incompleto ou com erro de sintaxe.');
+  }
+}
+
+/** API do Gemini: desativa thinking no 2.5, faz rodízio de chaves e fallback real entre modelos em 429/500/502/503/504/timeout (teto global 50 s). */
+async function chamarGemini(partes, esquema, { rapido = false } = {}) {
   const usaWorker = !!(lerWorkerUrl() && lerSessaoWorker());
-  const chave = lerChave();
-  if (!usaWorker && !chave) throw new Error('Cadastre sua chave do Gemini ou conecte o Worker Cloudflare (Configurações › IA).');
+  const chaves = lerChaves();
+  if (!usaWorker && !chaves.length) throw new Error('Cadastre sua chave do Gemini ou conecte o Worker Cloudflare (Configurações › IA).');
   if (!navigator.onLine) throw new Error('Sem internet: a IA precisa de conexão.');
   if (restantesHoje() <= 0) throw new Error(`Limite diário do app atingido (${limiteDiario()} chamadas). Zera à meia-noite; dá para ajustar em Configurações › IA.`);
-  const payloadObj = {
-    contents: [{ parts: partes }],
-    generationConfig: { responseMimeType: 'application/json', responseSchema: esquema, temperature: 0.2 },
-  };
-  const corpo = JSON.stringify(payloadObj);
   const lembrado = ls(MODELO_LS);
-  const baseOrdem = lerPerfilModelo() === 'rapido'
+  const usarRapido = rapido || lerPerfilModelo() === 'rapido';
+  const baseOrdem = usarRapido
     ? ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-3-flash-preview']
     : MODELOS;
-  const ordem = lembrado && baseOrdem.includes(lembrado) && lerPerfilModelo() !== 'rapido'
+  const ordem = lembrado && baseOrdem.includes(lembrado) && !usarRapido
     ? [lembrado, ...baseOrdem.filter((m) => m !== lembrado)]
     : baseOrdem;
+  const iniChave = chaves.length ? (Math.floor(Date.now() / 60000) % chaves.length) : 0;
+  const prazoFinal = Date.now() + 50000;
+  let ultimoErro = '';
+
   for (const modelo of ordem) {
+    const restaMs = prazoFinal - Date.now();
+    if (restaMs <= 1500) break;
+    const timeoutTentativa = Math.min(20000, restaMs);
+    const generationConfig = {
+      responseMimeType: 'application/json',
+      responseSchema: esquema,
+      temperature: 0.2,
+    };
+    if (modelo.startsWith('gemini-2.5-')) {
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    }
+    const payloadObj = { contents: [{ parts: partes }], generationConfig };
+    const corpo = JSON.stringify(payloadObj);
     let status = 0, j = {}, usouWorker = false;
+
     if (usaWorker) {
       try {
-        const resp = await chamarGeminiPeloWorker(modelo, payloadObj);
+        const resp = await chamarGeminiPeloWorker(modelo, payloadObj, { timeoutMs: timeoutTentativa });
         if (!resp) throw new Error('Worker sem sessão.');
         status = resp.status; j = resp.json || {}; usouWorker = true;
       } catch (e) {
-        if (!chave) throw new Error(e?.message || 'Não foi possível falar com o Worker Cloudflare.');
+        ultimoErro = e?.message || 'Não foi possível falar com o Worker Cloudflare.';
+        if (!chaves.length) continue;
         console.warn('Worker falhou; tentando chave local', e);
       }
     }
-    if (!status && chave) {
-      let r;
-      try {
-        r = await fetch(URL_API(modelo), { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': chave }, body: corpo });
-      } catch { throw new Error('Não foi possível falar com o Gemini (rede).'); }
-      status = r.status;
-      j = await r.json().catch(() => ({}));
-      usouWorker = false;
+
+    if ((!status || STATUS_RETRY_CHAVE.has(status)) && chaves.length) {
+      for (let i = 0; i < chaves.length; i++) {
+        const rChave = prazoFinal - Date.now();
+        if (rChave <= 1500) break;
+        const chave = chaves[(iniChave + i) % chaves.length];
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), Math.min(18000, rChave));
+        try {
+          const r = await fetch(URL_API(modelo), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': chave },
+            body: corpo,
+            signal: ctl.signal,
+          });
+          status = r.status;
+          j = await r.json().catch(() => ({}));
+          usouWorker = false;
+        } catch (e) {
+          ultimoErro = e?.name === 'AbortError' ? 'Tempo limite atingido ao consultar o Gemini.' : 'Não foi possível falar com o Gemini (rede).';
+          status = 0;
+          continue;
+        } finally {
+          clearTimeout(timer);
+        }
+        if (status >= 200 && status < 300) break;
+        if (!STATUS_RETRY_CHAVE.has(status)) break;
+        ultimoErro = mensagemErro(status, j?.error?.message, { viaWorker: false });
+      }
     }
-    if (status === 404) continue;
+
+    if (status === 404 || status === 0 || STATUS_RETRY_MODELO.has(status)) {
+      if (status && status !== 404) ultimoErro = mensagemErro(status, j?.error?.message, { viaWorker: usouWorker });
+      continue;
+    }
     if (status < 200 || status >= 300) throw new Error(mensagemErro(status, j?.error?.message, { viaWorker: usouWorker }));
     registrarUso();
     ls(MODELO_LS, modelo);
@@ -669,7 +782,7 @@ async function chamarGemini(partes, esquema) {
     try { return JSON.parse(txt); } catch { throw new Error('O Gemini não devolveu uma resposta legível. Tente de novo.'); }
   }
   ls(MODELO_LS, null);
-  throw new Error('Nenhum modelo Gemini disponível para esta chave.');
+  throw new Error(ultimoErro || 'Nenhum modelo Gemini disponível agora. Tente de novo ou use o botão Gemini/Claude.');
 }
 
 const imagem = async (blob) => ({ inline_data: { mime_type: blob.type || 'image/jpeg', data: await blobBase64(blob) } });
@@ -678,7 +791,7 @@ const imagem = async (blob) => ({ inline_data: { mime_type: blob.type || 'image/
 export async function estimarFoto(blobs, dica = '', referencia = '') {
   const fotos = (Array.isArray(blobs) ? blobs : [blobs]).slice(0, 3).map((blob) => ({ blob }));
   const extra = (referencia ? `\nReferência de escala: ${referencia}. Use-a para estimar os pesos.` : '') + (dica ? `\nInformação do usuário sobre o prato: ${dica}` : '');
-  const o = await chamar([...fotos, { text: PROMPT_FOTO + extra }], ESQUEMA_FOTO);
+  const o = await chamar([...fotos, { text: PROMPT_FOTO + extra }], ESQUEMA_FOTO, { tarefa: 'foto-prato' });
   return normalizarEstimativa(o);
 }
 

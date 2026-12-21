@@ -1730,7 +1730,7 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
       throw new Error('graficoExercicioSVG sem pontos/tooltip interativos');
     }
     const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-    if (!sw.includes("const VERSAO = 'v53'")) throw new Error('sw.js não está em v53');
+    if (!sw.includes("const VERSAO = 'v54'")) throw new Error('sw.js não está em v54');
     if (/caches\.open\([^)]*midia/.test(sw) || sw.includes("resp.type === 'opaque'")) {
       throw new Error('sw.js ainda faz cache opaco pesado!');
     }
@@ -3274,6 +3274,52 @@ t('v50-a: lógica pura do arrastar (moverIndice)', async () => {
     const sugs = NP53.sugerirRefeicoesDespensa({ kcal: 400, prot: 35 }, desp, foods, { n: 2, modoPlantao: true });
     eq(sugs[0].itens[0].food.id, 'f2'); // whey portátil vem antes em dia de plantão
     eq(sugs[0].portatil, true);
+  });
+}
+
+// ---------- v54: câmera traseira direta, IA rápida/resiliente, múltiplas chaves e plano B externo ----------
+{
+  const { readdirSync } = await import('node:fs');
+  const { LIMITE_PADRAO } = await import('../js/ia-cota.js');
+  const IA54 = await import('../js/ia.js');
+  const WK54 = await import('../worker/src/index.js');
+
+  t('v54: LIMITE_PADRAO = 60 e chavesGeminiEnv (1 chave, 3 chaves e deduplicação)', () => {
+    eq(LIMITE_PADRAO, 60);
+    eq(WK54.chavesGeminiEnv({ GEMINI_API_KEY: 'k1' }).join(','), 'k1');
+    eq(WK54.chavesGeminiEnv({ GEMINI_API_KEYS: 'k1, k2\nk3; k2', GEMINI_API_KEY: 'k1' }).join(','), 'k1,k2,k3');
+    eq(WK54.chavesGeminiEnv({}).length, 0);
+  });
+
+  t('v54: parsearJsonExterno e promptExternoRotulo', () => {
+    const p = IA54.promptExternoRotulo('pacote de 500 g');
+    if (!p.includes('pacote de 500 g') || !p.includes('"base": "100g"')) throw new Error('prompt inválido');
+    eq(IA54.parsearJsonExterno('{"nome":"Aveia","kcal":380}').nome, 'Aveia');
+    eq(IA54.parsearJsonExterno('Nota {exemplo}:\n```json\n{"nome":"Whey","kcal":400}\n```\nPronto!').nome, 'Whey');
+    const porcao = IA54.parsearJsonExterno('{"nome":"Pão","porcao_g":50,"por_100g":false,"kcal":120,"acucar_g":2}');
+    eq(porcao.base, 'porcao');
+    eq(porcao.acucares_adicionados_g, 2);
+    const norm = IA54.normalizarRotuloMulti(porcao);
+    eq(norm.food.kcal, 240); // 120 kcal em 50 g -> 240 kcal / 100 g
+    let falhou = false;
+    try { IA54.parsearJsonExterno('sem json nenhum'); } catch { falhou = true; }
+    eq(falhou, true, 'deveria rejeitar texto sem JSON');
+  });
+
+  t('v54: zero capture="user" nas views, thinkingBudget 0 e retry real em 429/503', () => {
+    const dir = new URL('../js/views/', import.meta.url);
+    for (const nome of readdirSync(dir)) {
+      if (!nome.endsWith('.js')) continue;
+      const src = readFileSync(new URL(nome, dir), 'utf8');
+      if (src.includes('capture="user"')) throw new Error(`capture="user" ainda existe em js/views/${nome}`);
+    }
+    const iaSrc = readFileSync(new URL('../js/ia.js', import.meta.url), 'utf8');
+    if (!iaSrc.includes('thinkingBudget: 0')) throw new Error('faltou thinkingBudget: 0 em js/ia.js');
+    if (!/STATUS_RETRY_MODELO\s*=\s*new Set\(\[404,\s*429,\s*500,\s*502,\s*503,\s*504\]\)/.test(iaSrc)) {
+      throw new Error('faltou retry real em 429/500/502/503/504 em js/ia.js');
+    }
+    const swSrc = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+    if (!swSrc.includes("'js/views/camera.js'")) throw new Error('faltou js/views/camera.js no sw.js');
   });
 }
 

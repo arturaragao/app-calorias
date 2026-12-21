@@ -15,7 +15,7 @@ import { cartaoDrive, ligarCartaoDrive, confirmarEImportar } from './drive-ui.js
 import { estadoDrive, statusSync, horaUltimoSync, clientId } from '../drive.js';
 import { lerSessaoAuth } from '../auth.js';
 import { cartaoSync, ligarCartaoSync } from './sync-ui.js';
-import { lerChave, salvarChave, chaveValida, rotuloCota, lerPonte, salvarPonte, testarPonte, lerPerfilModelo, salvarPerfilModelo } from '../ia.js';
+import { lerChave, lerChaves, salvarChave, chaveValida, rotuloCota, lerPonte, salvarPonte, testarPonte, lerPerfilModelo, salvarPerfilModelo } from '../ia.js';
 import { lerWorkerUrl, salvarWorkerUrl, testarWorker } from '../worker-cli.js';
 import { limiteDiario, definirLimite, LIMITE_PADRAO } from '../ia-cota.js';
 import { localDisponivel } from '../ia-local.js';
@@ -256,9 +256,11 @@ export async function render(tela) {
       aberto: !!abertos.ia,
       corpo: `<p class="mudo" style="margin-top:0">Foto, texto, rótulo, cardápio e coach. Usa a cota gratuita da API do Gemini com a sua chave (crie em
         <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> e <b>não ative faturamento</b>). A chave fica só neste aparelho.</p>
-      <form id="f-ia" class="linha"><input type="password" name="chave" placeholder="${lerChave() ? 'Chave salva (cole outra para trocar)' : 'Cole a chave (AIza…)'}" autocomplete="off" style="flex:1">
-        <button class="btn prim">Salvar</button></form>
-      ${lerChave() ? '<button class="btn peq suave" data-ia-remover style="margin-top:8px">Remover chave</button>' : ''}
+      <form id="f-ia" class="campo" style="margin-bottom:4px">
+        <textarea name="chave" rows="2" placeholder="${lerChaves().length ? `${lerChaves().length} chave(s) salva(s) — cole outra(s) para trocar` : 'Cole 1 a 3 chaves (AIza…), separadas por vírgula ou quebra de linha'}" autocomplete="off" style="font-family:ui-monospace,monospace;font-size:.82rem"></textarea>
+        <div class="linha" style="margin-top:6px"><button class="btn prim">Salvar chave(s)</button>${lerChaves().length ? '<button type="button" class="btn peq suave" data-ia-remover>Remover todas</button>' : ''}</div>
+      </form>
+      <p class="mudo" style="margin:2px 0 6px;font-size:.76rem">Você pode colar até 3 chaves grátis (1 por conta Google, separadas por vírgula) — o app faz rodízio automático quando uma atinge o limite ou fica instável.</p>
       <p class="mudo" id="ia-status" style="margin:10px 0 6px"></p>
       <label class="campo" style="margin-top:8px"><span>Perfil do modelo Gemini</span>
         <select name="ia-perfil-modelo">
@@ -407,9 +409,15 @@ export async function render(tela) {
   $('#drive', tela)?.addEventListener('submit', () => setTimeout(() => setResumo(tela, 'cfg-sum-drive', resumoDrive()), 0));
   $('#f-ia', tela).onsubmit = (e) => {
     e.preventDefault();
-    const c = e.target.chave.value.trim();
-    if (!chaveValida(c)) return aviso('Isso não parece uma chave do Gemini: copie de novo em aistudio.google.com/apikey.');
-    salvarChave(c); aviso('Chave do Gemini salva'); render(tela);
+    const bruto = e.target.chave.value.trim();
+    const partes = bruto.split(/[,;\r\n]+/).map((s) => s.trim()).filter(Boolean);
+    const validas = [...new Set(partes.filter(chaveValida))];
+    const invalidas = partes.filter((s) => !chaveValida(s)).length;
+    if (!validas.length) return aviso('Isso não parece uma chave do Gemini: copie de novo em aistudio.google.com/apikey.');
+    salvarChave(validas.join('\n'));
+    const extra = invalidas ? ` (${invalidas} inválida(s) ignorada(s))` : '';
+    aviso((validas.length > 1 ? `${validas.length} chaves do Gemini salvas (rodízio ativo)` : 'Chave do Gemini salva') + extra);
+    render(tela);
   };
   $('#f-ponte', tela).onsubmit = (e) => {
     e.preventDefault();

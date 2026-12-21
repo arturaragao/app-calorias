@@ -4,6 +4,7 @@
 import { db } from '../db.js';
 import { estado, salvarConfig } from '../state.js';
 import { comprimir, urlMiniatura } from '../photos.js';
+import { ligarBotaoCamera } from './camera.js';
 import { lerPesos } from './reg-peso.js';
 import { lerDobras } from './reg-dobras.js';
 import { motorIA, avaliarCorpoIA } from '../ia.js';
@@ -193,22 +194,34 @@ export async function render(el) {
 function folhaNova(depois) {
   const p = abrirFolha('Fotos de progresso', `<label class="campo"><span>Data</span><input type="date" name="data" value="${chaveData()}" max="${chaveData()}"></label>
     ${POSES.map(([v, r]) => `<div class="linha pose-linha" data-pose="${v}"><b style="flex:1">${r}</b><span class="mudo" data-ok></span>
-      <label class="btn peq">${ICONES.camera} Câmera<input type="file" accept="image/*" capture="user" hidden></label>
+      <label class="btn peq" data-cam-pose="${v}">${ICONES.camera} Câmera<input type="file" accept="image/*" capture="environment" hidden></label>
       <label class="btn peq suave">Galeria<input type="file" accept="image/*" hidden></label></div>`).join('')}
-    <p class="mudo">Câmera frontal (selfie no espelho) ou a traseira com timer da galeria. Uma foto por posição; tirar de novo substitui.</p>
+    <p class="mudo">Abre a câmera traseira direto (ou use o botão de inverter se preferir frontal). Uma foto por posição; tirar de novo substitui.</p>
     <button class="btn prim bloco" data-fim>Concluir</button>`, { foco: false });
-  p.onchange = async (e) => {
-    const inp = e.target.closest('input[type=file]');
-    if (!inp?.files[0]) return;
-    const pose = inp.closest('[data-pose]').dataset.pose, data = $('[name=data]', p).value || chaveData();
+  const salvarFotoPose = async (pose, arq, rowEl) => {
+    const data = $('[name=data]', p).value || chaveData();
     try {
-      const blob = await comprimir(inp.files[0]);
+      const blob = await comprimir(arq);
       const atual = ((await db.get('photos', PREFIXO + data)) || { fotos: [] }).fotos.filter((f) => f.pose !== pose);
       atual.push({ id: uid(), blob, pose, ts: Date.now() });
       await gravar(data, atual);
-      inp.closest('[data-pose]').querySelector('[data-ok]').textContent = 'Salva';
+      const okEl = rowEl?.querySelector('[data-ok]');
+      if (okEl) okEl.textContent = 'Salva';
       vibrar(10);
     } catch (err) { console.error(err); aviso('Não consegui salvar essa foto.'); }
+  };
+  p.querySelectorAll('[data-cam-pose]').forEach((lbl) => {
+    const rowEl = lbl.closest('[data-pose]');
+    ligarBotaoCamera(lbl, {
+      titulo: `Foto: ${rowEl?.querySelector('b')?.textContent || 'Progresso'}`,
+      aoCapturar: (blob) => salvarFotoPose(lbl.dataset.camPose, blob, rowEl),
+    });
+  });
+  p.onchange = async (e) => {
+    const inp = e.target.closest('input[type=file]');
+    if (!inp?.files[0]) return;
+    const rowEl = inp.closest('[data-pose]');
+    await salvarFotoPose(rowEl.dataset.pose, inp.files[0], rowEl);
     inp.value = '';
   };
   $('[data-fim]', p).onclick = () => { fecharFolha(); depois(); };
