@@ -14,7 +14,7 @@ import { totalDia, totalRefeicao, refeicoesDoDia, removerItem, alterarQuantidade
 import { avisoKcalMacros, registrarRecente } from '../custom.js';
 import { diasSemBackup } from '../backup.js';
 import { contagemDoDia } from '../photos.js';
-import { topo, esc, ICONES, iconeRef, $, aviso, abrirFolha, fecharFolha, vibrar, esqueleto, talvezDica } from '../ui.js';
+import { topo, esc, ICONES, iconeRef, $, aviso, abrirFolha, fecharFolha, confirmar, vibrar, esqueleto, talvezDica } from '../ui.js';
 import { situacaoDia, saldoSemanal } from '../progress.js';
 import { microsMaisDistantes } from '../micros.js';
 import { lerEquivalentesKv, obterRegistroEquivalente } from '../micros.js';
@@ -28,6 +28,8 @@ import { pendenteToque } from '../drive.js';
 import { folhaOQueComer, diariosRecentes, contextoSuspeito, primeiraSugestao, lancarCombo, refeicaoPeloHorario } from './sugestao.js';
 import { refeicaoDeSempre, avaliarSuspeito } from '../inteligencia.js';
 import { htmlFaixaProjeto, folhaProjeto } from './projeto-ui.js';
+import { CHAVE_RASCUNHO_ROTULO, limparRascunhoRotulo, removerRascunhoMidia, lerRascunhosMidia } from '../ia.js';
+import { bannersRascunhosIAHtml, retomarRascunhoMidia } from './foto-ia.js';
 import { folhaNovoRecorrente, folhaGerenciarRecorrentes } from './recorrentes-ui.js';
 
 // Carregados só quando usados (abrir o Diário fica mais leve: orçamento de JS inicial do Pacote 16)
@@ -288,15 +290,15 @@ async function desenhar() {
   const minha = ++gerDiario;
   desenharTopo();
   // só o necessário para o 1º quadro, numa leitura só
-  const [diaLido, peso, ativos, agua, workouts, rascRotulo] = await Promise.all([
+  const [diaLido, peso, ativos, agua, workouts, rascRotulo, rascMidias] = await Promise.all([
     lerDia(estado.dataAtual),
     pesoAtual(),
     datasComRegistro(),
     db.get('water', estado.dataAtual),
     db.getAll('workouts').catch(() => []),
-    db.get('kv', 'rascunhoRotulo').catch(() => null),
+    db.get('kv', CHAVE_RASCUNHO_ROTULO).catch(() => null),
+    lerRascunhosMidia(db).catch(() => ({ itens: [] })),
   ]);
-  const temRascRotulo = !!(rascRotulo && (rascRotulo.fotos?.frente || rascRotulo.fotos?.tabela || rascRotulo.fotos?.ingredientes || rascRotulo.resultado));
   if (seqNav && tela.dataset.navSeq !== seqNav) return;
   if (minha !== gerDiario) return;
   dia = diaLido;
@@ -332,11 +334,7 @@ async function desenhar() {
       <button type="button" class="btn suave" data-acoes aria-label="Mais ações rápidas">${ic('zap', 'p')} Ações</button>
     </div>
     ${ehHoje ? htmlFaixaProjeto(peso) : ''}
-    ${ehHoje && temRascRotulo ? `<button type="button" class="nota rot-draft-banner" data-continuar-rotulo>
-      <span class="rot-draft-ico">${ic('file-text', 'p')}</span>
-      <span class="rot-draft-txt"><b>Continuar rótulo</b><small>${rascRotulo.etapa === 'revisao' ? 'Revisão pendente' : 'Fotos salvas em rascunho'}</small></span>
-      <span class="rot-draft-acao">Abrir</span>
-    </button>` : ''}
+    ${ehHoje ? bannersRascunhosIAHtml(rascRotulo, rascMidias) : ''}
     ${ehHoje && pendenteToque() ? '<button class="nota" data-drive>' + ic('cloud-upload', 'p') + ' Backup diário no Google Drive pendente — tocar para enviar.</button>' : ''}
     ${sec.notas}
     ${cartaoHeroi(ctxHeroi, true)}
@@ -660,6 +658,21 @@ async function clique(e) {
   if (e.target.closest('[data-agua]')) return adicionarAgua();
   if (e.target.closest('[data-abrir-projeto]')) return folhaProjeto(desenhar);
   if (e.target.closest('[data-continuar-rotulo]')) return folhaRotulo({ continuar: true, aoSalvar: () => desenhar() });
+  if (e.target.closest('[data-descartar-rotulo]')) {
+    if (!(await confirmar('Descartar todas as fotos e campos deste rascunho de rótulo?', { titulo: 'Descartar rascunho', ok: 'Descartar', perigo: true }))) return;
+    await limparRascunhoRotulo(db).catch(() => {});
+    aviso('Rascunho descartado');
+    return desenhar();
+  }
+  const contMid = e.target.closest('[data-continuar-midia]');
+  if (contMid) return retomarRascunhoMidia(contMid.dataset.continuarMidia, { aoLancar: () => desenhar(), aoDescartar: () => desenhar() });
+  const descMid = e.target.closest('[data-descartar-midia]');
+  if (descMid) {
+    if (!(await confirmar('Descartar as fotos salvas deste rascunho?', { titulo: 'Descartar rascunho', ok: 'Descartar', perigo: true }))) return;
+    await removerRascunhoMidia(db, descMid.dataset.descartarMidia).catch(() => {});
+    aviso('Rascunho descartado');
+    return desenhar();
+  }
   if (e.target.closest('[data-acoes]')) { const m = await import('./acoes.js'); return m.folhaAcoes(); }
   const pg = e.target.closest('[data-ir-pag]');
   if (pg) { const box = tela.querySelector('.heroi-pags'); return box.scrollTo({ left: Number(pg.dataset.irPag) * box.clientWidth, behavior: 'smooth' }); }

@@ -8,7 +8,7 @@ import { buscar, unidadePadraoAlimento } from '../foods.js';
 import { catalogo, registrarRecente, ehFavorito, avisoKcalMacros } from '../custom.js';
 import { criarItem, criarItemRapido, adicionarItem, sugestoesPorHorario, nutrientesPorGramas, resumoLote, aplicarLoteNoDia, ehTreino, totalDia, verificarSodioAlto, mensagemAlertaSodio } from '../diary.js';
 import { metaDoDia } from '../goals.js';
-import { topo, esc, $, $$, aviso, ICONES, vibrar } from '../ui.js';
+import { topo, esc, $, $$, aviso, confirmar, ICONES, vibrar } from '../ui.js';
 import { fmtKcal, fmtData, fmtNum, fmtG, chaveData, somarDias, normalizar, lerNumero } from '../utils.js';
 import { pareceFrase } from '../frase.js';
 import { pesosBusca } from '../inteligencia.js';
@@ -17,10 +17,10 @@ import { buscarNome } from '../off.js';
 import { folhaQuantidade } from './quantidade.js';
 import { folhaAlimento } from './alimento-form.js';
 import { abrirScanner } from './scanner.js';
-import { folhaFotoIA, folhaRotulo, folhaCardapioIA, seloNovaHtml, badgeAlertasHtml, bannerRascunhoRotuloHtml } from './foto-ia.js';
+import { folhaFotoIA, folhaRotulo, folhaCardapioIA, seloNovaHtml, badgeAlertasHtml, bannersRascunhosIAHtml, retomarRascunhoMidia } from './foto-ia.js';
 import { folhaCompletarMicros, montarSeletorEquivalente } from './micros-ui.js';
 import { precisaEquivalente, lerEquivalentesKv, salvarEquivalenteKv, chaveEquivalenteItem } from '../micros.js';
-import { motorIA, CHAVE_RASCUNHO_ROTULO } from '../ia.js';
+import { motorIA, CHAVE_RASCUNHO_ROTULO, limparRascunhoRotulo, lerRascunhosMidia, removerRascunhoMidia } from '../ia.js';
 import { estadoVazio } from '../vazio.js';
 import { folhaSalvas } from './salvas.js';
 import { db } from '../db.js';
@@ -128,15 +128,24 @@ export async function render(tela) {
   ligarArrastarBlocos(tela, 'adicionar');
 
   const ini30 = somarDias(chaveData(), -30), ini60 = somarDias(chaveData(), -60);
-  let [cat, diaryRows, rascRotulo, eqMapaCache] = await Promise.all([
+  let [cat, diaryRows, rascRotulo, rascMidias, eqMapaCache] = await Promise.all([
     catalogo(),
     db.getAll('diary'),
     db.get('kv', CHAVE_RASCUNHO_ROTULO).catch(() => null),
+    lerRascunhosMidia(db).catch(() => ({ itens: [] })),
     lerEquivalentesKv(db).catch(() => ({})),
   ]);
   if (seqNav && tela.dataset.navSeq !== seqNav) return;
   const rascBox = $('#add-rasc-rotulo', tela);
-  if (rascBox) rascBox.innerHTML = bannerRascunhoRotuloHtml(rascRotulo);
+  const atualizarBanners = async () => {
+    if (!rascBox) return;
+    const [rr, rm] = await Promise.all([
+      db.get('kv', CHAVE_RASCUNHO_ROTULO).catch(() => null),
+      lerRascunhosMidia(db).catch(() => ({ itens: [] })),
+    ]);
+    rascBox.innerHTML = bannersRascunhosIAHtml(rr, rm);
+  };
+  if (rascBox) rascBox.innerHTML = bannersRascunhosIAHtml(rascRotulo, rascMidias);
 
   const diarios60 = diaryRows.map(([, d]) => d).filter((d) => d.data >= ini60);
   const recentesDiario = diarios60.filter((d) => d.data >= ini30);
@@ -533,7 +542,28 @@ export async function render(tela) {
     if (e.target.closest('[data-salvas]')) return folhaSalvas({ refId: estado.refeicaoAlvo, aoLancar: () => { location.hash = '#diario'; } });
     if (e.target.closest('[data-recorrentes]')) return folhaGerenciarRecorrentes();
     if (e.target.closest('[data-rotulo]')) return folhaRotulo({ aoSalvar: async (f) => { await recarregar(); abrir(f); } });
-    if (e.target.closest('[data-continuar-rotulo]')) return folhaRotulo({ continuar: true, aoSalvar: async (f) => { if (rascBox) rascBox.innerHTML = ''; await recarregar(); abrir(f); } });
+    if (e.target.closest('[data-continuar-rotulo]')) return folhaRotulo({ continuar: true, aoSalvar: async (f) => { await atualizarBanners(); await recarregar(); abrir(f); } });
+    if (e.target.closest('[data-descartar-rotulo]')) {
+      (async () => {
+        if (!(await confirmar('Descartar todas as fotos e campos deste rascunho de rótulo?', { titulo: 'Descartar rascunho', ok: 'Descartar', perigo: true }))) return;
+        await limparRascunhoRotulo(db).catch(() => {});
+        await atualizarBanners();
+        aviso('Rascunho descartado');
+      })();
+      return;
+    }
+    const contMid = e.target.closest('[data-continuar-midia]');
+    if (contMid) return retomarRascunhoMidia(contMid.dataset.continuarMidia, { aoLancar: atualizarBanners, aoDescartar: atualizarBanners });
+    const descMid = e.target.closest('[data-descartar-midia]');
+    if (descMid) {
+      (async () => {
+        if (!(await confirmar('Descartar as fotos salvas deste rascunho?', { titulo: 'Descartar rascunho', ok: 'Descartar', perigo: true }))) return;
+        await removerRascunhoMidia(db, descMid.dataset.descartarMidia).catch(() => {});
+        await atualizarBanners();
+        aviso('Rascunho descartado');
+      })();
+      return;
+    }
     if (e.target.closest('[data-novo-alim]')) return folhaAlimento(null, { aoSalvar: recarregar });
     if (e.target.closest('[data-completar-micros]')) return folhaCompletarMicros({ aoSalvar: recarregar });
     if (e.target.closest('[data-scan]')) return abrirScanner({ aoAlimento: async (f) => { await recarregar(); abrir(f); } });

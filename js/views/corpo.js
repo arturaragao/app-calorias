@@ -3,14 +3,14 @@
 import { db } from '../db.js';
 import { estado } from '../state.js';
 import { ic } from '../icones.js';
-import { comprimir } from '../photos.js';
+import { comprimirDataUrl, dataUrlParaBlob } from '../photos.js';
 import { ligarBotaoCamera } from './camera.js';
-import { motorIA, lerLaudoExameFoto } from '../ia.js';
+import { motorIA, lerLaudoExameFoto, lerRascunhosMidia, salvarRascunhoMidia, removerRascunhoMidia } from '../ia.js';
 import {
   ANALITOS_EXAMES, ANALITO_POR_ID, referenciaPadraoAnalito,
   normalizarRegistroExame, ultimosValoresExames, serieAnalitoExames, alertasExames,
 } from '../nutri-plus.js';
-import { chaveData, fmtData, fmtNum } from '../utils.js';
+import { chaveData, fmtData, fmtNum, uid } from '../utils.js';
 import { topo, esc, $, $$, aviso, abrirFolha, fecharFolha, confirmar } from '../ui.js';
 import { ordemDe, salvarOrdem, primeiraDaOrdem, BLOCOS } from '../layout.js';
 import { ligarArrastar } from '../arrastar.js';
@@ -29,10 +29,15 @@ function limpar(el) {
 export async function render(tela) {
   const qs = new URLSearchParams(location.hash.split('?')[1] || '');
   const abaQ = qs.get('aba');
+  let exameRasc = qs.get('exameRasc');
   const abas = abasOrdenadas();
   const ids = abas.map(([id]) => id);
   if (abaQ && ids.includes(abaQ)) estado.abaCorpo = abaQ;
-  if (!estado.abaCorpo || !ids.includes(estado.abaCorpo)) {
+  if (exameRasc) {
+    estado.abaCorpo = 'exames';
+    history.replaceState(null, '', '#corpo?aba=exames');
+  }
+  if (!estado.abaCorpo || (estado.abaCorpo !== 'exames' && !ids.includes(estado.abaCorpo))) {
     estado.abaCorpo = primeiraDaOrdem(BLOCOS.corpoAbas.map(([id]) => id), estado.config?.layout?.corpoAbas?.ordem, estado.config?.layout?.corpoAbas?.ocultos) || 'evolucao';
   }
 
@@ -73,7 +78,9 @@ export async function render(tela) {
         if (minha !== req) return;
         await m.render(palco, { semTopo: true });
       } else if (id === 'exames') {
-        await renderExames(palco);
+        const r = exameRasc;
+        exameRasc = null;
+        await renderExames(palco, { exameRasc: r });
       } else {
         const m = await import('./reg-fotos.js');
         if (minha !== req) return;
@@ -164,7 +171,7 @@ function graficoExameSvg(serie) {
   </svg>`;
 }
 
-async function renderExames(el) {
+async function renderExames(el, { exameRasc = null } = {}) {
   let registros = await lerExames();
   let analitoGraf = 'ldl';
   const sexo = estado.perfil?.sexo || 'M';
@@ -237,7 +244,7 @@ async function renderExames(el) {
     if (sel) sel.onchange = (e) => { analitoGraf = e.target.value; pintar(); };
   };
 
-  const abrirEditorExame = (inicial = null, origemFoto = false) => {
+  const abrirEditorExame = (inicial = null, origemFoto = false, rascunhoId = null) => {
     const dataIni = inicial?.data || chaveData();
     const obsIni = inicial?.obs || '';
     const valsIni = inicial?.valores || {};
@@ -311,41 +318,101 @@ async function renderExames(el) {
       }
       const sem = registros.filter((x) => x.id !== res.registro.id);
       registros = await salvarExames([res.registro, ...sem]);
+      if (rascunhoId) await removerRascunhoMidia(db, rascunhoId).catch(() => {});
       fecharFolha();
       aviso('Exame salvo.');
       pintar();
     };
   };
 
-  const abrirLeituraFoto = async () => {
+  const abrirLeituraFoto = async ({ rascunhoId = null } = {}) => {
+    const rascSalvo = rascunhoId
+      ? (await lerRascunhosMidia(db).catch(() => ({ itens: [] }))).itens.find((x) => x.id === rascunhoId)
+      : null;
     if (!(await motorIA({ comImagem: true }))) {
       return aviso('Configure sua chave Gemini ou Ponte Privada em Configurações › IA.');
     }
-    const ok = await confirmar(
-      'A foto do laudo será enviada à IA configurada (Ponte Privada preferencial ou Gemini) apenas para extrair os números. Nada é salvo sem sua conferência. Deseja continuar?',
-      { titulo: 'Privacidade do laudo', ok: 'Continuar', cancelar: 'Cancelar' },
-    );
-    if (!ok) return;
+    if (!rascSalvo) {
+      const ok = await confirmar(
+        'A foto do laudo será enviada à IA configurada (Ponte Privada preferencial ou Gemini) apenas para extrair os números. Ela fica salva localmente e no seu sync privado até você concluir ou descartar. Deseja continuar?',
+        { titulo: 'Privacidade do laudo', ok: 'Continuar', cancelar: 'Cancelar' },
+      );
+      if (!ok) return;
+    }
+    const rascId = rascSalvo?.id || rascunhoId || uid();
+    let ocupado = false;
     const p = abrirFolha('Ler laudo por foto', `
       <p class="mudo" style="margin-top:0">Envie de 1 a 3 fotos nítidas do laudo. A IA vai preencher os campos para você revisar antes de salvar.</p>
+      ${rascSalvo?.fotos?.length ? `<div class="rot-loading-thumbs" style="margin-bottom:10px">${rascSalvo.fotos.map((u, i) => `<img src="${esc(u)}" alt="Foto ${i + 1}" decoding="async">`).join('')}</div>` : ''}
+      ${rascSalvo?.erro ? `<p class="erro">${esc(rascSalvo.erro)}</p>` : ''}
+      ${rascSalvo?.fotos?.length ? `<button type="button" class="btn prim bloco" data-retomar-exame style="margin-bottom:8px">Analisar fotos salvas</button>
+        <button type="button" class="btn texto perigo bloco" data-descartar-exame style="margin-bottom:8px">Descartar fotos salvas</button>` : ''}
       <div class="grade2">
-        <label class="btn prim">${ic('camera', 'p')} Câmera<input type="file" accept="image/*" capture="environment" hidden></label>
+        <label class="btn ${rascSalvo?.fotos?.length ? 'suave' : 'prim'}">${ic('camera', 'p')} Câmera<input type="file" accept="image/*" capture="environment" hidden></label>
         <label class="btn">${ic('upload', 'p')} Galeria (até 3)<input type="file" accept="image/*" multiple hidden></label>
       </div>
       <div id="ex-foto-st" class="mudo" style="margin-top:10px"></div>`, { foco: false });
-    const lerArqs = async (arqs) => {
-      if (!arqs.length) return;
+    const setBusyExame = (busy) => {
+      ocupado = busy;
+      p.querySelectorAll('[data-retomar-exame],[data-descartar-exame]').forEach((b) => { b.disabled = busy; });
+    };
+    const analisarBlobs = async (blobs, dataUrls) => {
+      if (ocupado) return;
+      setBusyExame(true);
+      await salvarRascunhoMidia(db, {
+        id: rascId,
+        tipo: 'exame',
+        titulo: 'Laudo de exame',
+        fotos: dataUrls,
+        meta: {},
+        erro: '',
+      }).catch(() => {});
+      if (!p.isConnected) return;
       $('#ex-foto-st', p).textContent = 'Extraindo valores do laudo…';
       try {
-        const blobs = await Promise.all(arqs.map((a) => comprimir(a)));
         const ext = await lerLaudoExameFoto(blobs);
+        if (!p.isConnected) return;
         fecharFolha();
         if (!Object.keys(ext.valores || {}).length) {
-          return aviso(ext.obs || 'Não encontrei valores legíveis na foto.');
+          await salvarRascunhoMidia(db, { id: rascId, erro: ext.obs || 'Sem valores legíveis na foto.' }).catch(() => {});
+          return aviso(ext.obs || 'Não encontrei valores legíveis na foto. Foto mantida em rascunho.');
         }
-        setTimeout(() => abrirEditorExame(ext, true), 260);
+        setTimeout(() => abrirEditorExame(ext, true, rascId), 260);
       } catch (err) {
-        $('#ex-foto-st', p).textContent = err?.message || 'Erro ao ler o laudo.';
+        const msg = err?.message || 'Erro ao ler o laudo.';
+        await salvarRascunhoMidia(db, { id: rascId, erro: msg }).catch(() => {});
+        if (!p.isConnected) return;
+        setBusyExame(false);
+        $('#ex-foto-st', p).innerHTML = `<span class="erro">${esc(msg)}</span><br><span class="mudo">Fotos salvas no aparelho e na nuvem — você pode tentar de novo agora ou depois.</span>
+          <button type="button" class="btn prim bloco" data-retry-exame style="margin-top:8px">Tentar de novo</button>`;
+        p.querySelector('[data-retry-exame]').onclick = () => {
+          fecharFolha();
+          setTimeout(() => abrirLeituraFoto({ rascunhoId: rascId }), 260);
+        };
+      }
+    };
+    const lerArqs = async (arqs) => {
+      if (!arqs.length || ocupado) return;
+      try {
+        const res = await Promise.all(arqs.map((a) => comprimirDataUrl(a, { max: 896, qualidade: 0.68 })));
+        await analisarBlobs(res.map((x) => x.blob), res.map((x) => x.dataUrl));
+      } catch {
+        $('#ex-foto-st', p).textContent = 'Não consegui ler as imagens.';
+      }
+    };
+    p.onclick = async (e) => {
+      if (e.target.closest('[data-retomar-exame]') && rascSalvo?.fotos?.length && !ocupado) {
+        try {
+          const blobs = await Promise.all(rascSalvo.fotos.map((u) => dataUrlParaBlob(u)));
+          await analisarBlobs(blobs, rascSalvo.fotos);
+        } catch { aviso('Não consegui abrir as fotos salvas.'); }
+        return;
+      }
+      if (e.target.closest('[data-descartar-exame]') && !ocupado) {
+        if (!(await confirmar('Descartar as fotos salvas deste exame?', { titulo: 'Descartar rascunho', ok: 'Descartar', perigo: true }))) return;
+        await removerRascunhoMidia(db, rascId).catch(() => {});
+        fecharFolha();
+        aviso('Rascunho descartado');
       }
     };
     const camLbl = p.querySelector('input[capture="environment"]')?.closest('label');
@@ -378,4 +445,5 @@ async function renderExames(el) {
   };
 
   pintar();
+  if (exameRasc) setTimeout(() => { if (el.isConnected) abrirLeituraFoto({ rascunhoId: exameRasc }); }, 120);
 }

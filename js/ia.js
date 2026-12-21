@@ -7,6 +7,7 @@
 import { localDisponivel, promptLocal } from './ia-local.js';
 import { restantesHoje, registrarUso, limiteDiario } from './ia-cota.js';
 import { lerWorkerUrl, lerSessaoWorker, chamarGeminiPeloWorker } from './worker-cli.js';
+import { uid } from './utils.js';
 
 const CHAVE_LS = 'geminiChave', MODELO_LS = 'geminiModelo';
 const PONTE_URL_LS = 'ponteIaUrl', PONTE_TOKEN_LS = 'ponteIaToken', PONTE_MODO_LS = 'ponteIaModo';
@@ -549,11 +550,15 @@ export function normalizarRotuloMulti(entrada) {
   return { food, ingredientes, aditivos, nova, alertas, avaliacao, microsEstimados: temMicrosEst ? microsEstimados : null, descartados, obs };
 }
 
+const DATA_IMG_RE = /^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+/** Aceita apenas data URLs raster em base64 (evita XSS por aspas ou SVG). */
+export const limparDataUrlImagem = (v) => (typeof v === 'string' && DATA_IMG_RE.test(v) ? v : null);
+
 /** Normaliza a estrutura do rascunho guardado em `kv/rascunhoRotulo`. */
 export function normalizarRascunhoRotulo(raw) {
   const base = raw && typeof raw === 'object' ? raw : {};
   const fotosIn = base.fotos && typeof base.fotos === 'object' ? base.fotos : {};
-  const limparFoto = (v) => (typeof v === 'string' && v.startsWith('data:image/') ? v : null);
+  const limparFoto = limparDataUrlImagem;
   return {
     etapa: base.etapa === 'revisao' ? 'revisao' : 'captura',
     codigo: String(base.codigo || '').slice(0, 30),
@@ -565,7 +570,9 @@ export function normalizarRascunhoRotulo(raw) {
     },
     campos: base.campos && typeof base.campos === 'object' ? { ...base.campos } : null,
     resultado: base.resultado && typeof base.resultado === 'object' ? base.resultado : null,
+    erro: String(base.erro || '').slice(0, 240),
     incluirMicrosEst: base.incluirMicrosEst !== false,
+    apagadoEm: Number(base.apagadoEm) || 0,
     atualizadoEm: Number(base.atualizadoEm) || 0,
   };
 }
@@ -581,13 +588,14 @@ export function rascunhoTemConteudo(raw) {
 
 export async function lerRascunhoRotulo(store) {
   const raw = await store.get('kv', CHAVE_RASCUNHO_ROTULO);
-  return raw ? normalizarRascunhoRotulo(raw) : null;
+  if (!raw || !rascunhoTemConteudo(raw)) return null;
+  return normalizarRascunhoRotulo(raw);
 }
 
 export async function salvarRascunhoRotulo(store, rascunho) {
-  const limpo = { ...normalizarRascunhoRotulo(rascunho), atualizadoEm: Date.now() };
+  const limpo = { ...normalizarRascunhoRotulo(rascunho), apagadoEm: 0, atualizadoEm: Date.now() };
   if (!rascunhoTemConteudo(limpo)) {
-    await store.del('kv', CHAVE_RASCUNHO_ROTULO);
+    await limparRascunhoRotulo(store);
     return null;
   }
   await store.put('kv', CHAVE_RASCUNHO_ROTULO, limpo);
@@ -595,7 +603,111 @@ export async function salvarRascunhoRotulo(store, rascunho) {
 }
 
 export async function limparRascunhoRotulo(store) {
-  await store.del('kv', CHAVE_RASCUNHO_ROTULO);
+  const agora = Date.now();
+  await store.put('kv', CHAVE_RASCUNHO_ROTULO, {
+    etapa: 'captura',
+    codigo: '',
+    dica: '',
+    fotos: { frente: null, tabela: null, ingredientes: null },
+    campos: null,
+    resultado: null,
+    erro: '',
+    incluirMicrosEst: true,
+    apagadoEm: agora,
+    atualizadoEm: agora,
+  });
+}
+
+// ---------- Rascunhos persistentes e sincronizados de imagens da IA (1 chave por rascunho: `kv/rascMidia:<id>`) ----------
+
+export const PREFIXO_RASCUNHO_MIDIA = 'rascMidia:';
+export const chaveRascunhoMidia = (id) => `${PREFIXO_RASCUNHO_MIDIA}${String(id).slice(0, 80)}`;
+export const MAX_RASCUNHOS_MIDIA = 6;
+export const MAX_FOTOS_RASCUNHO_MIDIA = 3;
+export const TIPOS_RASCUNHO_MIDIA = ['prato', 'cardapio', 'restaurante', 'exame', 'cupom', 'geladeira'];
+
+/** Normaliza um único rascunho guardado em `kv/rascMidia:<id>`. */
+export function normalizarRascunhoMidia(raw, fallbackId = '') {
+  const base = raw && typeof raw === 'object' ? raw : {};
+  const id = String(base.id || fallbackId || '').slice(0, 80);
+  if (!id) return null;
+  const tipo = TIPOS_RASCUNHO_MIDIA.includes(base.tipo) ? base.tipo : 'prato';
+  const fotos = Array.isArray(base.fotos)
+    ? base.fotos.map(limparDataUrlImagem).filter(Boolean).slice(0, MAX_FOTOS_RASCUNHO_MIDIA)
+    : [];
+  return {
+    id,
+    tipo,
+    titulo: String(base.titulo || '').slice(0, 60),
+    fotos,
+    meta: base.meta && typeof base.meta === 'object' ? { ...base.meta } : {},
+    erro: String(base.erro || '').slice(0, 240),
+    apagadoEm: Number(base.apagadoEm) || 0,
+    atualizadoEm: Number(base.atualizadoEm) || 0,
+  };
+}
+
+/** Lista todos os rascunhos ativos (sem tombstones), ordenados do mais recente ao mais antigo. */
+export async function lerRascunhosMidia(store) {
+  const rows = typeof store.getAll === 'function' ? await store.getAll('kv') : [];
+  const itens = [];
+  for (const [k, v] of rows || []) {
+    if (typeof k !== 'string' || !k.startsWith(PREFIXO_RASCUNHO_MIDIA)) continue;
+    const norm = normalizarRascunhoMidia(v, k.slice(PREFIXO_RASCUNHO_MIDIA.length));
+    if (!norm || norm.apagadoEm > 0 || !norm.fotos.length) continue;
+    itens.push(norm);
+  }
+  itens.sort((a, b) => (b.atualizadoEm || 0) - (a.atualizadoEm || 0));
+  return { itens };
+}
+
+export async function salvarRascunhoMidia(store, item) {
+  if (!item || typeof item !== 'object') return null;
+  const id = String(item.id || uid()).slice(0, 80);
+  const chave = chaveRascunhoMidia(id);
+  const rawEx = await store.get('kv', chave);
+  const existente = rawEx ? normalizarRascunhoMidia(rawEx, id) : null;
+  const fotosIn = Array.isArray(item.fotos) ? item.fotos : (existente?.fotos || []);
+  const fotos = fotosIn.map(limparDataUrlImagem).filter(Boolean).slice(0, MAX_FOTOS_RASCUNHO_MIDIA);
+  if (!fotos.length) {
+    if (existente && !existente.apagadoEm) await removerRascunhoMidia(store, id);
+    return null;
+  }
+  const agora = Date.now();
+  const salvo = {
+    id,
+    tipo: TIPOS_RASCUNHO_MIDIA.includes(item.tipo) ? item.tipo : (existente?.tipo || 'prato'),
+    titulo: String(item.titulo ?? existente?.titulo ?? '').slice(0, 60),
+    fotos,
+    meta: { ...(existente?.meta || {}), ...(item.meta && typeof item.meta === 'object' ? item.meta : {}) },
+    erro: String(item.erro ?? '').slice(0, 240),
+    apagadoEm: 0,
+    atualizadoEm: agora,
+  };
+  await store.put('kv', chave, salvo);
+  if (typeof store.getAll === 'function') {
+    const { itens } = await lerRascunhosMidia(store);
+    for (const exc of itens.slice(MAX_RASCUNHOS_MIDIA)) {
+      await removerRascunhoMidia(store, exc.id);
+    }
+  }
+  return salvo;
+}
+
+export async function removerRascunhoMidia(store, id) {
+  if (!id) return;
+  const sid = String(id).slice(0, 80);
+  const agora = Date.now();
+  await store.put('kv', chaveRascunhoMidia(sid), {
+    id: sid,
+    tipo: 'prato',
+    titulo: '',
+    fotos: [],
+    meta: {},
+    erro: '',
+    apagadoEm: agora,
+    atualizadoEm: agora,
+  });
 }
 
 /** Mensagem clara em português para os erros da API. */

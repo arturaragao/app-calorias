@@ -12,6 +12,7 @@ import {
   estimarFoto, estimarTexto, estimarCardapio, lerRotulo, salvarChave, chaveValida, motorIA, rotuloCota,
   lerPonte, salvarPonte, verificarPonteRapido,
   lerRascunhoRotulo, salvarRascunhoRotulo, limparRascunhoRotulo, rascunhoTemConteudo, normalizarRascunhoRotulo,
+  lerRascunhosMidia, salvarRascunhoMidia, removerRascunhoMidia,
   normalizarRotuloMulti, promptExternoRotulo, parsearJsonExterno,
   LIMITES_ROTULO_100G,
 } from '../ia.js';
@@ -69,34 +70,82 @@ async function mostrarCota(p, comImagem) {
 }
 
 /** Foto do prato. `aoLancar` redesenha a tela de origem depois de lançar (ou desfazer). */
-export async function folhaFotoIA({ data = estado.dataAtual, refId = estado.refeicaoAlvo, aoLancar, arquivo = null } = {}) {
-  if (!(await motorIA({ comImagem: true }))) return folhaChave(() => folhaFotoIA({ data, refId, aoLancar, arquivo }));
+export async function folhaFotoIA({ data = estado.dataAtual, refId = estado.refeicaoAlvo, aoLancar, aoDescartar, arquivo = null, rascunhoId = null } = {}) {
+  const rascSalvo = rascunhoId
+    ? (await lerRascunhosMidia(db).catch(() => ({ itens: [] }))).itens.find((x) => x.id === rascunhoId)
+    : null;
+  if (rascSalvo?.meta?.data) data = rascSalvo.meta.data;
+  if (rascSalvo?.meta?.refId) refId = rascSalvo.meta.refId;
+  if (!(await motorIA({ comImagem: true }))) return folhaChave(() => folhaFotoIA({ data, refId, aoLancar, aoDescartar, arquivo, rascunhoId }));
+  const rascId = rascSalvo?.id || rascunhoId || uid();
+  const urlsAtivas = new Set();
+  const criarUrl = (blob) => { const u = URL.createObjectURL(blob); urlsAtivas.add(u); return u; };
+  const revogarUrls = () => { for (const u of urlsAtivas) URL.revokeObjectURL(u); urlsAtivas.clear(); };
+  let descartado = false;
+  let ocupado = false;
+  let metaSuja = false;
   const p = abrirFolha('Estimar por foto (IA)', `
     <div class="grade2"><label class="btn suave">${ICONES.camera} Tirar foto<input type="file" accept="image/*" capture="environment" hidden></label>
       <label class="btn">Da galeria<input type="file" accept="image/*" hidden></label></div>
     ${BOTAO_COLAR}
     <div class="fotos-sel" id="fotos-sel" aria-live="polite"></div>
+    ${rascSalvo?.erro ? `<p class="erro">${esc(rascSalvo.erro)}</p>` : ''}
     <label class="campo"><span>Referência de escala (opcional)</span><select name="escala">
       <option value="">Nenhuma</option><option value="o prato raso tem cerca de 26 cm de diâmetro">Prato raso de 26 cm</option>
       <option value="há um garfo comum de cerca de 19 cm na foto">Garfo ou talher na foto</option></select></label>
-    <label class="campo"><span>Dica (opcional)</span><input type="text" name="dica" maxlength="120" placeholder="ex.: 2 ovos mexidos com manteiga, pão francês"></label>
+    <label class="campo"><span>Dica (opcional)</span><input type="text" name="dica" maxlength="120" placeholder="ex.: 2 ovos mexidos com manteiga, pão francês" value="${esc(rascSalvo?.meta?.dica || '')}"></label>
     <label class="linha-chave"><span>Guardar a foto na refeição</span><span class="chave"><input type="checkbox" name="guardar" checked><i></i></span></label>
     <button type="button" class="btn prim bloco" data-estimar disabled>Tire ou escolha até 3 fotos</button>
-    <p class="mudo">Até 3 ângulos do mesmo prato melhoram o peso. A IA identifica e estima; os nutrientes vêm da TACO quando houver correspondência. Ingredientes ocultos (óleo, molho, açúcar) aparecem como sugestões desmarcadas.</p>`, { foco: false });
+    ${rascSalvo ? '<button type="button" class="btn texto perigo bloco" data-descartar-prato style="margin-top:4px">Descartar fotos salvas</button>' : ''}
+    <p class="mudo">Até 3 ângulos do mesmo prato melhoram o peso. Toda foto fica salva automaticamente no aparelho e na nuvem até você lançar ou descartar.</p>`, {
+    foco: false,
+    fechar: () => {
+      if (metaSuja && !descartado && fotos.length) persistirPrato();
+      revogarUrls();
+    },
+  });
+  if (rascSalvo?.meta?.escala) $('[name=escala]', p).value = rascSalvo.meta.escala;
   mostrarCota(p, true);
-  const fotos = [];   // { blob, url }
+  const fotos = [];   // { blob, url, dataUrl }
+  const persistirPrato = async (erro = '') => {
+    metaSuja = false;
+    try {
+      if (!fotos.length) await removerRascunhoMidia(db, rascId);
+      else await salvarRascunhoMidia(db, {
+        id: rascId,
+        tipo: 'prato',
+        titulo: 'Foto do prato',
+        fotos: fotos.map((f) => f.dataUrl),
+        meta: { data, refId, dica: $('[name=dica]', p)?.value?.trim() || '', escala: $('[name=escala]', p)?.value || '' },
+        erro,
+      });
+    } catch {}
+  };
   const desenharFotos = () => {
-    $('#fotos-sel', p).innerHTML = fotos.map((f, i) => `<span class="foto-mini"><img decoding="async" src="${f.url}" alt="Foto ${i + 1}">
+    $('#fotos-sel', p).innerHTML = fotos.map((f, i) => `<span class="foto-mini"><img decoding="async" src="${esc(f.url)}" alt="Foto ${i + 1}">
       <button type="button" class="ico" data-tirar-foto="${i}" aria-label="Tirar a foto ${i + 1}">${ic('x')}</button></span>`).join('');
     const b = $('[data-estimar]', p);
-    b.disabled = !fotos.length;
+    b.disabled = !fotos.length || ocupado;
     b.textContent = fotos.length ? `Estimar com ${fotos.length} foto${fotos.length > 1 ? 's' : ''}` : 'Tire ou escolha até 3 fotos';
     $$('input[type=file]', p).forEach((i) => { i.closest('label').classList.toggle('desab', fotos.length >= 3); i.disabled = fotos.length >= 3; });
   };
+  if (rascSalvo?.fotos?.length) {
+    for (const dUrl of rascSalvo.fotos) {
+      try {
+        const blob = await dataUrlParaBlob(dUrl);
+        fotos.push({ blob, dataUrl: dUrl, url: criarUrl(blob) });
+      } catch {}
+    }
+    if (p.isConnected) desenharFotos();
+  }
   const adicionarArqFoto = async (arq) => {
-    if (!arq || fotos.length >= 3) return;
-    try { const blob = await comprimir(arq); fotos.push({ blob, url: URL.createObjectURL(blob) }); } catch { return aviso('Não consegui ler essa imagem.'); }
+    if (!arq || fotos.length >= 3 || ocupado) return;
+    try {
+      const { blob, dataUrl } = await comprimirDataUrl(arq, { max: 896, qualidade: 0.68 });
+      fotos.push({ blob, dataUrl, url: criarUrl(blob) });
+    } catch { return aviso('Não consegui ler essa imagem.'); }
     desenharFotos();
+    await persistirPrato();
   };
   ligarBotaoCamera(p.querySelector('input[capture="environment"]')?.closest('label'), {
     titulo: 'Foto do prato',
@@ -109,14 +158,46 @@ export async function folhaFotoIA({ data = estado.dataAtual, refId = estado.refe
       await adicionarArqFoto(arq);
     };
   });
+  p.addEventListener('input', (e) => { if (e.target.name === 'dica') metaSuja = true; });
+  p.addEventListener('change', (e) => {
+    if (e.target.name === 'escala' && fotos.length) { metaSuja = true; persistirPrato(); }
+  });
+  p.addEventListener('focusout', (e) => {
+    if (e.target.name === 'dica' && metaSuja && fotos.length && !descartado) persistirPrato();
+  });
   p.addEventListener('click', async (e) => {
     const t = e.target.closest('[data-tirar-foto]');
-    if (t) { const [f] = fotos.splice(Number(t.dataset.tirarFoto), 1); URL.revokeObjectURL(f.url); return desenharFotos(); }
-    if (!e.target.closest('[data-estimar]') || !fotos.length) return;
+    if (t && !ocupado) {
+      const [f] = fotos.splice(Number(t.dataset.tirarFoto), 1);
+      URL.revokeObjectURL(f.url);
+      urlsAtivas.delete(f.url);
+      desenharFotos();
+      await persistirPrato();
+      return;
+    }
+    if (e.target.closest('[data-descartar-prato]') && !ocupado) {
+      if (!(await confirmar('Descartar as fotos salvas deste prato?', { titulo: 'Descartar rascunho', ok: 'Descartar', perigo: true }))) return;
+      descartado = true;
+      metaSuja = false;
+      fotos.length = 0;
+      revogarUrls();
+      await removerRascunhoMidia(db, rascId).catch(() => {});
+      fecharFolha();
+      aviso('Rascunho descartado');
+      aoDescartar?.();
+      return;
+    }
+    if (!e.target.closest('[data-estimar]') || !fotos.length || ocupado) return;
+    ocupado = true;
+    const btnEst = $('[data-estimar]', p);
+    if (btnEst) btnEst.disabled = true;
     const dica = $('[name=dica]', p).value.trim(), guardar = $('[name=guardar]', p).checked, escala = $('[name=escala]', p).value;
-    fotos.slice(1).forEach((f) => URL.revokeObjectURL(f.url));
-    await processar(p, () => estimarFoto(fotos.map((f) => f.blob), dica, escala), { blob: fotos[0].blob, url: fotos[0].url, guardar, data, refId, aoLancar,
-      origem: 'Foto (IA)', deNovo: () => folhaFotoIA({ data, refId, aoLancar }) });
+    await persistirPrato('');
+    if (!p.isConnected) return;
+    const blob0 = fotos[0].blob, url0 = fotos[0].url, blobs = fotos.map((f) => f.blob);
+    fotos.slice(1).forEach((f) => { URL.revokeObjectURL(f.url); urlsAtivas.delete(f.url); });
+    await processar(p, () => estimarFoto(blobs, dica, escala), { blob: blob0, url: url0, guardar, data, refId, aoLancar,
+      rascunhoId: rascId, origem: 'Foto (IA)', deNovo: () => folhaFotoIA({ data, refId, aoLancar, aoDescartar, rascunhoId: rascId }) });
   });
   ligarColar(p);
   if (arquivo) entregarImagem(p, arquivo);
@@ -161,36 +242,90 @@ export async function folhaTextoIA({ data = estado.dataAtual, refId = estado.ref
  * ingredientes que têm correspondência na TACO/Meus alimentos, para conferir no editor de receitas).
  * Escondida (sem chamar) se não houver IA do Chrome nem chave do Gemini.
  */
-export async function folhaCardapioIA({ data = estado.dataAtual, refId = estado.refeicaoAlvo, aoLancar, arquivo = null, tipoIni = 'cardapio' } = {}) {
-  if (!(await motorIA({ comImagem: true }))) return folhaChave(() => folhaCardapioIA({ data, refId, aoLancar, arquivo, tipoIni }));
-  let tipo = tipoIni;
+export async function folhaCardapioIA({ data = estado.dataAtual, refId = estado.refeicaoAlvo, aoLancar, aoDescartar, arquivo = null, tipoIni = 'cardapio', rascunhoId = null } = {}) {
+  const rascSalvo = rascunhoId
+    ? (await lerRascunhosMidia(db).catch(() => ({ itens: [] }))).itens.find((x) => x.id === rascunhoId)
+    : null;
+  if (rascSalvo?.meta?.data) data = rascSalvo.meta.data;
+  if (rascSalvo?.meta?.refId) refId = rascSalvo.meta.refId;
+  let tipo = rascSalvo?.meta?.tipoCardapio || tipoIni;
+  if (!(await motorIA({ comImagem: true }))) return folhaChave(() => folhaCardapioIA({ data, refId, aoLancar, aoDescartar, arquivo, tipoIni: tipo, rascunhoId }));
+  const rascId = rascSalvo?.id || rascunhoId || uid();
+  const urlsAtivas = new Set();
+  const criarUrl = (blob) => { const u = URL.createObjectURL(blob); urlsAtivas.add(u); return u; };
+  const revogarUrls = () => { for (const u of urlsAtivas) URL.revokeObjectURL(u); urlsAtivas.clear(); };
+  let ocupado = false;
   const p = abrirFolha('Cardápio ou receita (IA)', `
     <div class="seg" role="group"><button type="button" data-tipo="cardapio" aria-pressed="${tipo === 'cardapio'}">Cardápio</button>
       <button type="button" data-tipo="receita" aria-pressed="${tipo === 'receita'}">Receita</button></div>
-    <div class="grade2" style="margin-top:10px"><label class="btn prim">${ICONES.camera} Fotografar<input type="file" accept="image/*" capture="environment" hidden></label>
+    ${rascSalvo?.fotos?.[0] ? `<img src="${esc(rascSalvo.fotos[0])}" alt="Foto salva" class="ia-foto" style="margin-top:10px" decoding="async">` : ''}
+    ${rascSalvo?.erro ? `<p class="erro">${esc(rascSalvo.erro)}</p>` : ''}
+    ${rascSalvo?.fotos?.[0] ? `<button type="button" class="btn prim bloco" data-retomar-cardapio style="margin-top:8px">Analisar foto salva</button>
+      <button type="button" class="btn texto perigo bloco" data-descartar-cardapio style="margin-top:4px">Descartar foto salva</button>` : ''}
+    <div class="grade2" style="margin-top:10px"><label class="btn ${rascSalvo?.fotos?.[0] ? 'suave' : 'prim'}">${ICONES.camera} ${rascSalvo?.fotos?.[0] ? 'Nova foto' : 'Fotografar'}<input type="file" accept="image/*" capture="environment" hidden></label>
       <label class="btn">Da galeria<input type="file" accept="image/*" hidden></label></div>
     ${BOTAO_COLAR}
-    <p class="mudo" id="cd-dica">Cardápio: a IA lista os pratos e estima uma porção usual de cada; você marca o que comeu e ajusta os gramas.</p>`, { foco: false });
+    <p class="mudo" id="cd-dica">${tipo === 'receita' ? 'Receita: a IA lê os ingredientes e quantidades; os que existem na TACO/Meus alimentos viram uma receita para você conferir.' : 'Cardápio: a IA lista os pratos e estima uma porção usual de cada; você marca o que comeu e ajusta os gramas.'}</p>`, {
+    foco: false,
+    fechar: revogarUrls,
+  });
   mostrarCota(p, true);
   const DICAS = {
     cardapio: 'Cardápio: a IA lista os pratos e estima uma porção usual de cada; você marca o que comeu e ajusta os gramas.',
     receita: 'Receita: a IA lê os ingredientes e quantidades; os que existem na TACO/Meus alimentos viram uma receita para você conferir.',
   };
-  p.onclick = (e) => {
+  const executarCardapio = async (blob, dataUrl) => {
+    if (ocupado) return;
+    ocupado = true;
+    await salvarRascunhoMidia(db, {
+      id: rascId,
+      tipo: 'cardapio',
+      titulo: tipo === 'receita' ? 'Foto de receita' : 'Foto de cardápio',
+      fotos: [dataUrl],
+      meta: { data, refId, tipoCardapio: tipo },
+      erro: '',
+    }).catch(() => {});
+    if (!p.isConnected) return;
+    const url = criarUrl(blob);
+    p.onclick = null;
+    await processar(p, () => estimarCardapio(blob, tipo), { url, data, refId, aoLancar, rascunhoId: rascId, receita: tipo === 'receita',
+      origem: tipo === 'receita' ? 'Receita (IA)' : 'Cardápio (IA)', deNovo: () => folhaCardapioIA({ data, refId, aoLancar, aoDescartar, tipoIni: tipo, rascunhoId: rascId }) });
+  };
+  p.onclick = async (e) => {
     const b = e.target.closest('[data-tipo]');
-    if (!b) return;
-    tipo = b.dataset.tipo;
-    $$('[data-tipo]', p).forEach((x) => x.setAttribute('aria-pressed', x === b));
-    $('#cd-dica', p).textContent = DICAS[tipo];
+    if (b) {
+      tipo = b.dataset.tipo;
+      $$('[data-tipo]', p).forEach((x) => x.setAttribute('aria-pressed', x === b));
+      $('#cd-dica', p).textContent = DICAS[tipo];
+      return;
+    }
+    if (e.target.closest('[data-retomar-cardapio]') && rascSalvo?.fotos?.[0] && !ocupado) {
+      const btn = e.target.closest('[data-retomar-cardapio]');
+      btn.disabled = true;
+      try {
+        const blob = await dataUrlParaBlob(rascSalvo.fotos[0]);
+        await executarCardapio(blob, rascSalvo.fotos[0]);
+      } catch {
+        ocupado = false;
+        btn.disabled = false;
+        aviso('Não consegui abrir a foto salva.');
+      }
+      return;
+    }
+    if (e.target.closest('[data-descartar-cardapio]') && !ocupado) {
+      if (!(await confirmar('Descartar esta foto salva?', { titulo: 'Descartar rascunho', ok: 'Descartar', perigo: true }))) return;
+      revogarUrls();
+      await removerRascunhoMidia(db, rascId).catch(() => {});
+      fecharFolha();
+      aviso('Rascunho descartado');
+      aoDescartar?.();
+    }
   };
   const processarArqCardapio = async (arq) => {
-    if (!arq) return;
-    let blob;
-    try { blob = await comprimir(arq); } catch { return aviso('Não consegui ler essa imagem.'); }
-    const url = URL.createObjectURL(blob);
-    p.onclick = null;
-    await processar(p, () => estimarCardapio(blob, tipo), { url, data, refId, aoLancar, receita: tipo === 'receita',
-      origem: tipo === 'receita' ? 'Receita (IA)' : 'Cardápio (IA)', deNovo: () => folhaCardapioIA({ data, refId, aoLancar }) });
+    if (!arq || ocupado) return;
+    let blob, dataUrl;
+    try { ({ blob, dataUrl } = await comprimirDataUrl(arq, { max: 896, qualidade: 0.68 })); } catch { return aviso('Não consegui ler essa imagem.'); }
+    await executarCardapio(blob, dataUrl);
   };
   ligarBotaoCamera(p.querySelector('input[capture="environment"]')?.closest('label'), {
     titulo: 'Fotografar cardápio ou receita',
@@ -294,19 +429,79 @@ export function blocoRotuloHtml(food, { mostrarMicrosEst = true } = {}) {
   </div>`;
 }
 
-/** Aviso compacto exibido no Diário e no Adicionar quando há rascunho de rótulo salvo em kv. */
+const META_TIPO_RASC = {
+  prato: { titulo: 'Foto do prato', icone: 'camera' },
+  cardapio: { titulo: 'Cardápio ou receita', icone: 'utensils' },
+  restaurante: { titulo: 'Cardápio de restaurante', icone: 'utensils-crossed' },
+  exame: { titulo: 'Laudo de exame', icone: 'activity' },
+  cupom: { titulo: 'Lista ou cupom', icone: 'receipt' },
+  geladeira: { titulo: 'Foto da geladeira', icone: 'shopping-cart' },
+};
+
+/** Card compacto (com miniatura real, status e botão descartar) para rascunho de rótulo. */
 export function bannerRascunhoRotuloHtml(raw) {
   if (!rascunhoTemConteudo(raw)) return '';
   const r = normalizarRascunhoRotulo(raw);
+  const thumb = r.fotos.tabela || r.fotos.frente || r.fotos.ingredientes || '';
   const nFotos = Object.values(r.fotos).filter(Boolean).length;
   const sub = r.etapa === 'revisao'
-    ? (r.campos?.nome ? `${esc(r.campos.nome)} · pronto para revisar` : 'Revisão pendente')
-    : (nFotos ? `${nFotos} ${nFotos === 1 ? 'foto salva' : 'fotos salvas'}` : 'Rascunho salvo');
-  return `<button type="button" class="nota rot-draft-banner" data-continuar-rotulo>
-    <span class="rot-draft-ico">${ic('file-text', 'p')}</span>
-    <span class="rot-draft-txt"><b>Continuar rótulo</b><small>${sub}</small></span>
-    <span class="rot-draft-acao">Abrir</span>
-  </button>`;
+    ? (r.campos?.nome ? `${esc(r.campos.nome)} · pronto para revisar` : 'Revisão pendente · salvo na nuvem')
+    : r.erro
+      ? 'Falha na IA · toque para reenviar'
+      : (nFotos ? `${nFotos} ${nFotos === 1 ? 'foto' : 'fotos'} · salvo na nuvem` : 'Rascunho salvo');
+  const cta = r.erro && r.etapa !== 'revisao' ? 'Reenviar' : 'Continuar';
+  return `<div class="draft-card rot-draft-banner">
+    <button type="button" class="draft-card-main" data-continuar-rotulo>
+      <span class="draft-thumb${thumb ? '' : ' ico'}">${thumb ? `<img src="${esc(thumb)}" alt="" loading="lazy" decoding="async">` : ic('file-text', 'p')}</span>
+      <span class="draft-body"><b>Continuar rótulo</b><small>${sub}</small></span>
+      <span class="draft-cta">${cta}</span>
+    </button>
+    <button type="button" class="draft-del" data-descartar-rotulo aria-label="Descartar rascunho de rótulo">${ic('x', 'p')}</button>
+  </div>`;
+}
+
+/** Lista unificada de cards de rascunhos salvos (rótulo + qualquer imagem pendente da IA). */
+export function bannersRascunhosIAHtml(rascRotulo, rascMidias) {
+  const rotHtml = bannerRascunhoRotuloHtml(rascRotulo);
+  const itens = Array.isArray(rascMidias?.itens) ? rascMidias.itens : [];
+  const midHtml = itens.map((it) => {
+    const meta = META_TIPO_RASC[it.tipo] || META_TIPO_RASC.prato;
+    const tit = it.titulo || meta.titulo;
+    const thumb = it.fotos?.[0] || '';
+    const nFotos = it.fotos?.length || 0;
+    const sub = it.erro
+      ? 'Falha na IA · toque para reenviar'
+      : `${nFotos} ${nFotos === 1 ? 'foto' : 'fotos'} · salvo na nuvem`;
+    const cta = it.erro ? 'Reenviar' : 'Continuar';
+    return `<div class="draft-card">
+      <button type="button" class="draft-card-main" data-continuar-midia="${esc(it.id)}">
+        <span class="draft-thumb${thumb ? '' : ' ico'}">${thumb ? `<img src="${esc(thumb)}" alt="" loading="lazy" decoding="async">` : ic(meta.icone, 'p')}</span>
+        <span class="draft-body"><b>${esc(tit)}</b><small>${esc(sub)}</small></span>
+        <span class="draft-cta">${cta}</span>
+      </button>
+      <button type="button" class="draft-del" data-descartar-midia="${esc(it.id)}" aria-label="Descartar ${esc(tit)}">${ic('x', 'p')}</button>
+    </div>`;
+  }).join('');
+  if (!rotHtml && !midHtml) return '';
+  return `<div class="draft-stack">${rotHtml}${midHtml}</div>`;
+}
+
+/** Reabre o fluxo exato para um rascunho salvo em `kv/rascMidia:<id>`. */
+export async function retomarRascunhoMidia(id, { aoLancar, aoDescartar } = {}) {
+  const lista = await lerRascunhosMidia(db).catch(() => ({ itens: [] }));
+  const item = lista.itens.find((x) => x.id === id);
+  if (!item) return aviso('Este rascunho já foi concluído ou descartado.');
+  if (item.tipo === 'prato') return folhaFotoIA({ rascunhoId: item.id, aoLancar, aoDescartar });
+  if (item.tipo === 'cardapio') return folhaCardapioIA({ rascunhoId: item.id, aoLancar, aoDescartar });
+  if (item.tipo === 'restaurante') {
+    const m = await import('./restaurante.js');
+    return m.folhaRestaurante({ rascunhoId: item.id, aoLancar, aoDescartar });
+  }
+  if (item.tipo === 'exame') {
+    location.hash = `#corpo?aba=exames&exameRasc=${encodeURIComponent(item.id)}`;
+    return;
+  }
+  location.hash = `#nutri?aba=despensa&rascMidia=${encodeURIComponent(item.id)}`;
 }
 
 // ---------- Fluxo "Ler rótulo" (até 3 fotos + rascunho em kv + revisão completa) ----------
@@ -346,7 +541,7 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
   let timerSave = null;
   let confirmado = false;
   let analisando = false;
-  let erroCaptura = '';
+  let erroCaptura = rascunho.erro || '';
   let jsonExternoTxt = '';
   let ctrlEq = null;
   let eqSelecionado = null;
@@ -450,6 +645,7 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
     try {
       const { dataUrl } = await comprimirDataUrl(arq);
       rascunho.fotos[slotId] = dataUrl;
+      rascunho.erro = '';
       mostrarBannerSalvo = false;
       await persistirAgora();
       vibrar(8);
@@ -484,7 +680,7 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
         ${SLOTS_ROTULO.map((s) => {
           const src = rascunho.fotos[s.id];
           return `<div class="rot-slot${src ? ' preenchido' : ''}${s.obrigatorio ? ' principal' : ''}" role="listitem" data-slot="${s.id}">
-            ${src ? `<img class="rot-thumb" src="${src}" alt="Miniatura: ${esc(s.titulo)}" decoding="async">`
+            ${src ? `<img class="rot-thumb" src="${esc(src)}" alt="Miniatura: ${esc(s.titulo)}" decoding="async">`
               : `<div class="rot-slot-ico" aria-hidden="true">${ic(s.icone)}</div>`}
             <div class="rot-slot-body">
               <div class="rot-slot-head"><b>${esc(s.titulo)}</b>
@@ -535,7 +731,7 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
   const htmlCarregando = () => `
     <div class="rot-loading" role="status" aria-live="polite">
       <div class="rot-loading-thumbs">${SLOTS_ROTULO.filter((s) => rascunho.fotos[s.id]).map((s) =>
-        `<img src="${rascunho.fotos[s.id]}" alt="${esc(s.titulo)}" decoding="async">`).join('')}</div>
+        `<img src="${esc(rascunho.fotos[s.id])}" alt="${esc(s.titulo)}" decoding="async">`).join('')}</div>
       <div class="esqueleto"><i></i><i class="medio"></i><i></i></div>
       <p class="mudo" style="text-align:center;margin:6px 0 8px">Analisando ${nFotos()} ${nFotos() === 1 ? 'foto' : 'fotos'} via <b>${esc(rotuloMotorAtivo())}</b>…</p>
       <div class="grade2">
@@ -690,12 +886,15 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
       rascunho.resultado = res;
       rascunho.campos = extrairCamposResultado(res, rascunho.codigo);
       rascunho.etapa = 'revisao';
+      rascunho.erro = '';
       rascunho.incluirMicrosEst = !!res.microsEstimados;
       await persistirAgora();
       vibrar(12);
     } catch (e) {
       if (minha !== analiseSeq || !p.isConnected) return;
-      erroCaptura = e?.message || 'Não consegui analisar as fotos agora. Suas fotos continuam salvas no rascunho.';
+      erroCaptura = e?.message || 'Não consegui analisar as fotos agora. Suas fotos continuam salvas na nuvem.';
+      rascunho.erro = erroCaptura;
+      await persistirAgora();
     } finally {
       if (minha === analiseSeq && p.isConnected) {
         analisando = false;
@@ -777,12 +976,14 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
     const rem = e.target.closest('[data-rem-slot]');
     if (rem) {
       rascunho.fotos[rem.dataset.remSlot] = null;
+      rascunho.erro = '';
       await persistirAgora();
       desenhar();
       return;
     }
     if (e.target.closest('[data-retomar-salvo]') && salvo) {
       rascunho = normalizarRascunhoRotulo(salvo);
+      erroCaptura = rascunho.erro || '';
       mostrarBannerSalvo = false;
       desenhar();
       return;
@@ -967,14 +1168,19 @@ function folhaChave(depois) {
 // ---------- Estimar e revisar ----------
 
 async function processar(p, chamada, ctx) {
-  p.innerHTML = p.innerHTML.split('</h2>')[0] + `</h2>${ctx.url ? `<img src="${ctx.url}" alt="" class="ia-foto" decoding="async">` : ''}
+  p.innerHTML = p.innerHTML.split('</h2>')[0] + `</h2>${ctx.url ? `<img src="${esc(ctx.url)}" alt="" class="ia-foto" decoding="async">` : ''}
     <p class="mudo" id="ia-st" role="status">Estimando com a IA…</p>`;
   try {
     const [r, cat] = await Promise.all([chamada(), catalogo()]);
+    if (!p.isConnected) return;
     revisar(p, { ...r, cat, ...ctx });
   } catch (e) {
-    $('#ia-st', p).innerHTML = `<span class="erro">${esc(e.message)}</span>`;
-    p.insertAdjacentHTML('beforeend', '<button class="btn bloco" data-de-novo>Tentar de novo</button>');
+    if (ctx.rascunhoId) {
+      salvarRascunhoMidia(db, { id: ctx.rascunhoId, erro: e?.message || 'Falha ao analisar foto.' }).catch(() => {});
+    }
+    if (!p.isConnected) return;
+    $('#ia-st', p).innerHTML = `<span class="erro">${esc(e.message)}</span><br><span class="mudo">Foto salva no aparelho e na nuvem — você pode tentar de novo agora ou depois.</span>`;
+    p.insertAdjacentHTML('beforeend', '<button class="btn prim bloco" data-de-novo style="margin-top:8px">Tentar de novo</button>');
     p.querySelector('[data-de-novo]').onclick = () => { if (ctx.url) URL.revokeObjectURL(ctx.url); fecharFolha(); setTimeout(ctx.deNovo, 350); };
   }
 }
@@ -986,7 +1192,7 @@ export function nutrientesRevisao(it, food, g) {
   return { kcal: it.kcal * f, prot: it.prot * f, carb: it.carb * f, gord: it.gord * f, fibra: it.fibra != null ? it.fibra * f : null };
 }
 
-function revisar(p, { itens: visiveis, ocultos = [], obs, cat, blob, url, guardar, data, refId, aoLancar, origem, receita }) {
+function revisar(p, { itens: visiveis, ocultos = [], obs, cat, blob, url, guardar, data, refId, aoLancar, origem, receita, rascunhoId }) {
   const refs = estado.config.refeicoes;
   // ingredientes ocultos prováveis (óleo, molho, açúcar) entram no fim, desmarcados
   const itens = [...visiveis, ...ocultos];
@@ -1015,7 +1221,7 @@ function revisar(p, { itens: visiveis, ocultos = [], obs, cat, blob, url, guarda
         ${hab ? `<button type="button" class="btn texto peq" data-usar-hab="${i}" data-hab-g="${Math.round(hab.g)}" style="min-height:28px;padding:0 6px;font-size:var(--fs-12)">Usar habitual (${Math.round(hab.g)} g)</button>` : ''}
       </div>` : ''}</div>`;
   };
-  p.innerHTML = p.innerHTML.split('</h2>')[0] + `</h2>${url ? `<img src="${url}" alt="" class="ia-foto" decoding="async">` : ''}
+  p.innerHTML = p.innerHTML.split('</h2>')[0] + `</h2>${url ? `<img src="${esc(url)}" alt="" class="ia-foto" decoding="async">` : ''}
     ${visiveis.length ? `<p class="nota">${ic('circle-check', 'p')} ${casadosTaco} de ${itens.length} itens casados com TACO/TBCA${casadosTaco === itens.length ? ' — micronutrientes completos.' : ' — selecione a tabela quando possível.'}</p>` : ''}
     ${obs ? `<p class="nota">${esc(obs)}</p>` : ''}
     ${itens.length ? itens.map(linha).join('') : '<p class="erro">Nenhum alimento reconhecido. Tente de novo ou use a Adição rápida.</p>'}
@@ -1059,6 +1265,7 @@ function revisar(p, { itens: visiveis, ocultos = [], obs, cat, blob, url, guarda
     if (receita) {
       const r = await criarReceitaDe(sel, obs);
       if (r.erro) { $('#erro', p).textContent = r.erro; return; }
+      if (rascunhoId) await removerRascunhoMidia(db, rascunhoId).catch(() => {});
       if (url) URL.revokeObjectURL(url);
       fecharFolha();
       aviso(`Receita criada com ${r.rec.ingredientes.length} ingrediente(s)${r.fora ? ` · ${r.fora} sem correspondência ficou(aram) de fora` : ''}`, { ms: 7000 });
@@ -1080,6 +1287,7 @@ function revisar(p, { itens: visiveis, ocultos = [], obs, cat, blob, url, guarda
     estado.config.porcoesAprendidas = aprendidas;
     await salvarConfig();
     await gravarDia(d);
+    if (rascunhoId) await removerRascunhoMidia(db, rascunhoId).catch(() => {});
     let fotoId = null;
     if (guardar && blob) {
       try {

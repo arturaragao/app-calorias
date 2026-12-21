@@ -1,6 +1,8 @@
 # PROGRESSO
 
-**Etapa atual:** v57 (**Dieta** — correção definitiva da Ponte Tailscale (`agy`/`claude`) + seletor de motor/modelo no Ler rótulo com Tailscale como padrão).
+**Etapa atual:** v58 (**Dieta** — salvamento local e na nuvem de todas as fotos da IA + redesign do card de rascunhos pendentes).
+
+**Dieta v58 (2026-12-21)** — Toda imagem enviada para análise de IA (rótulo, prato, cardápio/receita, restaurante, laudo de exame, lista/cupom e geladeira) agora é salva imediatamente no aparelho e sincronizada na nuvem até ser concluída ou descartada, com exclusão sincronizada (tombstone) entre dispositivos; corrige o alinhamento do banner "Continuar rótulo" (removendo o conflito com `button.nota`) e unifica todos os rascunhos em cards horizontais com miniatura real, status, botão Continuar/Reenviar e botão descartar no Diário e em Adicionar.
 
 **Dieta v57 (2026-12-21)** — Corrige `scripts/ponte-ia.mjs` (flags do `agy` antes de `-p` e nomes reais de modelo `Gemini Helium (Low/Medium)` / `Gemini Neon (Medium)` + `--model haiku|sonnet` no Claude + cache de `/health`); adiciona ping rápido (2,5 s) para nunca travar 90 s quando o Tailscale está offline; `Ler rótulo` passa a detectar Tailscale automaticamente como padrão com seletor rápido de motor (Antigravity / Claude Code / Gemini) e perfil (Rápido / Equilibrado / Mais analítico), além de botões Cancelar e Usar Gemini durante o carregamento.
 

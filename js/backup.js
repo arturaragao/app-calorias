@@ -47,6 +47,9 @@ export async function montarBackup(incluirFotos) {
   for (const s of STORES) {
     if (s === 'photos' && !incluirFotos) continue;
     let linhas = await db.getAll(s);
+    if (s === 'kv' && !incluirFotos) {
+      linhas = linhas.filter(([k]) => k !== 'rascunhoRotulo' && !String(k).startsWith('rascMidia:'));
+    }
     if (s === 'photos') {
       linhas = await Promise.all(linhas.map(async ([k, v]) => [k, { fotos: await Promise.all(v.fotos.map(async (f) => ({ ...f, blob: await blobParaDataURL(f.blob) }))) }]));
     }
@@ -154,6 +157,21 @@ export function mesclarBackup(localObj, remotoObj) {
       }
       if (Object.keys(recApagados).length) cfgJunto._recorrentesApagados = recApagados;
       m.set('config', cfgJunto);
+
+      // Rascunho de rótulo e rascunhos de mídia (1 chave por rascunho): vence o mais recente (inclui tombstone).
+      for (const k of new Set([...mapLoc.keys(), ...mapRem.keys()])) {
+        if (k !== 'rascunhoRotulo' && !String(k).startsWith('rascMidia:')) continue;
+        const l = mapLoc.get(k);
+        const r = mapRem.get(k);
+        const tl = Number(l?.atualizadoEm) || 0;
+        const tr = Number(r?.atualizadoEm) || 0;
+        if (!l) m.set(k, r);
+        else if (!r) m.set(k, l);
+        else if (tl > tr) m.set(k, l);
+        else if (tr > tl) m.set(k, r);
+        else m.set(k, tRem >= tLoc ? r : l);
+      }
+
       stores.kv = [...m.entries()];
       continue;
     }

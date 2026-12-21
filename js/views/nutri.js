@@ -4,14 +4,14 @@
 import { db } from '../db.js';
 import { estado, lerDia, gravarDia, pesoAtual } from '../state.js';
 import { ic } from '../icones.js';
-import { topo, esc, $, aviso, abrirFolha, fecharFolha, vibrar } from '../ui.js';
+import { topo, esc, $, aviso, abrirFolha, fecharFolha, confirmar, vibrar } from '../ui.js';
 import { chaveData, somarDias, fmtKcal, fmtMacro, fmtNum, fmtData, idadeEm, normalizar, uid } from '../utils.js';
 import { carregarBase, buscar } from '../foods.js';
 import { totalDia, ehTreino, ehPlantao, diaTeveTreino, criarItem, criarItemRapido, adicionarItem, distribuicaoRefeicoes, proximaRefeicao, alvoRefeicao } from '../diary.js';
 import { metaDoDia } from '../goals.js';
-import { comprimir } from '../photos.js';
+import { comprimirDataUrl, dataUrlParaBlob } from '../photos.js';
 import { ligarBotaoCamera } from './camera.js';
-import { motorIA, escanearDespensaFoto, escanearListaOuCupomFoto, sugerirChefIA, analiseNutricionistaIA, analisarComprasIA } from '../ia.js';
+import { motorIA, escanearDespensaFoto, escanearListaOuCupomFoto, sugerirChefIA, analiseNutricionistaIA, analisarComprasIA, lerRascunhosMidia, salvarRascunhoMidia, removerRascunhoMidia } from '../ia.js';
 import { montarDossieIntegrado } from '../coach-memoria.js';
 import { refeicaoPeloHorario } from './sugestao.js';
 import { renderEspecialista } from './especialista-ui.js';
@@ -87,14 +87,17 @@ export async function render(tela) {
   const ordem = ordemDe('nutriAbas');
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
   const abaQ = q.get('aba');
+  const rascMidiaQ = q.get('rascMidia');
   if (abaQ && ordem.includes(abaQ)) abaAtual = abaQ;
   else if (!abaAtual || !ordem.includes(abaAtual)) {
     abaAtual = primeiraDaOrdem(BLOCOS.nutriAbas.map(([id]) => id), estado.config?.layout?.nutriAbas?.ordem, estado.config?.layout?.nutriAbas?.ocultos) || 'chef';
   }
+  if (rascMidiaQ) history.replaceState(null, '', '#nutri?aba=' + encodeURIComponent(abaAtual));
   await carregarDespensa();
   if (seqNav && tela.dataset.navSeq !== seqNav) return;
   if (abaAtual === 'despensa') {
     await desenhar();
+    if (rascMidiaQ) retomarMidiaNutri(rascMidiaQ);
     Promise.all([
       baseAlim.length ? null : carregarBase().catch(() => ({ foods: [], indice: [] })),
       calcularSaude(periodoSaude).catch(() => null),
@@ -111,9 +114,19 @@ export async function render(tela) {
     baseAlim.length ? { foods: baseAlim, indice: indiceAlim } : carregarBase().catch(() => ({ foods: [], indice: [] })),
     calcularSaude(periodoSaude),
   ]);
+  if (seqNav && tela.dataset.navSeq !== seqNav) return;
   baseAlim = Array.isArray(base?.foods) ? base.foods : [];
   indiceAlim = base?.indice || [];
   await desenhar();
+  if (rascMidiaQ) retomarMidiaNutri(rascMidiaQ);
+}
+
+async function retomarMidiaNutri(id) {
+  const lista = await lerRascunhosMidia(db).catch(() => ({ itens: [] }));
+  const it = lista.itens.find((x) => x.id === id);
+  if (!it) return aviso('Este rascunho já foi concluído ou descartado.');
+  if (it.tipo === 'geladeira') return folhaFotoDespensa({ rascunhoId: it.id });
+  return folhaAdicionarVarios(it.meta?.destino || 'despensa', { rascunhoId: it.id });
 }
 
 function ligarArrastarAbasNutri() {
@@ -697,7 +710,7 @@ function salvarItensMesclados(selecionados, destino) {
   return { paraGravar, novos, atualizados };
 }
 
-function abrirPreviaItensLote(itensBrutos, destino = 'despensa', seqNav = '') {
+function abrirPreviaItensLote(itensBrutos, destino = 'despensa', seqNav = '', rascunhoId = null) {
   const lista = (itensBrutos || []).map((it) => ({
     marcado: true,
     nome: String(it.nome || '').trim(),
@@ -774,6 +787,7 @@ function abrirPreviaItensLote(itensBrutos, destino = 'despensa', seqNav = '') {
     btnSalvar.disabled = true;
     const { paraGravar, novos, atualizados } = salvarItensMesclados(selecionados, destino);
     await Promise.all(paraGravar.map((it) => db.put('pantry', it.id, it)));
+    if (rascunhoId) await removerRascunhoMidia(db, rascunhoId).catch(() => {});
     await carregarDespensa();
     if (seqNav && telaEl?.dataset?.navSeq !== seqNav) return;
     fecharFolha();
@@ -787,7 +801,12 @@ function abrirPreviaItensLote(itensBrutos, destino = 'despensa', seqNav = '') {
   desenharPrevia();
 }
 
-function folhaAdicionarVarios(destino = 'despensa') {
+async function folhaAdicionarVarios(destino = 'despensa', { rascunhoId = null } = {}) {
+  const rascSalvo = rascunhoId
+    ? (await lerRascunhosMidia(db).catch(() => ({ itens: [] }))).itens.find((x) => x.id === rascunhoId)
+    : null;
+  if (rascSalvo?.meta?.destino) destino = rascSalvo.meta.destino;
+  const rascId = rascSalvo?.id || rascunhoId || uid();
   const seqNav = telaEl?.dataset?.navSeq || '';
   const destinoRot = destino === 'compras' ? 'lista de compras' : 'despensa';
   const temVoz = suportaVoz();
@@ -796,6 +815,10 @@ function folhaAdicionarVarios(destino = 'despensa') {
   const p = abrirFolha(`Adicionar vários (${destinoRot})`, `
     <div class="nt-lote-form">
       <p class="mudo" style="margin:0">Escreva um item por linha ou separado por vírgula (ex.: <b>2 kg arroz, leite, 6 ovos</b>).</p>
+      ${rascSalvo?.fotos?.length ? `<div class="rot-loading-thumbs">${rascSalvo.fotos.map((u, i) => `<img src="${esc(u)}" alt="Foto ${i + 1}" decoding="async">`).join('')}</div>` : ''}
+      ${rascSalvo?.erro ? `<p class="erro">${esc(rascSalvo.erro)}</p>` : ''}
+      ${rascSalvo?.fotos?.length ? `<button type="button" class="btn prim bloco" id="lv-retomar">Analisar fotos salvas</button>
+        <button type="button" class="btn texto perigo bloco" id="lv-descartar">Descartar fotos salvas</button>` : ''}
       <textarea id="lv-txt" rows="4" placeholder="2 kg arroz&#10;leite&#10;6 ovos&#10;500 g peito de frango" aria-label="Lista de itens"></textarea>
       <div class="nt-acoes-linha">
         ${temVoz ? `<button type="button" class="tr-btn-largo" id="lv-voz">${ic('mic', 'p')} Falar lista</button>` : ''}
@@ -849,28 +872,79 @@ function folhaAdicionarVarios(destino = 'despensa') {
     };
   }
 
-  const processarArqsLista = async (arqs) => {
-    if (!arqs.length) return;
+  let ocupadoLista = false;
+  const setBusyLista = (busy) => {
+    ocupadoLista = busy;
+    p.querySelectorAll('#lv-retomar,#lv-descartar').forEach((b) => { b.disabled = busy; });
+  };
+  const analisarListaBlobs = async (blobs, dataUrls) => {
+    if (ocupadoLista) return;
     if (!(await motorIA({ comImagem: true }))) {
       st.textContent = 'Entre na sua conta Google no topo do app (ou confira Configurações › IA) para usar a IA.';
       return;
     }
+    setBusyLista(true);
+    await salvarRascunhoMidia(db, {
+      id: rascId,
+      tipo: 'cupom',
+      titulo: 'Lista ou cupom',
+      fotos: dataUrls,
+      meta: { destino },
+      erro: '',
+    }).catch(() => {});
+    if (!p.isConnected) return;
     st.textContent = 'Lendo lista/cupom e limpando abreviações…';
     try {
-      const blobs = await Promise.all(arqs.map((a) => comprimir(a)));
       const res = await escanearListaOuCupomFoto(blobs);
+      if (!p.isConnected) return;
       if (!res.itens.length) {
-        st.textContent = res.obs || 'Não encontrei itens legíveis na imagem.';
+        const msg = res.obs || 'Não encontrei itens legíveis na imagem.';
+        await salvarRascunhoMidia(db, { id: rascId, erro: msg }).catch(() => {});
+        setBusyLista(false);
+        st.textContent = msg;
         return;
       }
       const digitados = parsearListaItensTexto(ta.value);
       const todos = [...digitados, ...res.itens];
       fecharFolha();
-      setTimeout(() => abrirPreviaItensLote(todos, destino, seqNav), 280);
+      setTimeout(() => abrirPreviaItensLote(todos, destino, seqNav, rascId), 280);
     } catch (err) {
-      st.textContent = err?.message || 'Erro ao analisar a foto.';
+      const msg = err?.message || 'Erro ao analisar a foto.';
+      await salvarRascunhoMidia(db, { id: rascId, erro: msg }).catch(() => {});
+      if (!p.isConnected) return;
+      setBusyLista(false);
+      st.innerHTML = `<span class="erro">${esc(msg)}</span><br><span class="mudo">Fotos salvas no aparelho e na nuvem — você pode tentar de novo agora ou depois.</span>
+        <button type="button" class="btn prim bloco" id="lv-retry" style="margin-top:8px">Tentar de novo</button>`;
+      $('#lv-retry', p)?.addEventListener('click', () => { fecharFolha(); setTimeout(() => folhaAdicionarVarios(destino, { rascunhoId: rascId }), 260); });
     }
   };
+  const processarArqsLista = async (arqs) => {
+    if (!arqs.length || ocupadoLista) return;
+    if (!(await motorIA({ comImagem: true }))) {
+      st.textContent = 'Entre na sua conta Google no topo do app (ou confira Configurações › IA) para usar a IA.';
+      return;
+    }
+    try {
+      const res = await Promise.all(arqs.map((a) => comprimirDataUrl(a, { max: 896, qualidade: 0.68 })));
+      await analisarListaBlobs(res.map((x) => x.blob), res.map((x) => x.dataUrl));
+    } catch {
+      st.textContent = 'Não consegui ler as imagens.';
+    }
+  };
+  $('#lv-retomar', p)?.addEventListener('click', async () => {
+    if (!rascSalvo?.fotos?.length || ocupadoLista) return;
+    try {
+      const blobs = await Promise.all(rascSalvo.fotos.map((u) => dataUrlParaBlob(u)));
+      await analisarListaBlobs(blobs, rascSalvo.fotos);
+    } catch { aviso('Não consegui abrir as fotos salvas.'); }
+  });
+  $('#lv-descartar', p)?.addEventListener('click', async () => {
+    if (ocupadoLista) return;
+    if (!(await confirmar('Descartar as fotos salvas?', { titulo: 'Descartar rascunho', ok: 'Descartar', perigo: true }))) return;
+    await removerRascunhoMidia(db, rascId).catch(() => {});
+    fecharFolha();
+    aviso('Rascunho descartado');
+  });
   ligarBotaoCamera($('#lv-cam', p)?.closest('label'), { titulo: 'Foto de lista ou cupom', aoCapturar: (blob) => processarArqsLista([blob]) });
   $('#lv-cam', p).onchange = (e) => processarArqsLista([...(e.target.files || [])].slice(0, 3));
   $('#lv-gal', p).onchange = (e) => processarArqsLista([...(e.target.files || [])].slice(0, 3));
@@ -884,31 +958,89 @@ function folhaAdicionarVarios(destino = 'despensa') {
   };
 }
 
-async function folhaFotoDespensa() {
+async function folhaFotoDespensa({ rascunhoId = null } = {}) {
+  const rascSalvo = rascunhoId
+    ? (await lerRascunhosMidia(db).catch(() => ({ itens: [] }))).itens.find((x) => x.id === rascunhoId)
+    : null;
   if (!(await motorIA({ comImagem: true }))) {
     return aviso('Entre na sua conta Google no topo do app (ou confira Configurações › IA) para usar a IA.');
   }
+  const rascId = rascSalvo?.id || rascunhoId || uid();
   const seqNav = telaEl?.dataset?.navSeq || '';
   const p = abrirFolha('Foto da geladeira ou despensa', `
     <p class="mudo" style="margin-top:0">Tire uma foto aberta da geladeira, armário ou compras para cadastrar vários itens de uma vez.</p>
-    <div class="grade2"><label class="btn prim">${ic('camera', 'p')} Câmera<input type="file" accept="image/*" capture="environment" hidden></label>
+    ${rascSalvo?.fotos?.length ? `<img src="${esc(rascSalvo.fotos[0])}" alt="Foto salva" class="ia-foto" decoding="async">` : ''}
+    ${rascSalvo?.erro ? `<p class="erro">${esc(rascSalvo.erro)}</p>` : ''}
+    ${rascSalvo?.fotos?.length ? `<button type="button" class="btn prim bloco" id="fd-retomar" style="margin-bottom:8px">Analisar foto salva</button>
+      <button type="button" class="btn texto perigo bloco" id="fd-descartar" style="margin-bottom:8px">Descartar foto salva</button>` : ''}
+    <div class="grade2"><label class="btn ${rascSalvo?.fotos?.length ? 'suave' : 'prim'}">${ic('camera', 'p')} Câmera<input type="file" accept="image/*" capture="environment" hidden></label>
       <label class="btn">${ic('upload', 'p')} Galeria<input type="file" accept="image/*" hidden></label></div>
     <div id="fd-st" class="mudo" style="margin-top:10px"></div>`, { foco: false });
-  const lerArqDesp = async (arq) => {
-    if (!arq) return;
+  let ocupadoDesp = false;
+  const setBusyDesp = (busy) => {
+    ocupadoDesp = busy;
+    p.querySelectorAll('#fd-retomar,#fd-descartar').forEach((b) => { b.disabled = busy; });
+  };
+  const analisarDespBlob = async (blob, dataUrl) => {
+    if (ocupadoDesp) return;
+    setBusyDesp(true);
+    await salvarRascunhoMidia(db, {
+      id: rascId,
+      tipo: 'geladeira',
+      titulo: 'Foto da geladeira',
+      fotos: [dataUrl],
+      meta: {},
+      erro: '',
+    }).catch(() => {});
+    if (!p.isConnected) return;
     $('#fd-st', p).textContent = 'Identificando alimentos na foto…';
     try {
-      const blob = await comprimir(arq);
       const res = await escanearDespensaFoto([blob]);
-      if (!res.itens.length) { $('#fd-st', p).textContent = res.obs || 'Nenhum alimento identificado.'; return; }
+      if (!p.isConnected) return;
+      if (!res.itens.length) {
+        const msg = res.obs || 'Nenhum alimento identificado.';
+        await salvarRascunhoMidia(db, { id: rascId, erro: msg }).catch(() => {});
+        setBusyDesp(false);
+        $('#fd-st', p).textContent = msg;
+        return;
+      }
       fecharFolha();
       setTimeout(() => abrirPreviaItensLote(res.itens.map((x) => ({
         nome: x.nome, categoria: x.categoria, quantidade: 1, unidade: 'un',
-      })), 'despensa', seqNav), 280);
+      })), 'despensa', seqNav, rascId), 280);
     } catch (err) {
-      $('#fd-st', p).textContent = err.message || 'Erro ao analisar a foto.';
+      const msg = err.message || 'Erro ao analisar a foto.';
+      await salvarRascunhoMidia(db, { id: rascId, erro: msg }).catch(() => {});
+      if (!p.isConnected) return;
+      setBusyDesp(false);
+      $('#fd-st', p).innerHTML = `<span class="erro">${esc(msg)}</span><br><span class="mudo">Foto salva no aparelho e na nuvem — você pode tentar de novo agora ou depois.</span>
+        <button type="button" class="btn prim bloco" id="fd-retry" style="margin-top:8px">Tentar de novo</button>`;
+      $('#fd-retry', p)?.addEventListener('click', () => { fecharFolha(); setTimeout(() => folhaFotoDespensa({ rascunhoId: rascId }), 260); });
     }
   };
+  const lerArqDesp = async (arq) => {
+    if (!arq || ocupadoDesp) return;
+    try {
+      const { blob, dataUrl } = await comprimirDataUrl(arq, { max: 896, qualidade: 0.68 });
+      await analisarDespBlob(blob, dataUrl);
+    } catch {
+      $('#fd-st', p).textContent = 'Não consegui ler a imagem.';
+    }
+  };
+  $('#fd-retomar', p)?.addEventListener('click', async () => {
+    if (!rascSalvo?.fotos?.[0] || ocupadoDesp) return;
+    try {
+      const blob = await dataUrlParaBlob(rascSalvo.fotos[0]);
+      await analisarDespBlob(blob, rascSalvo.fotos[0]);
+    } catch { aviso('Não consegui abrir a foto salva.'); }
+  });
+  $('#fd-descartar', p)?.addEventListener('click', async () => {
+    if (ocupadoDesp) return;
+    if (!(await confirmar('Descartar esta foto salva?', { titulo: 'Descartar rascunho', ok: 'Descartar', perigo: true }))) return;
+    await removerRascunhoMidia(db, rascId).catch(() => {});
+    fecharFolha();
+    aviso('Rascunho descartado');
+  });
   ligarBotaoCamera(p.querySelector('input[capture="environment"]')?.closest('label'), { titulo: 'Foto da geladeira', aoCapturar: lerArqDesp });
   p.querySelectorAll('input[type=file]').forEach((inp) => {
     inp.onchange = () => lerArqDesp(inp.files?.[0]);

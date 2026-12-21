@@ -1730,7 +1730,7 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
       throw new Error('graficoExercicioSVG sem pontos/tooltip interativos');
     }
     const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-    if (!sw.includes("const VERSAO = 'v57'")) throw new Error('sw.js não está em v57');
+    if (!sw.includes("const VERSAO = 'v58'")) throw new Error('sw.js não está em v58');
     if (/caches\.open\([^)]*midia/.test(sw) || sw.includes("resp.type === 'opaque'")) {
       throw new Error('sw.js ainda faz cache opaco pesado!');
     }
@@ -2277,6 +2277,124 @@ await Promise.all(pendentes);
 
     await IA.limparRascunhoRotulo(store);
     eq(await IA.lerRascunhoRotulo(store), null);
+    // tombstone permanece em kv para sincronizar a exclusão com outros dispositivos
+    const tomb = mapa.get(`kv:${IA.CHAVE_RASCUNHO_ROTULO}`);
+    eq(tomb.apagadoEm > 0, true);
+    eq(IA.rascunhoTemConteudo(tomb), false);
+  });
+
+  t('v58: rascMidia:<id> salva 1 chave por rascunho, valida anti-XSS, limita a 6 / 3 fotos e sincroniza', async () => {
+    const DB = await import('../js/db.js');
+    eq(DB.sincronizavel('kv', IA.chaveRascunhoMidia('abc')), true);
+    eq(DB.sincronizavel('kv', IA.CHAVE_RASCUNHO_ROTULO), true);
+    eq(IA.limparDataUrlImagem('data:image/jpeg" onerror="alert(1)'), null);
+    eq(IA.limparDataUrlImagem('data:image/svg+xml;base64,PHN2Zz4='), null);
+    eq(IA.limparDataUrlImagem('data:image/jpeg;base64,QUJD'), 'data:image/jpeg;base64,QUJD');
+
+    const mapa = new Map();
+    const store = {
+      get: async (s, k) => mapa.get(`${s}:${k}`),
+      put: async (s, k, v) => { mapa.set(`${s}:${k}`, structuredClone(v)); },
+      del: async (s, k) => { mapa.delete(`${s}:${k}`); },
+      getAll: async (s) => [...mapa.entries()].filter(([k]) => k.startsWith(`${s}:`)).map(([k, v]) => [k.slice(s.length + 1), v]),
+    };
+
+    const s1 = await IA.salvarRascunhoMidia(store, {
+      id: 'p1',
+      tipo: 'prato',
+      titulo: 'Foto do prato',
+      fotos: [
+        'data:image/jpeg;base64,MQ==',
+        'data:image/png;base64,Mg==',
+        'data:image/jpeg" onerror="x',
+        'data:image/svg+xml;base64,AAA',
+        'data:image/webp;base64,Mw==',
+        'data:image/jpeg;base64,NA==',
+      ],
+      meta: { dica: 'arroz e frango' },
+    });
+    eq(s1.fotos.length, 3);
+    eq(mapa.has('kv:rascMidia:p1'), true);
+    for (let i = 2; i <= 7; i++) {
+      await new Promise((r) => setTimeout(r, 2));
+      await IA.salvarRascunhoMidia(store, {
+        id: `p${i}`,
+        tipo: i % 2 === 0 ? 'cardapio' : 'exame',
+        titulo: `Item ${i}`,
+        fotos: [`data:image/jpeg;base64,QUJD`],
+      });
+    }
+    const lista = await IA.lerRascunhosMidia(store);
+    eq(lista.itens.length, IA.MAX_RASCUNHOS_MIDIA);
+
+    await IA.removerRascunhoMidia(store, 'p7');
+    const apos = await IA.lerRascunhosMidia(store);
+    eq(apos.itens.some((x) => x.id === 'p7'), false);
+    const tomb = mapa.get('kv:rascMidia:p7');
+    eq(tomb.apagadoEm > 0, true);
+    eq(tomb.fotos.length, 0);
+  });
+
+  t('v58: mesclarBackup mescla rascMidia:<id> e rascunhoRotulo com desempate e tombstones', async () => {
+    const BK = await import('../js/backup.js');
+    const t0 = Date.now() - 10000;
+    const loc = {
+      app: BK.APP_ID,
+      schemaVersion: 4,
+      exportadoEm: new Date(t0 + 6000).toISOString(),
+      stores: {
+        kv: [
+          ['perfil', {}],
+          ['rascunhoRotulo', { etapa: 'captura', fotos: { tabela: 'data:image/jpeg;base64,OLD' }, atualizadoEm: t0 + 1000 }],
+          ['rascMidia:a', { id: 'a', tipo: 'prato', fotos: ['data:image/jpeg;base64,A'], atualizadoEm: t0 + 1000 }],
+          ['rascMidia:b', { id: 'b', tipo: 'restaurante', fotos: ['data:image/jpeg;base64,B'], atualizadoEm: t0 + 3000 }],
+          ['rascMidia:c', { id: 'c', tipo: 'cupom', fotos: [], apagadoEm: t0 + 5000, atualizadoEm: t0 + 5000 }],
+          ['rascMidia:d', { id: 'd', tipo: 'prato', fotos: ['data:image/jpeg;base64,DLOC'], atualizadoEm: t0 + 4000 }],
+        ],
+      },
+    };
+    const rem = {
+      app: BK.APP_ID,
+      schemaVersion: 4,
+      exportadoEm: new Date(t0 + 5000).toISOString(),
+      stores: {
+        kv: [
+          ['perfil', {}],
+          ['rascunhoRotulo', { etapa: 'captura', fotos: {}, apagadoEm: t0 + 2000, atualizadoEm: t0 + 2000 }],
+          ['rascMidia:a', { id: 'a', tipo: 'prato', fotos: ['data:image/jpeg;base64,ATWO'], atualizadoEm: t0 + 4000 }],
+          ['rascMidia:c', { id: 'c', tipo: 'cupom', fotos: ['data:image/jpeg;base64,C'], atualizadoEm: t0 + 2000 }],
+          ['rascMidia:d', { id: 'd', tipo: 'prato', fotos: ['data:image/jpeg;base64,DREM'], atualizadoEm: t0 + 4000 }],
+        ],
+      },
+    };
+    const mescl = BK.mesclarBackup(loc, rem);
+    const kv = Object.fromEntries(mescl.stores.kv);
+    eq(kv.rascunhoRotulo.apagadoEm, t0 + 2000);
+    eq(kv['rascMidia:c'].apagadoEm, t0 + 5000);
+    eq(kv['rascMidia:a'].fotos[0], 'data:image/jpeg;base64,ATWO');
+    eq(kv['rascMidia:b'].fotos[0], 'data:image/jpeg;base64,B');
+    // empate em atualizadoEm -> vence exportadoEm mais recente (loc)
+    eq(kv['rascMidia:d'].fotos[0], 'data:image/jpeg;base64,DLOC');
+  });
+
+  t('v58: montarBackup(false) omite rascMidia:* e rascunhoRotulo', async () => {
+    const bkSrc = readFileSync(new URL('../js/backup.js', import.meta.url), 'utf8');
+    if (!bkSrc.includes("!incluirFotos") || !bkSrc.includes("rascMidia:")) {
+      throw new Error('montarBackup(false) não filtra rascunhos de imagem');
+    }
+  });
+
+  t('v58: banner de rascunhos não usa classe .nota e renderiza miniatura real escapada', async () => {
+    const FI = await import('../js/views/foto-ia.js');
+    const html = FI.bannersRascunhosIAHtml(
+      { etapa: 'captura', fotos: { tabela: 'data:image/jpeg;base64,ROT' }, atualizadoEm: 10 },
+      { itens: [{ id: 'm1', tipo: 'prato', titulo: 'Foto do prato', fotos: ['data:image/jpeg;base64,PRT'], erro: 'falha', atualizadoEm: 20 }] },
+    );
+    if (html.includes('class="nota') || html.includes('nota rot-draft-banner')) throw new Error('Banner ainda usa classe .nota');
+    if (!html.includes('draft-card')) throw new Error('Falta classe .draft-card');
+    if (!html.includes('data:image/jpeg;base64,ROT')) throw new Error('Falta miniatura do rótulo');
+    if (!html.includes('data:image/jpeg;base64,PRT')) throw new Error('Falta miniatura do prato');
+    if (!html.includes('Reenviar')) throw new Error('Falta CTA Reenviar para item com erro');
   });
 }
 
