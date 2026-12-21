@@ -1,6 +1,8 @@
 # PROGRESSO
 
-**Etapa atual:** v54 (**Dieta** — câmera traseira direta em todo o app, leitura de rótulo rápida sem thinking e com fallback real, rodízio de múltiplas chaves Google no app e no Worker, cota padrão 60/dia e plano B via Gemini/Claude).
+**Etapa atual:** v55 (**Dieta** — status real do servidor Cloudflare e contagem de chaves Gemini em Configurações › IA).
+
+**Dieta v55 (2026-12-21)** — Corrige `Configurações › IA`, que mostrava "Sem chave do Gemini" mesmo com o servidor Cloudflare ativo; agora consulta o servidor (`/health`), exibe quantas chaves estão em rodízio e orienta quando falta conectar a conta no topo.
 
 **Dieta v54 (2026-12-20)** — Câmera traseira direta via `getUserMedia` (fallback para `<input capture="environment">`) em rótulo, prato, cardápio, restaurante, fotos de refeição, progresso corporal, exames e lista/cupom; compressão de rótulo otimizada (1152 px / 0,74); `thinkingBudget: 0` no Gemini 2.5 e timeout 28 s com fallback real entre modelos e rodízio de múltiplas chaves Google (até 3+ contas) no app e no Cloudflare Worker (`GEMINI_API_KEYS`); limite diário padrão subiu de 20 para 60; plano B no rótulo para copiar prompt, abrir app Gemini/Claude e colar resposta JSON.
 

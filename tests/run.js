@@ -1730,7 +1730,7 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
       throw new Error('graficoExercicioSVG sem pontos/tooltip interativos');
     }
     const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-    if (!sw.includes("const VERSAO = 'v54'")) throw new Error('sw.js não está em v54');
+    if (!sw.includes("const VERSAO = 'v55'")) throw new Error('sw.js não está em v55');
     if (/caches\.open\([^)]*midia/.test(sw) || sw.includes("resp.type === 'opaque'")) {
       throw new Error('sw.js ainda faz cache opaco pesado!');
     }
@@ -3320,6 +3320,10 @@ t('v50-a: lógica pura do arrastar (moverIndice)', async () => {
     }
     const swSrc = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
     if (!swSrc.includes("'js/views/camera.js'")) throw new Error('faltou js/views/camera.js no sw.js');
+    const cfgSrc = readFileSync(new URL('../js/views/config.js', import.meta.url), 'utf8');
+    if (!cfgSrc.includes('iaChaves') || !cfgSrc.includes('lerSessaoWorker')) {
+      throw new Error('config.js precisa exibir status real do Worker (iaChaves + lerSessaoWorker)');
+    }
   });
 }
 

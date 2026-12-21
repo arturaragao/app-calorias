@@ -16,7 +16,7 @@ import { estadoDrive, statusSync, horaUltimoSync, clientId } from '../drive.js';
 import { lerSessaoAuth } from '../auth.js';
 import { cartaoSync, ligarCartaoSync } from './sync-ui.js';
 import { lerChave, lerChaves, salvarChave, chaveValida, rotuloCota, lerPonte, salvarPonte, testarPonte, lerPerfilModelo, salvarPerfilModelo } from '../ia.js';
-import { lerWorkerUrl, salvarWorkerUrl, testarWorker } from '../worker-cli.js';
+import { lerWorkerUrl, salvarWorkerUrl, testarWorker, lerSessaoWorker } from '../worker-cli.js';
 import { limiteDiario, definirLimite, LIMITE_PADRAO } from '../ia-cota.js';
 import { localDisponivel } from '../ia-local.js';
 import { abrirTour } from './tour.js';
@@ -460,7 +460,8 @@ export async function render(tela) {
     st.textContent = 'Testando Worker…';
     try {
       const r = await testarWorker();
-      st.textContent = `Conectado! IA compartilhada: ${r.ia ? 'ativa' : 'pendente'} · Drive permanente: ${r.drive ? 'ativo' : 'pendente'}.`;
+      const iaTxt = r.ia ? (r.iaChaves > 1 ? `ativa (${r.iaChaves} chaves em rodízio)` : 'ativa') : 'pendente';
+      st.textContent = `Conectado! IA compartilhada: ${iaTxt} · Drive permanente: ${r.drive ? 'ativo' : 'pendente'}.`;
     } catch (err) {
       st.textContent = err.message || 'Falha ao conectar ao Worker.';
     }
@@ -470,10 +471,33 @@ export async function render(tela) {
   tela.oninput = (e) => {
     if (e.target.dataset.cor) aplicarCores({ ...cores(), [e.target.dataset.cor]: e.target.value });
   };
-  // status da IA: motor disponível e chamadas restantes
-  Promise.all([localDisponivel(), rotuloCota()]).then(([local, cota]) => {
+  // status da IA: motor disponível, chaves no servidor/aparelho e chamadas restantes
+  Promise.all([
+    localDisponivel(),
+    rotuloCota(),
+    lerWorkerUrl() ? testarWorker().catch(() => null) : Promise.resolve(null),
+  ]).then(([local, cota, wk]) => {
     const el = $('#ia-status', tela);
-    if (el) el.textContent = (local ? 'IA do Chrome disponível neste aparelho (usada primeiro). ' : 'IA do Chrome não disponível neste aparelho. ') + (lerChave() ? cota.replace(/^IA do Chrome.*$/, '') : 'Sem chave do Gemini.');
+    if (!el) return;
+    const prefixo = local ? 'IA do Chrome disponível neste aparelho (usada primeiro). ' : 'IA do Chrome não disponível neste aparelho. ';
+    const cotaLimpa = cota.replace(/^IA do Chrome.*$/, '').trim();
+    const nLocais = lerChaves().length;
+    const pUrl = lerPonte().url;
+    let detalhe;
+    if (wk?.ia && lerSessaoWorker()) {
+      const rotChaves = wk.iaChaves > 1 ? `${wk.iaChaves} chaves Gemini em rodízio` : '1 chave Gemini';
+      detalhe = `Servidor Cloudflare ativo (${rotChaves}).${cotaLimpa ? ' ' + cotaLimpa : ''}`;
+    } else if (wk?.ia) {
+      const rotChaves = wk.iaChaves > 1 ? `${wk.iaChaves} chaves Gemini` : '1 chave Gemini';
+      detalhe = `Servidor Cloudflare ativo (${rotChaves}) — conecte sua conta no topo para usar.`;
+    } else if (nLocais) {
+      detalhe = `${nLocais} chave(s) local(is).${cotaLimpa ? ' ' + cotaLimpa : ''}`;
+    } else if (pUrl) {
+      detalhe = 'Ponte privada configurada.';
+    } else {
+      detalhe = 'Sem chave do Gemini.';
+    }
+    el.textContent = prefixo + detalhe;
   }).catch(() => {});
 
   tela.onchange = (e) => {
