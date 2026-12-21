@@ -1,7 +1,7 @@
 // app.js — inicialização, roteamento por hash, tema e service worker.
 
 import { iniciarDB, db, db as bancoDados } from './db.js';
-import { estado, carregarEstado } from './state.js';
+import { estado, carregarEstado, pesoAtual } from './state.js';
 import { $, $$, aviso, abrirFolha, fecharFolha, esqueleto, esc, rascunhoPendente, reabrirPendente } from './ui.js';
 import { chaveData } from './utils.js';
 import { clientId, agendarPush, puxarSeMaisNovo, tokenValido, estadoDrive, backupDevido, obterToken, enviarBackup, baixarBackup } from './drive.js';
@@ -506,6 +506,18 @@ async function iniciarAppPosAuth() {
   // cópia automática local do dia (Configurações › Cópias automáticas), quando o celular estiver ocioso
   (window.requestIdleCallback || ((f) => setTimeout(f, 4000)))(() => import('./instantaneos.js')
     .then((m) => m.talvezCopiaDoDia({ temDados: !!estado.perfil })).catch((e) => console.warn('cópia do dia', e)));
+  // consultas periódicas automáticas (Nutricionista + Personal a cada 3–4 dias, em segundo plano)
+  setTimeout(() => {
+    if (!estado.perfil) return;
+    import('./consulta.js')
+      .then((m) => m.verificarConsultasNaAbertura({
+        db,
+        estado,
+        pesoAtualFn: pesoAtual,
+        contaId: lerSessaoAuth()?.hash || 'local',
+      }))
+      .catch((e) => console.warn('consulta periódica', e));
+  }, 2400);
 }
 
 iniciar();

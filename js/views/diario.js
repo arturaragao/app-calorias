@@ -342,6 +342,7 @@ async function desenhar() {
     ${faixaEtiquetas()}
     ${blocoRecorrentes()}
     ${ehHoje ? '<section class="card checkin-card" data-bloco="checkin" hidden></section>' : ''}
+    ${ehHoje ? '<section class="card consulta-card" data-bloco="consulta" hidden></section>' : ''}
     <section class="card agua-card" data-bloco="agua" aria-label="Água">
       <div class="gota">${ICONES.gota}</div>
       <div class="info"><b class="num">${fmtNum(mlAgua)} <span class="mudo">/ ${fmtNum(ag.metaMl)} ml</span></b>
@@ -372,6 +373,10 @@ async function desenhar() {
   });
   if (ehHoje && estado.config.jejum?.ativo) desenharJejum();
   if (ehHoje) import('./checkin-ui.js').then((m) => m.cartaoCheckin(tela.querySelector('.checkin-card'), desenhar)).catch(() => {});
+  if (ehHoje) import('./consulta-ui.js').then((m) => m.renderCartaoConsulta(tela.querySelector('.consulta-card'), {
+    papel: 'nutricionista',
+    aoConversar: () => { location.hash = '#nutri?aba=ia'; },
+  })).catch(() => {});
   if (estado.config.tourVisto) setTimeout(() => (location.hash.slice(1) || 'diario').startsWith('diario') && talvezDica([
     { chave: 'heroi', el: tela.querySelector('.heroi-pontos'), texto: 'Deslize o resumo para ver macros, fibra, sódio e micronutrientes.' },
     { chave: 'mais', el: tela.querySelector('[data-acoes]'), texto: 'Toque em Ações para código de barras, foto do prato, voz, água e peso.' },

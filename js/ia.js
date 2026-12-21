@@ -7,6 +7,8 @@
 import { localDisponivel, promptLocal } from './ia-local.js';
 import { restantesHoje, registrarUso, limiteDiario } from './ia-cota.js';
 import { lerWorkerUrl, lerSessaoWorker, chamarGeminiPeloWorker } from './worker-cli.js';
+import { executarComFallback, motorInicialPreferido, rotuloMotor } from './ia-motor.js';
+import { compactarDossieParaMotor, ehMasculino } from './coach-memoria.js';
 import { uid } from './utils.js';
 
 const CHAVE_LS = 'geminiChave', MODELO_LS = 'geminiModelo';
@@ -744,6 +746,16 @@ export async function rotuloCota({ comImagem = false, preferirPrivada = false } 
   return '';
 }
 
+export async function chamarPonteDireto(partes, esquema, { tarefa = '', motor = 'agy', modelo = 'rapido' } = {}) {
+  return chamarPonte(partes, esquema, { tarefa, motor, modelo });
+}
+
+export async function chamarGeminiDireto(partes, esquema, { tarefa = '', rapido = null } = {}) {
+  const r = rapido == null ? optsRapido(tarefa) : !!rapido;
+  const gemPartes = await Promise.all(partes.map(async (p) => (p.blob ? imagem(p.blob) : { text: p.text })));
+  return chamarGemini(gemPartes, esquema, { rapido: r });
+}
+
 async function chamarPonte(partes, esquema, { tarefa = '', motor = 'agy', modelo = 'rapido' } = {}) {
   const { url, token } = lerPonte();
   if (!url) throw new Error('Ponte Privada não configurada (Configurações › IA).');
@@ -961,8 +973,9 @@ export async function estimarTexto(texto) {
 /**
  * Foto(s) do rótulo (1–3: tabela, frente, ingredientes) → UMA única chamada de IA.
  * Aceita um Blob (compatibilidade), array de Blobs ou lista [{ tipo, blob }].
+ * Suporta o seletor unificado de motor (ponte-agy → ponte-claude → gemini-worker → gemini-app) com fallback automático.
  */
-export async function lerRotulo(entrada, { dica = '', motorForcado = null, ponteMotor = null, ponteModelo = null } = {}) {
+export async function lerRotulo(entrada, { dica = '', motorForcado = null, ponteMotor = null, ponteModelo = null, motorEscolhido = null, modeloPonte = null, disponibilidade = null } = {}) {
   const bruto = Array.isArray(entrada) ? entrada : [entrada];
   const itens = bruto
     .map((x) => (x && x.blob ? { tipo: x.tipo || '', blob: x.blob } : { tipo: '', blob: x }))
@@ -978,6 +991,23 @@ export async function lerRotulo(entrada, { dica = '', motorForcado = null, ponte
   const extra = (ordemTxt.length ? `\nOrdem das imagens: ${ordemTxt.join('; ')}.` : '')
     + (dica ? `\nDica do usuário: ${dica}` : '');
   partes.push({ text: PROMPT_ROTULO_MULTI + extra });
+  if (motorEscolhido) {
+    const exec = await executarComFallback({
+      motorEscolhido,
+      modeloPonte: modeloPonte || ponteModelo || lerPonte().modelo || 'rapido',
+      disponibilidade,
+      permitirManual: true,
+      executarMotor: async (motorId, { modeloPonte: mod }) => {
+        if (motorId === 'ponte-agy') return chamarPonte(partes, ESQUEMA_ROTULO_MULTI, { tarefa: 'ler-rotulo', motor: 'agy', modelo: mod });
+        if (motorId === 'ponte-claude') return chamarPonte(partes, ESQUEMA_ROTULO_MULTI, { tarefa: 'ler-rotulo', motor: 'claude', modelo: mod });
+        return chamarGeminiDireto(partes, ESQUEMA_ROTULO_MULTI, { tarefa: 'ler-rotulo' });
+      },
+    });
+    if (exec.manual) return { manual: true, motorUsado: exec.motorUsado, fallback: exec.fallback, avisoFallback: exec.avisoFallback };
+    if (!exec.ok) throw new Error(exec.erros.at(-1)?.erro || 'Nenhum motor de IA respondeu agora.');
+    const norm = normalizarRotuloMulti(exec.dados);
+    return { ...norm, motorUsado: exec.motorUsado, rotuloUsado: exec.rotuloUsado, fallback: exec.fallback, avisoFallback: exec.avisoFallback };
+  }
   const o = await chamar(partes, ESQUEMA_ROTULO_MULTI, { tarefa: 'ler-rotulo', motorForcado, ponteMotor, ponteModelo });
   return normalizarRotuloMulti(o);
 }
@@ -989,6 +1019,7 @@ const ESQUEMA_ESPECIALISTA = {
     resposta: S,
     aprendizados: { type: 'ARRAY', items: S },
     novos_fatos: { type: 'ARRAY', items: S },
+    combinado: S,
     treino_sugerido: {
       type: 'OBJECT',
       properties: {
@@ -1007,40 +1038,47 @@ const ESQUEMA_ESPECIALISTA = {
   required: ['resposta'],
 };
 
-function promptEspecialista(papel) {
+export const ESQUEMA_CONSULTA_PERIODICA = {
+  type: 'OBJECT',
+  properties: {
+    foi_bem: { type: 'ARRAY', items: S },
+    corrigir: { type: 'ARRAY', items: S },
+    foco: S,
+    porque: S,
+    resumo_combinado: S,
+  },
+  required: ['foi_bem', 'corrigir', 'foco'],
+};
+
+const CONTEXTO_APP_DIETA = `SOBRE O APP DIETA (use as funções reais existentes ao orientar o usuário):
+- Diário: registro alimentar com base TACO/TBCA, foto do prato, código de barras, ler rótulo (com classificação NOVA e alertas), ditado/frase, macros, fibra, sódio, micronutrientes, qualidade do dia, água (EFSA), jejum e planejador semanal.
+- Nutrição: Chef (fechar o dia com o que tem em casa), Despensa & Geladeira, Saúde (exames e micros), Compras e Nutricionista IA.
+- Treino: rotinas, progressão de carga e 1RM estimado, volume semanal por grupo muscular, mapa muscular com fadiga/recuperação, troca rápida por equivalente compatível com os equipamentos do usuário e Personal IA.
+- Corpo: peso com tendência EMA, gasto real estimado (TDEE adaptativo), check-in semanal, dobras cutâneas, circunferências, fotos de progresso e exames laboratoriais.`;
+
+/** Prompt de sistema do Nutricionista IA ou Personal IA (explica o app, o papel, pede resposta curta/prática com o porquê e filtra sexo). */
+export function promptEspecialista(papel, { sexo = null } = {}) {
+  const masc = ehMasculino({ sexo });
+  const principios = masc
+    ? PRINCIPIOS_SAUDE_IA.replace(/2,5 L\/dia homens e 2,0 L\/dia mulheres/gi, '2,5 L/dia')
+    : PRINCIPIOS_SAUDE_IA;
   const base = papel === 'personal'
-    ? `Você é um Personal Trainer e fisiologista do exercício brasileiro de alto nível (referências: Brad Schoenfeld, Mike Israetel/RP, Eric Helms).
-Especialidade: hipertrofia sustentável, força, longevidade articular, saúde metabólica e ganho de massa com pouca gordura.`
-    : `Você é um Nutricionista esportivo e clínico brasileiro baseado em evidências (referências: Helms, Morton, OMS, EFSA, Guia Alimentar Brasileiro, TACO/TBCA).
-Especialidade: saúde e longevidade primeiro, recomposição corporal, micronutrientes, fibras, sódio/potássio, hidratação e hábitos sustentáveis.`;
-  return montarPromptComPrincipios(`${base}
-Use os dados reais do dossiê integrado do usuário (treino + dieta + corpo + equipamentos + exames + memória de longo prazo).
-Explique de forma clara, direta (colega) e científica o "porquê" fisiológico ou biomecânico (sem enrolação, sem elogios vazios, sem inventar dados).
+    ? `Você é o Personal Trainer e fisiologista do exercício do app Dieta (referências: Brad Schoenfeld, Mike Israetel/RP, Eric Helms).
+PAPEL: foco em hipertrofia sustentável, segurança articular e recuperação (volume semanal, progressão de carga realista para os equipamentos do usuário, fadiga e prontidão).`
+    : `Você é o Nutricionista esportivo e clínico do app Dieta (referências: OMS, EFSA, Guia Alimentar Brasileiro, Helms, Morton, TACO/TBCA).
+PAPEL: foco em saúde e longevidade primeiro; hipertrofia e recomposição corporal depois (comida de verdade, micronutrientes, fibra, sódio/potássio, hidratação, exames e proteína adequada).`;
+  return `${principios}\n\n${CONTEXTO_APP_DIETA}\n\n${base}
+ESTILO OBRIGATÓRIO: resposta prática, curta, direta (tom de colega) e SEMPRE explicando o porquê fisiológico ou biomecânico (sem enrolação, sem elogios vazios, sem inventar dados que não estejam no dossiê).
 Se o usuário perguntar sobre "perda de gordura localizada", seja honesto com a ciência (déficit energético global reduz gordura sistêmica; não há queima localizada relevante).
 Devolva APENAS JSON válido no esquema pedido:
-- "resposta": resposta prática e personalizada em português do Brasil (pode usar **negrito** e linhas iniciando com "- ").
-- "aprendizados": 1 a 3 lições científicas curtas para o usuário aprender e fixar.
-- "novos_fatos": 0 a 2 fatos duráveis novos que valem lembrar nas próximas conversas (ex.: dor no ombro direito, preferência por treinar 4x/semana, intolerância à lactose). Deixe vazio se não houver fato novo durável.
-- "treino_sugerido": SOMENTE se o usuário pedir para montar/sugerir um treino concreto; use apenas IDs reais do catálogo fornecido no dossiê quando disponíveis.`);
+- "resposta": resposta curta, prática e com o porquê, em português do Brasil (pode usar **negrito** e linhas iniciando com "- ").
+- "aprendizados": 1 a 3 lições curtas para fixar o porquê.
+- "novos_fatos": 0 a 2 fatos duráveis novos que valem lembrar nas próximas conversas (ex.: dor no ombro direito, preferência por treinar 4x/semana). Deixe vazio se não houver fato novo.
+- "combinado": 1 frase curta (opcional) resumindo a decisão ou combinado principal desta conversa para a memória longitudinal da conta.
+- "treino_sugerido": SOMENTE se o usuário pedir para montar/sugerir um treino concreto; use apenas IDs reais do catálogo fornecido quando disponíveis.`;
 }
 
-/** Conversa com Personal IA ou Nutricionista IA usando o dossiê longitudinal e histórico recente. */
-export async function conversarEspecialista({ papel = 'personal', pergunta, dossie = {}, historico = [], idsCatalogo = [] } = {}) {
-  const histTxt = (historico || []).slice(-6).map((m) => `${m.papel === 'usuario' ? 'Usuário' : 'Especialista'}: ${m.texto}`).join('\n');
-  const catTxt = papel === 'personal' && idsCatalogo.length
-    ? `\nIDs de exercícios disponíveis (use somente estes ao preencher treino_sugerido): ${idsCatalogo.slice(0, 90).join(', ')}`
-    : '';
-  const txt = `${promptEspecialista(papel)}
-
-DOSSIÊ INTEGRADO DO USUÁRIO (JSON):
-${JSON.stringify(dossie)}${catTxt}
-
-HISTÓRICO RECENTE:
-${histTxt || '(primeira mensagem)'}
-
-PERGUNTA DO USUÁRIO:
-${String(pergunta || '').trim()}`;
-  const o = await chamar([{ text: txt }], ESQUEMA_ESPECIALISTA, { tarefa: `especialista-${papel}` });
+function normalizarRespostaEspecialista(o) {
   const treinoBruto = o?.treino_sugerido;
   const treinoSugerido = treinoBruto?.nome && Array.isArray(treinoBruto?.exercicios) && treinoBruto.exercicios.length
     ? {
@@ -1060,8 +1098,156 @@ ${String(pergunta || '').trim()}`;
     resposta: String(o?.resposta || 'Não consegui gerar uma resposta agora. Tente reformular sua pergunta.').trim(),
     aprendizados: Array.isArray(o?.aprendizados) ? o.aprendizados.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 4) : [],
     novosFatos: Array.isArray(o?.novos_fatos) ? o.novos_fatos.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 3) : [],
+    combinado: String(o?.combinado || '').trim().slice(0, 240),
     treinoSugerido: treinoSugerido && treinoSugerido.exercicios.length ? treinoSugerido : null,
   };
+}
+
+function montarTextoEspecialista({ papel, pergunta, dossie, historico = [], idsCatalogo = [], motor = 'ponte-agy' }) {
+  const dossieAjustado = compactarDossieParaMotor(dossie, motor);
+  const histTxt = (historico || []).slice(-6).map((m) => `${m.papel === 'usuario' ? 'Usuário' : 'Especialista'}: ${m.texto}`).join('\n');
+  const catTxt = papel === 'personal' && idsCatalogo.length
+    ? `\nIDs de exercícios disponíveis (use somente estes ao preencher treino_sugerido): ${idsCatalogo.slice(0, 90).join(', ')}`
+    : '';
+  return `${promptEspecialista(papel, { sexo: dossie?.perfil?.sexo })}
+
+DOSSIÊ DO USUÁRIO (JSON · ${dossieAjustado.nivelDossie}):
+${JSON.stringify(dossieAjustado)}${catTxt}
+
+HISTÓRICO RECENTE:
+${histTxt || '(primeira mensagem)'}
+
+PERGUNTA DO USUÁRIO:
+${String(pergunta || '').trim()}`;
+}
+
+/** Prompt pronto para copiar e colar no app Gemini (4º motor da prioridade, sem cota de API). */
+export function promptExternoEspecialista({ papel = 'personal', pergunta = '', dossie = {}, historico = [], idsCatalogo = [] } = {}) {
+  const base = montarTextoEspecialista({ papel, pergunta, dossie, historico, idsCatalogo, motor: 'gemini-app' });
+  return `${base}\n\nResponda em JSON válido (ou texto claro em português do Brasil) contendo: {"resposta": "...", "aprendizados": ["..."], "novos_fatos": [], "combinado": "..."}.`;
+}
+
+/** Interpreta resposta colada do app Gemini (aceita JSON válido ou texto livre). */
+export function parsearRespostaExternaEspecialista(texto = '') {
+  const bruto = String(texto || '').trim();
+  if (!bruto) throw new Error('Cole a resposta do app Gemini primeiro.');
+  try {
+    const obj = parsearJsonExterno(bruto);
+    if (obj?.resposta) return normalizarRespostaEspecialista(obj);
+  } catch {}
+  return {
+    resposta: bruto.slice(0, 4000),
+    aprendizados: [],
+    novosFatos: [],
+    combinado: '',
+    treinoSugerido: null,
+  };
+}
+
+/** Conversa com Personal IA ou Nutricionista IA usando motor unificado, dossiê dimensionado pelo motor e fallback automático. */
+export async function conversarEspecialista({
+  papel = 'personal',
+  pergunta,
+  dossie = {},
+  historico = [],
+  idsCatalogo = [],
+  motorEscolhido = null,
+  modeloPonte = null,
+  disponibilidade = null,
+  permitirManual = true,
+  executarMotorFn = null,
+} = {}) {
+  const escolhido = motorEscolhido || disponibilidade?.selecionado || motorInicialPreferido();
+  const modPonte = modeloPonte || lerPonte().modelo || 'rapido';
+  const executarMotor = executarMotorFn || (async (motorId, { modeloPonte: mod }) => {
+    const txt = montarTextoEspecialista({ papel, pergunta, dossie, historico, idsCatalogo, motor: motorId });
+    if (motorId === 'ponte-agy') return chamarPonte([{ text: txt }], ESQUEMA_ESPECIALISTA, { tarefa: `especialista-${papel}`, motor: 'agy', modelo: mod });
+    if (motorId === 'ponte-claude') return chamarPonte([{ text: txt }], ESQUEMA_ESPECIALISTA, { tarefa: `especialista-${papel}`, motor: 'claude', modelo: mod });
+    return chamarGeminiDireto([{ text: txt }], ESQUEMA_ESPECIALISTA, { tarefa: `especialista-${papel}`, rapido: false });
+  });
+
+  const exec = await executarComFallback({
+    motorEscolhido: escolhido,
+    modeloPonte: modPonte,
+    disponibilidade,
+    permitirManual,
+    executarMotor,
+  });
+
+  if (exec.manual) {
+    return {
+      manual: true,
+      promptExterno: promptExternoEspecialista({ papel, pergunta, dossie, historico, idsCatalogo }),
+      motorUsado: exec.motorUsado,
+      motorSolicitado: exec.motorSolicitado,
+      rotuloUsado: exec.rotuloUsado,
+      fallback: exec.fallback,
+      avisoFallback: exec.avisoFallback,
+      erros: exec.erros,
+    };
+  }
+
+  if (!exec.ok) {
+    throw new Error(exec.erros.at(-1)?.erro || 'Nenhum motor de IA disponível agora.');
+  }
+
+  return {
+    manual: false,
+    ...normalizarRespostaEspecialista(exec.dados),
+    motorUsado: exec.motorUsado,
+    motorSolicitado: exec.motorSolicitado,
+    rotuloUsado: exec.rotuloUsado || rotuloMotor(exec.motorUsado, modPonte),
+    fallback: exec.fallback,
+    avisoFallback: exec.avisoFallback,
+    erros: exec.erros,
+  };
+}
+
+/** Gera consulta periódica automática (nutricionista ou personal) pela ordem de prioridade (sem fallback manual). */
+export async function consultarPeriodicaIA({
+  papel = 'nutricionista',
+  dossie = {},
+  motorEscolhido = null,
+  modeloPonte = null,
+  disponibilidade = null,
+  executarMotorFn = null,
+} = {}) {
+  const escolhido = motorEscolhido || disponibilidade?.selecionado || motorInicialPreferido();
+  const modPonte = modeloPonte || lerPonte().modelo || 'rapido';
+  const focoPapel = papel === 'personal'
+    ? 'Foco do treino (progressão, volume semanal, segurança articular, recuperação e próximo treino).'
+    : 'Foco da alimentação (saúde e longevidade primeiro, hipertrofia depois, macros, fibra, sódio, água, micronutrientes e qualidade).';
+
+  const montarTxt = (motorId) => {
+    const dossieCompacto = compactarDossieParaMotor(dossie, motorId);
+    return `${promptEspecialista(papel, { sexo: dossie?.perfil?.sexo })}
+
+TAREFA: faça uma CONSULTA PERIÓDICA curta e acionável (a cada 3–4 dias) baseada nos dados reais do dossiê abaixo. ${focoPapel}
+Devolva APENAS JSON válido:
+- "foi_bem": 2 a 3 pontos curtos (≤18 palavras cada) do que foi bem, citando números reais;
+- "corrigir": 2 a 3 ajustes prioritários para esta semana (≤20 palavras cada), práticos e sem moralismo;
+- "foco": 1 frase direta com o foco principal ${papel === 'personal' ? 'do treino' : 'da alimentação'} para os próximos dias;
+- "porque": 1 frase curta explicando o porquê fisiológico/científico desse foco;
+- "resumo_combinado": 1 frase curta (≤24 palavras) resumindo a conclusão/combinado desta consulta para salvar na memória da conta.
+
+DOSSIÊ DO USUÁRIO (JSON · ${dossieCompacto.nivelDossie}):
+${JSON.stringify(dossieCompacto)}`;
+  };
+
+  const executarMotor = executarMotorFn || (async (motorId, { modeloPonte: mod }) => {
+    const txt = montarTxt(motorId);
+    if (motorId === 'ponte-agy') return chamarPonte([{ text: txt }], ESQUEMA_CONSULTA_PERIODICA, { tarefa: `consulta-${papel}`, motor: 'agy', modelo: mod });
+    if (motorId === 'ponte-claude') return chamarPonte([{ text: txt }], ESQUEMA_CONSULTA_PERIODICA, { tarefa: `consulta-${papel}`, motor: 'claude', modelo: mod });
+    return chamarGeminiDireto([{ text: txt }], ESQUEMA_CONSULTA_PERIODICA, { tarefa: `consulta-${papel}`, rapido: false });
+  });
+
+  return executarComFallback({
+    motorEscolhido: escolhido,
+    modeloPonte: modPonte,
+    disponibilidade,
+    permitirManual: false,
+    executarMotor,
+  });
 }
 
 /** Foto de cardápio (porção usual de cada prato) ou receita (quantidades da receita) → { itens, obs }. */

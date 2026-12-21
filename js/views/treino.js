@@ -347,7 +347,13 @@ function desenharHome() {
   ligarEventosHome();
   ligarArrastarTreino();
 
-  if (subAbaHome === 'rotinas') agendarTreinoHoje(seqAtual);
+  if (subAbaHome === 'rotinas') {
+    agendarTreinoHoje(seqAtual);
+    import('./consulta-ui.js').then((m) => m.renderCartaoConsulta(telaEl?.querySelector('#tr-consulta-slot'), {
+      papel: 'personal',
+      aoConversar: () => { subAbaHome = 'personal'; desenharHome(); },
+    })).catch(() => {});
+  }
   if (subAbaHome === 'personal') {
     const cat = catalogoAtual();
     const pIni = perguntaPersonalPendente;
@@ -569,6 +575,7 @@ function htmlAbaRotinas() {
   const blocos = {
     hoje: `<section class="tr-bloco-card" data-tr-card="hoje">
       <div id="tr-hoje-slot">${dadosHoje ? htmlCartaoTreinoHoje(dadosHoje) : htmlCartaoTreinoHojeSkeleton()}</div>
+      <section class="card consulta-card" id="tr-consulta-slot" hidden></section>
     </section>`,
     acoes: `<section class="tr-bloco-card" data-tr-card="acoes">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">

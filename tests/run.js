@@ -3456,6 +3456,419 @@ t('v50-a: lógica pura do arrastar (moverIndice)', async () => {
   });
 }
 
+// ---------- v59-b: Nutricionista e Personal IA (seletor unificado, dossiê em camadas, memória por conta, consulta periódica) ----------
+{
+  const IM = await import('../js/ia-motor.js');
+  const CM = await import('../js/coach-memoria.js');
+  const CS = await import('../js/consulta.js');
+  const IA59 = await import('../js/ia.js');
+  const DB59 = await import('../js/db.js');
+  const EX59 = await import('../js/exercicios.js');
+  const { readFileSync } = await import('node:fs');
+
+  const criarStoreMem = () => {
+    const mapa = new Map();
+    return {
+      mapa,
+      get: async (s, k) => mapa.get(`${s}:${k}`),
+      put: async (s, k, v) => { mapa.set(`${s}:${k}`, structuredClone(v)); },
+      del: async (s, k) => { mapa.delete(`${s}:${k}`); },
+      getAll: async (s) => [...mapa.entries()]
+        .filter(([k]) => k.startsWith(`${s}:`))
+        .map(([k, v]) => [k.slice(s.length + 1), structuredClone(v)]),
+    };
+  };
+
+  t('v59-b: ordem de prioridade e detecção rápida dos motores de IA', async () => {
+    eq(IM.ORDEM_MOTORES.join(','), 'ponte-agy,ponte-claude,gemini-worker,gemini-app');
+
+    // 1) Ponte online com agy + claude → seleciona ponte-agy
+    const r1 = await IM.detectarMotoresIA({
+      lerPonteFn: () => ({ url: 'https://ponte.local', modo: 'auto' }),
+      verificarPonteFn: async () => ({ ok: true, motores: ['agy', 'claude'] }),
+      temWorkerFn: () => true,
+      temChaveLocalFn: () => false,
+      onlineFn: () => true,
+      restantesHojeFn: () => 40,
+    });
+    eq(r1.selecionado, 'ponte-agy');
+    eq(r1.mapa['ponte-agy'].disponivel, true);
+    eq(r1.mapa['ponte-claude'].disponivel, true);
+    eq(r1.mapa['gemini-worker'].disponivel, true);
+    eq(r1.mapa['gemini-app'].disponivel, true);
+
+    // 2) Ponte online só com claude → seleciona ponte-claude
+    const r2 = await IM.detectarMotoresIA({
+      lerPonteFn: () => ({ url: 'https://ponte.local', modo: 'auto' }),
+      verificarPonteFn: async () => ({ ok: true, motores: ['claude'] }),
+      temWorkerFn: () => true,
+      onlineFn: () => true,
+      restantesHojeFn: () => 40,
+    });
+    eq(r2.selecionado, 'ponte-claude');
+    eq(r2.mapa['ponte-agy'].disponivel, false);
+    eq(r2.mapa['ponte-claude'].disponivel, true);
+
+    // 3) Ponte offline, Worker ok → seleciona gemini-worker
+    const r3 = await IM.detectarMotoresIA({
+      lerPonteFn: () => ({ url: 'https://ponte.local', modo: 'auto' }),
+      verificarPonteFn: async () => ({ ok: false, motivo: 'offline' }),
+      temWorkerFn: () => true,
+      onlineFn: () => true,
+      restantesHojeFn: () => 12,
+    });
+    eq(r3.selecionado, 'gemini-worker');
+    eq(r3.ponteOk, false);
+
+    // 4) Tudo offline / sem cota → seleciona gemini-app (manual)
+    const r4 = await IM.detectarMotoresIA({
+      lerPonteFn: () => ({ url: '', modo: 'auto' }),
+      temWorkerFn: () => false,
+      temChaveLocalFn: () => false,
+      onlineFn: () => false,
+      restantesHojeFn: () => 0,
+    });
+    eq(r4.selecionado, 'gemini-app');
+    eq(r4.mapa['gemini-worker'].disponivel, false);
+    eq(r4.mapa['gemini-app'].disponivel, true);
+  });
+
+  t('v59-b: troca de motor e fallback automático em falha simulada', async () => {
+    const disp = await IM.detectarMotoresIA({
+      lerPonteFn: () => ({ url: 'https://ponte.local', modo: 'auto' }),
+      verificarPonteFn: async () => ({ ok: true, motores: ['agy', 'claude'] }),
+      temWorkerFn: () => true,
+      onlineFn: () => true,
+      restantesHojeFn: () => 50,
+    });
+
+    // Helium falha → cai para Claude e avisa qual respondeu
+    const tentativas1 = [];
+    const ex1 = await IM.executarComFallback({
+      motorEscolhido: 'ponte-agy',
+      modeloPonte: 'rapido',
+      disponibilidade: disp,
+      executarMotor: async (m) => {
+        tentativas1.push(m);
+        if (m === 'ponte-agy') throw new Error('timeout helium');
+        return { resposta: 'ok pelo claude' };
+      },
+    });
+    eq(tentativas1.join(','), 'ponte-agy,ponte-claude');
+    eq(ex1.ok, true);
+    eq(ex1.motorUsado, 'ponte-claude');
+    eq(ex1.fallback, true);
+    if (!ex1.avisoFallback.includes('Claude Code')) throw new Error('aviso de fallback sem motor: ' + ex1.avisoFallback);
+
+    // Helium e Claude falham → cai para Gemini API
+    const tentativas2 = [];
+    const ex2 = await IM.executarComFallback({
+      motorEscolhido: 'ponte-agy',
+      disponibilidade: disp,
+      executarMotor: async (m) => {
+        tentativas2.push(m);
+        if (m !== 'gemini-worker') throw new Error('falhou ' + m);
+        return { resposta: 'ok pelo gemini' };
+      },
+    });
+    eq(tentativas2.join(','), 'ponte-agy,ponte-claude,gemini-worker');
+    eq(ex2.motorUsado, 'gemini-worker');
+    eq(ex2.fallback, true);
+
+    // Todos automáticos falham → cai para Gemini do app (manual) quando permitido
+    const ex3 = await IM.executarComFallback({
+      motorEscolhido: 'ponte-claude',
+      disponibilidade: disp,
+      permitirManual: true,
+      executarMotor: async () => { throw new Error('erro de rede'); },
+    });
+    eq(ex3.ok, true);
+    eq(ex3.manual, true);
+    eq(ex3.motorUsado, 'gemini-app');
+    eq(ex3.fallback, true);
+
+    // Sem manual (consulta periódica) e todos falham → ok: false
+    const ex4 = await IM.executarComFallback({
+      motorEscolhido: 'ponte-agy',
+      disponibilidade: disp,
+      permitirManual: false,
+      executarMotor: async () => { throw new Error('indisponível'); },
+    });
+    eq(ex4.ok, false);
+    eq(ex4.motorUsado, null);
+  });
+
+  t('v59-b: dossiê completo por conta, filtro masculino sem ciclo, corte por tamanho do motor e prompt de sistema', () => {
+    const agoraMs = Date.parse('2026-12-21T18:00:00Z');
+    const dias = [];
+    for (let i = 0; i < 35; i++) {
+      const dt = new Date(agoraMs - i * 86400000).toISOString().slice(0, 10);
+      dias.push([dt, {
+        data: dt,
+        tags: i === 0 ? ['treino'] : [],
+        prontidao: i === 0 ? { sono: 'bom', dor: 'ombro', ciclo: 'lutea' } : undefined,
+        refeicoes: {
+          almoco: [{
+            id: `it-${i}`,
+            nome: 'Arroz, tipo 1, cozido',
+            g: 200,
+            fonte: 'TACO',
+            grupo: 'Cereais e derivados',
+            n: { kcal: 1200, prot: 95, carb: 130, gord: 32, fibra: 14, sodio_mg: 900 },
+            por100: { mic: { calcio_mg: 40, ferro_mg: 1.5, potassio_mg: 220, magnesio_mg: 30 } },
+          }],
+          jantar: [{
+            id: `it2-${i}`,
+            nome: 'Frango, peito, grelhado',
+            g: 220,
+            fonte: 'TACO',
+            grupo: 'Carnes e derivados',
+            n: { kcal: 1050, prot: 80, carb: 100, gord: 30, fibra: 10, sodio_mg: 800 },
+          }],
+        },
+      }]);
+    }
+    const pesos = [
+      ['2026-09-25', { kg: 78.2 }],
+      ['2026-11-25', { kg: 79.4 }],
+      ['2026-12-21', { kg: 80.1 }],
+    ];
+    const sessoes = [
+      {
+        id: 's1', data: '2026-12-10', inicioMs: agoraMs - 11 * 86400000, fimMs: agoraMs - 11 * 86400000 + 3000000,
+        nome: 'Peito e Tríceps',
+        exercicios: [{ id: 'supino-reto-barra', nome: 'Supino Reto com Barra', series: [{ tipo: 'trabalho', kg: 76, reps: 8, feita: true }] }],
+      },
+      {
+        id: 's2', data: '2026-12-19', inicioMs: agoraMs - 2 * 86400000, fimMs: agoraMs - 2 * 86400000 + 3200000,
+        nome: 'Peito e Tríceps',
+        exercicios: [{ id: 'supino-reto-barra', nome: 'Supino Reto com Barra', series: [{ tipo: 'trabalho', kg: 80, reps: 8, feita: true }] }],
+      },
+    ];
+    const dobras = [
+      ['d1', { id: 'd1', data: '2026-11-01', protocolo: 'pollock7', soma: 92, pct: 14.8, mMagra: 67.5, mGorda: 11.7 }],
+      ['d2', { id: 'd2', data: '2026-12-15', protocolo: 'pollock7', soma: 84, pct: 13.5, mMagra: 69.2, mGorda: 10.8 }],
+    ];
+    const medidas = [
+      ['2026-11-01', { valores: { cintura: 84, bracoDCon: 37.5 } }],
+      ['2026-12-15', { valores: { cintura: 82.5, bracoDCon: 38.2 } }],
+    ];
+
+    const memContaAlfa = CM.registrarCombinadoMemoria(
+      { contaId: 'conta-alfa', fatos: ['Treina em casa 4x/semana'] },
+      'nutricionista',
+      { resumo: 'Subir fibra para 30 g/dia', data: '2026-12-18', origem: 'consulta' },
+    );
+    const dossieMasc = CM.montarDossieIntegrado({
+      contaId: 'conta-alfa',
+      perfil: { sexo: 'M', nascimento: '1995-05-10', altura: 180, peso: 80.1, objetivo: 'ganhar' },
+      metas: { modo: '%', base: { kcal: 2500, p: 28, c: 47, g: 25, fibra: 30, sodio: 2000 }, treinoExtra: 250 },
+      config: { equipamentosCasa: ['barra_olimpica', 'halteres'] },
+      dias,
+      aguas: [['2026-12-21', { itens: [{ ml: 1800 }] }]],
+      pesos,
+      despensa: [['p1', { nome: 'Aveia', status: 'tem' }], ['p2', { nome: 'Iogurte natural', status: 'acabando' }]],
+      sessoes,
+      rotinas: [{ id: 'r1', nome: 'Peito e Tríceps' }, { id: 'r2', nome: 'Costas e Bíceps' }],
+      fadiga: { peito_med: { id: 'peito_med', curto: 'Peito', series7d: 8, mev: 8, status: 'fadigado', recuperacao: 40, negligenciado: false }, latissimo: { id: 'latissimo', curto: 'Latíssimo', series7d: 4, mev: 10, status: 'fresco', recuperacao: 98, negligenciado: true } },
+      catalogo: EX59.EXERCICIOS,
+      dobras,
+      medidas,
+      memoriaConta: memContaAlfa,
+      exames: [{ data: '2026-12-01', valores: { ldl: { valor: 145, unidade: 'mg/dL', refMax: 130 } } }],
+      agoraMs,
+    });
+
+    // Camadas estruturadas presentes
+    eq(dossieMasc.contaId, 'conta-alfa');
+    eq(dossieMasc.perfil.sexo, 'M');
+    if (!(dossieMasc.perfil.idade >= 30)) throw new Error('idade ausente no perfil');
+    if (!(dossieMasc.metas.diaTreino.kcal > dossieMasc.metas.diaDescanso.kcal)) throw new Error('metas treino/descanso não diferenciadas');
+    eq(dossieMasc.hoje.aguaMl, 1800);
+    eq(dossieMasc.ultimos7d.diasRegistrados, 7);
+    eq(dossieMasc.medias4semanas.diasRegistrados, 28);
+    eq(dossieMasc.tendencia3meses.pesoDelta3mKg, 1.9);
+    eq(dossieMasc.treinos.progressaoCarga[0].deltaKg, 4);
+    eq(dossieMasc.treinos.proximoTreino.nome, 'Costas e Bíceps');
+    eq(dossieMasc.corpo.dobras.evolucao.deltaSomaMm, -8);
+    eq(dossieMasc.corpo.medidas.evolucao.deltasCm.Cintura, -1.5);
+    eq(dossieMasc.despensa.emCasa[0], 'Aveia');
+    eq(dossieMasc.memoria.combinadosNutri.length, 1);
+
+    // Zero menção a ciclo menstrual/mulher no dossiê masculino e no prompt masculino
+    const dossieMascJson = JSON.stringify(dossieMasc);
+    eq(dossieMasc.prontidao7d.cicloAtual, undefined);
+    eq(dossieMasc.hoje.prontidao?.ciclo, undefined);
+    if (/\bciclo\b|cicloAtual|menstrual|lutea/i.test(dossieMascJson)) throw new Error('dossiê masculino vazou termo de ciclo');
+    const promptMascNutri = IA59.promptEspecialista('nutricionista', { sexo: 'M' });
+    const promptMascPers = IA59.promptEspecialista('personal', { sexo: 'M' });
+    if (/\bciclo\b|menstrual|mulher/i.test(promptMascNutri + promptMascPers)) throw new Error('prompt masculino vazou termo feminino');
+    if (!promptMascNutri.includes('SOBRE O APP DIETA') || !promptMascNutri.toLowerCase().includes('saúde e longevidade primeiro')) {
+      throw new Error('prompt nutricionista incompleto');
+    }
+    if (!promptMascPers.toLowerCase().includes('hipertrofia') || !promptMascPers.toLowerCase().includes('recuperação')) {
+      throw new Error('prompt personal incompleto');
+    }
+
+    // Perfil feminino preserva ciclo
+    const dossieFem = CM.montarDossieIntegrado({
+      contaId: 'conta-beta',
+      perfil: { sexo: 'F', idade: 29, altura: 165, peso: 58 },
+      dias: [dias[0]],
+      memoriaConta: memContaAlfa, // conta errada → deve ser ignorada!
+      agoraMs,
+    });
+    eq(dossieFem.prontidao7d.cicloAtual, 'lutea');
+    eq(dossieFem.memoria.fatos.length, 0); // nenhum dado da conta-alfa pode vazar para conta-beta!
+    eq(dossieFem.memoria.combinadosNutri.length, 0);
+
+    // Corte por tamanho do motor: completo para ponte, resumido (menor) para Gemini API
+    const compPonte = CM.compactarDossieParaMotor(dossieMasc, 'ponte-agy');
+    const compClaude = CM.compactarDossieParaMotor(dossieMasc, 'ponte-claude');
+    const compGemini = CM.compactarDossieParaMotor(dossieMasc, 'gemini-worker');
+    eq(compPonte.nivelDossie, 'completo');
+    eq(compClaude.nivelDossie, 'completo');
+    eq(compGemini.nivelDossie, 'resumido');
+    const tamPonte = JSON.stringify(compPonte).length;
+    const tamGemini = JSON.stringify(compGemini).length;
+    if (!(tamGemini < tamPonte * 0.8)) {
+      throw new Error(`esperava dossiê resumido bem menor que completo (${tamGemini} vs ${tamPonte})`);
+    }
+  });
+
+  t('v59-b: memória separada por conta, sincronizável no Worker e exportação em Markdown por área', async () => {
+    const store = criarStoreMem();
+    const kAlfa = CM.chaveMemoriaConta('conta-alfa');
+    const kBeta = CM.chaveMemoriaConta('conta-beta');
+    eq(DB59.sincronizavel('kv', kAlfa), true);
+    eq(DB59.sincronizavel('kv', kBeta), true);
+    eq(DB59.sincronizavel('kv', CS.chaveConsultasConta('conta-alfa')), true);
+
+    let mAlfa = await CM.lerMemoriaConta(store, 'conta-alfa');
+    mAlfa.fatos = CM.mesclarFatosMemoria(mAlfa.fatos, ['Prefere treinar às 7h']);
+    mAlfa = CM.registrarCombinadoMemoria(mAlfa, 'nutricionista', { resumo: 'Manter 30 g de fibra/dia', data: '2026-12-20', origem: 'consulta' });
+    mAlfa = CM.registrarCombinadoMemoria(mAlfa, 'personal', { resumo: 'Subir 2 séries de posteriores', data: '2026-12-20', origem: 'consulta' });
+    await CM.salvarMemoriaConta(store, 'conta-alfa', mAlfa);
+
+    let mBeta = await CM.lerMemoriaConta(store, 'conta-beta');
+    eq(mBeta.fatos.length, 0);
+    eq(mBeta.nutricionista.combinados.length, 0);
+    eq(mBeta.personal.combinados.length, 0);
+    mBeta.fatos = CM.mesclarFatosMemoria(mBeta.fatos, ['Foco em glúteos e inferiores']);
+    await CM.salvarMemoriaConta(store, 'conta-beta', mBeta);
+
+    // Releitura confirma isolamento total
+    const relAlfa = await CM.lerMemoriaConta(store, 'conta-alfa');
+    const relBeta = await CM.lerMemoriaConta(store, 'conta-beta');
+    eq(relAlfa.fatos.join('|'), 'Prefere treinar às 7h');
+    eq(relBeta.fatos.join('|'), 'Foco em glúteos e inferiores');
+    eq(relAlfa.nutricionista.combinados.length, 1);
+    eq(relAlfa.personal.combinados.length, 1);
+    eq(relBeta.nutricionista.combinados.length, 0);
+
+    // Exportação em Markdown (1 arquivo por área, sem dados femininos para homem)
+    const dAlfa = CM.montarDossieIntegrado({
+      contaId: 'conta-alfa',
+      perfil: { sexo: 'M', idade: 31, altura: 180, peso: 80, objetivo: 'ganhar' },
+      memoriaConta: relAlfa,
+    });
+    const arqs = CM.exportarDossieMarkdown({ dossie: dAlfa, memoria: relAlfa });
+    eq(arqs.length, 6);
+    eq(arqs.map((a) => a.arquivo).join(','), '01-perfil-e-metas.md,02-nutricao.md,03-treino.md,04-corpo-e-exames.md,05-memoria-nutricionista.md,06-memoria-personal.md');
+    if (!arqs[4].conteudo.includes('Manter 30 g de fibra/dia')) throw new Error('Markdown nutri sem combinado');
+    if (!arqs[5].conteudo.includes('Subir 2 séries de posteriores')) throw new Error('Markdown personal sem combinado');
+    if (/ciclo|menstrual/i.test(arqs.map((a) => a.conteudo).join('\n'))) throw new Error('Markdown masculino vazou ciclo');
+  });
+
+  t('v59-b: consulta periódica (regra 3–4 dias ajustável, pendente offline e gravação na memória da conta)', async () => {
+    // Regra pura de 3 e 4 dias
+    eq(CS.consultaDevida({}, { intervaloDias: 3, hoje: '2026-12-21' }).devida, true);
+    eq(CS.consultaDevida({ ultimaData: '2026-12-19' }, { intervaloDias: 3, hoje: '2026-12-21' }).devida, false); // 2 dias < 3
+    eq(CS.consultaDevida({ ultimaData: '2026-12-18' }, { intervaloDias: 3, hoje: '2026-12-21' }).devida, true);  // 3 dias >= 3
+    eq(CS.consultaDevida({ ultimaData: '2026-12-18' }, { intervaloDias: 4, hoje: '2026-12-21' }).devida, false); // 3 dias < 4
+    eq(CS.consultaDevida({ ultimaData: '2026-12-17' }, { intervaloDias: 4, hoje: '2026-12-21' }).devida, true);  // 4 dias >= 4
+    eq(CS.consultaDevida({ ultimaData: '2026-12-21', pendente: true }, { intervaloDias: 4, hoje: '2026-12-21' }).devida, true);
+    eq(CS.consultaDevida({ ultimaData: '2026-12-10' }, { intervaloDias: 3, ativo: false, hoje: '2026-12-21' }).devida, false);
+
+    // Quando nenhum motor automático está disponível → guarda pendente para próxima abertura
+    const store = criarStoreMem();
+    const dispOffline = await IM.detectarMotoresIA({
+      lerPonteFn: () => ({ url: '' }),
+      temWorkerFn: () => false,
+      temChaveLocalFn: () => false,
+      onlineFn: () => false,
+      restantesHojeFn: () => 0,
+    });
+    const rPend = await CS.gerarConsultaPeriodica({
+      store,
+      contaId: 'conta-alfa',
+      papel: 'nutricionista',
+      dossie: { contaId: 'conta-alfa', perfil: { sexo: 'M' } },
+      disponibilidade: dispOffline,
+      hoje: '2026-12-21',
+    });
+    eq(rPend.ok, false);
+    eq(rPend.pendente, true);
+    const estPend = await CS.lerConsultasConta(store, 'conta-alfa');
+    eq(estPend.nutricionista.pendente, true);
+
+    // Próxima abertura com motor disponível → gera, limpa pendência, salva histórico e grava combinado na memória da conta
+    const dispOk = await IM.detectarMotoresIA({
+      lerPonteFn: () => ({ url: 'https://ponte.local', modo: 'auto' }),
+      verificarPonteFn: async () => ({ ok: true, motores: ['agy', 'claude'] }),
+      temWorkerFn: () => true,
+      onlineFn: () => true,
+      restantesHojeFn: () => 50,
+    });
+    const rOk = await CS.gerarConsultaPeriodica({
+      store,
+      contaId: 'conta-alfa',
+      papel: 'nutricionista',
+      dossie: { contaId: 'conta-alfa', perfil: { sexo: 'M' } },
+      disponibilidade: dispOk,
+      hoje: '2026-12-21',
+      consultarFn: async () => ({
+        ok: true,
+        motorUsado: 'ponte-agy',
+        rotuloUsado: 'Antigravity Helium',
+        dados: {
+          foi_bem: ['Proteína em 2,0 g/kg', 'Água em 2,6 L/dia'],
+          corrigir: ['Aumentar fibra para 30 g/dia'],
+          foco: 'Incluir aveia e feijão diariamente.',
+          porque: 'Melhora saciedade e perfil lipídico.',
+          resumo_combinado: 'Priorizar fibra (30 g/dia) mantendo proteína alta.',
+        },
+      }),
+    });
+    eq(rOk.ok, true);
+    eq(rOk.pendente, false);
+    eq(rOk.consulta.foiBem.length, 2);
+    const estDepois = await CS.lerConsultasConta(store, 'conta-alfa');
+    eq(estDepois.nutricionista.pendente, false);
+    eq(estDepois.nutricionista.historico.length, 1);
+    // Combinado gravado só na conta-alfa, não na conta-beta
+    const memAlfa = await CM.lerMemoriaConta(store, 'conta-alfa');
+    const memBeta = await CM.lerMemoriaConta(store, 'conta-beta');
+    eq(memAlfa.nutricionista.combinados.length, 1);
+    eq(memBeta.nutricionista.combinados.length, 0);
+    // Conta-beta tem consultas completamente isoladas
+    const estBeta = await CS.lerConsultasConta(store, 'conta-beta');
+    eq(estBeta.nutricionista.historico.length, 0);
+
+    // Ajuste de intervalo (3 -> 4 dias) persiste por conta
+    await CS.atualizarConfigConsultas(store, 'conta-alfa', { intervaloDias: 4, ativo: true });
+    eq((await CS.lerConsultasConta(store, 'conta-alfa')).intervaloDias, 4);
+    eq((await CS.lerConsultasConta(store, 'conta-beta')).intervaloDias, 3);
+
+    // Reaproveitamento do seletor de motor no Ler rótulo + Especialista (sem duplicação)
+    const fotoSrc = readFileSync(new URL('../js/views/foto-ia.js', import.meta.url), 'utf8');
+    const espSrc = readFileSync(new URL('../js/views/especialista-ui.js', import.meta.url), 'utf8');
+    if (!fotoSrc.includes("from '../ia-motor.js'") || !espSrc.includes("from '../ia-motor.js'")) {
+      throw new Error('Ler rótulo e Especialista devem compartilhar js/ia-motor.js');
+    }
+  });
+}
+
 // ---------- Resultado ----------
 await Promise.all(pendentes);
 console.log(`\n${ok} aprovados, ${falhas.length} reprovados`);

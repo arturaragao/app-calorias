@@ -10,12 +10,16 @@ import { criarItem, criarItemRapido, adicionarItem, nutrientesPorGramas, NUTRIEN
 import { comprimir, comprimirDataUrl, dataUrlParaBlob, fotosDe, gravarFotos } from '../photos.js';
 import {
   estimarFoto, estimarTexto, estimarCardapio, lerRotulo, salvarChave, chaveValida, motorIA, rotuloCota,
-  lerPonte, salvarPonte, verificarPonteRapido,
+  lerPonte, verificarPonteRapido,
   lerRascunhoRotulo, salvarRascunhoRotulo, limparRascunhoRotulo, rascunhoTemConteudo, normalizarRascunhoRotulo,
   lerRascunhosMidia, salvarRascunhoMidia, removerRascunhoMidia,
   normalizarRotuloMulti, promptExternoRotulo, parsearJsonExterno,
   LIMITES_ROTULO_100G,
 } from '../ia.js';
+import {
+  detectarMotoresIA, renderChipsMotorHtml, motorInicialPreferido, salvarEscolhaMotor,
+  normalizarModeloParaMotor, ehMotorPonte, rotuloMotor,
+} from '../ia-motor.js';
 import { ligarBotaoCamera } from './camera.js';
 import { catalogo, registrarRecente, salvarReceita, salvarAlimento, avisoKcalMacros, nomesExistentes } from '../custom.js';
 import { correspondencias, carregarBase } from '../foods.js';
@@ -545,64 +549,35 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
   let jsonExternoTxt = '';
   let ctrlEq = null;
   let eqSelecionado = null;
-  let ponteEstado = { ok: false, checando: !!lerPonte().url, motores: [] };
-  let motorEscolha = (() => {
-    const pt = lerPonte();
-    if (pt.url && pt.modo !== 'gemini') return pt.motor === 'claude' ? 'claude' : 'agy';
-    return 'gemini';
-  })();
-  let modeloEscolha = lerPonte().modelo || 'rapido';
+  let estadoMotores = null;
+  let verificandoMotores = true;
+  let rotMotor = motorInicialPreferido();
+  let modeloEscolha = normalizarModeloParaMotor(rotMotor, lerPonte().modelo || 'rapido');
+  let usuarioTrocouMotor = false;
   let analiseSeq = 0;
 
-  const checarPonte = async (forcar = false) => {
-    if (!lerPonte().url) { ponteEstado = { ok: false, checando: false, motores: [] }; return; }
-    ponteEstado = { ...ponteEstado, checando: true };
-    const res = await verificarPonteRapido({ forcar });
-    ponteEstado = { ok: !!res.ok, checando: false, motores: res.motores || [] };
-    if (ponteEstado.ok && lerPonte().modo !== 'gemini' && motorEscolha === 'gemini') {
-      motorEscolha = lerPonte().motor === 'claude' ? 'claude' : 'agy';
+  const checarMotores = async (forcar = false) => {
+    verificandoMotores = true;
+    const res = await detectarMotoresIA({ forcar, verificarPonteFn: verificarPonteRapido });
+    estadoMotores = res;
+    verificandoMotores = false;
+    if (!usuarioTrocouMotor) {
+      rotMotor = res.selecionado;
+      modeloEscolha = normalizarModeloParaMotor(rotMotor, lerPonte().modelo || modeloEscolha);
     }
     if (!analisando && !modoExterno && rascunho.etapa === 'captura' && p.isConnected) desenhar();
   };
-  if (lerPonte().url) setTimeout(() => { if (p.isConnected) checarPonte(true); }, 0);
+  setTimeout(() => { if (p.isConnected) checarMotores(true); }, 0);
 
-  const htmlSeletorMotor = () => {
-    const pt = lerPonte();
-    if (!pt.url) return '';
-    const ok = ponteEstado.ok;
-    const dotCls = ok ? ' on' : '';
-    const stTxt = ponteEstado.checando
-      ? 'Verificando Tailscale…'
-      : ok
-        ? 'Tailscale conectado (padrão)'
-        : 'Tailscale offline — usando servidor Gemini';
-    const opcoesModelo = motorEscolha === 'claude'
-      ? [['rapido', 'Haiku (rápido · padrão)'], ['analitico', 'Sonnet (mais analítico)']]
-      : [['rapido', 'Helium baixo (rápido · padrão)'], ['equilibrado', 'Helium médio (equilibrado)'], ['analitico', 'Neon (mais analítico)']];
-    return `<div class="rot-motor-box">
-      <div class="rot-motor-st">
-        <span class="rot-motor-st-esq"><i class="rot-motor-dot${dotCls}" aria-hidden="true"></i><span>${stTxt}</span></span>
-        ${!ok && !ponteEstado.checando ? '<button type="button" class="btn texto peq" data-rechecar-ponte style="min-height:32px;padding:0 6px">Reconectar</button>' : ''}
-      </div>
-      ${ok ? `<div class="rot-motor-grid">
-        <select name="rotMotor" aria-label="Motor de IA">
-          <option value="agy" ${motorEscolha === 'agy' ? 'selected' : ''}>Antigravity (Tailscale)</option>
-          <option value="claude" ${motorEscolha === 'claude' ? 'selected' : ''}>Claude Code (Tailscale)</option>
-          <option value="gemini" ${motorEscolha === 'gemini' ? 'selected' : ''}>Gemini (servidor)</option>
-        </select>
-        ${motorEscolha !== 'gemini' ? `<select name="rotModelo" aria-label="Modelo">
-          ${opcoesModelo.map(([v, r]) => `<option value="${v}" ${modeloEscolha === v || (motorEscolha === 'claude' && modeloEscolha === 'equilibrado' && v === 'analitico') ? 'selected' : ''}>${r}</option>`).join('')}
-        </select>` : ''}
-      </div>` : ''}
-    </div>`;
-  };
+  const htmlSeletorMotor = () => renderChipsMotorHtml({
+    estadoMotores,
+    motorSelecionado: rotMotor,
+    modeloPonte: modeloEscolha,
+    verificando: verificandoMotores,
+    compacto: true,
+  });
 
-  const rotuloMotorAtivo = () => {
-    if (!ponteEstado.ok || motorEscolha === 'gemini') return 'servidor Gemini';
-    if (motorEscolha === 'claude') return `Tailscale (Claude · ${modeloEscolha === 'rapido' ? 'Haiku' : 'Sonnet'})`;
-    const m = modeloEscolha === 'analitico' ? 'Neon' : modeloEscolha === 'equilibrado' ? 'Helium médio' : 'Helium rápido';
-    return `Tailscale (Antigravity · ${m})`;
-  };
+  const rotuloMotorAtivo = () => rotuloMotor(rotMotor, modeloEscolha);
 
   const persistirAgora = async () => {
     clearTimeout(timerSave);
@@ -736,7 +711,7 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
       <p class="mudo" style="text-align:center;margin:6px 0 8px">Analisando ${nFotos()} ${nFotos() === 1 ? 'foto' : 'fotos'} via <b>${esc(rotuloMotorAtivo())}</b>…</p>
       <div class="grade2">
         <button type="button" class="btn peq suave" data-cancelar-analise>Cancelar</button>
-        ${ponteEstado.ok && motorEscolha !== 'gemini' ? '<button type="button" class="btn peq" data-usar-gemini-agora>Usar Gemini</button>' : '<button type="button" class="btn peq" data-rotulo-externo-carreg>App Gemini/Claude</button>'}
+        ${ehMotorPonte(rotMotor) ? '<button type="button" class="btn peq" data-usar-gemini-agora>Usar Gemini</button>' : '<button type="button" class="btn peq" data-rotulo-externo-carreg>App Gemini/Claude</button>'}
       </div>
     </div>`;
 
@@ -863,26 +838,38 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
     const entradasSlots = SLOTS_ROTULO.filter((s) => rascunho.fotos[s.id]);
     if (!entradasSlots.length) return;
     const minha = ++analiseSeq;
-    let usarPonte = !forcarGemini && ponteEstado.ok && motorEscolha !== 'gemini';
-    if (!forcarGemini && !ponteEstado.ok && ponteEstado.checando && motorEscolha !== 'gemini' && lerPonte().url) {
-      const hp = await verificarPonteRapido();
+    if (!forcarGemini && verificandoMotores) {
+      await checarMotores(false);
       if (minha !== analiseSeq || !p.isConnected) return;
-      ponteEstado = { ok: !!hp.ok, checando: false, motores: hp.motores || [] };
-      usarPonte = ponteEstado.ok;
+    }
+    if (forcarGemini) {
+      rotMotor = 'gemini-worker';
+      usuarioTrocouMotor = true;
+    }
+    if (rotMotor === 'gemini-app') {
+      erroCaptura = '';
+      modoExterno = true;
+      desenhar();
+      return;
     }
     analisando = true;
     erroCaptura = '';
-    if (forcarGemini) motorEscolha = 'gemini';
     desenhar();
     try {
       const entradas = await Promise.all(entradasSlots.map(async (s) => ({ tipo: s.id, blob: await dataUrlParaBlob(rascunho.fotos[s.id]) })));
       const res = await lerRotulo(entradas, {
         dica: rascunho.dica,
-        motorForcado: usarPonte ? 'ponte' : 'gemini',
-        ponteMotor: usarPonte ? motorEscolha : null,
-        ponteModelo: usarPonte ? modeloEscolha : null,
+        motorEscolhido: rotMotor,
+        modeloPonte: modeloEscolha,
+        disponibilidade: estadoMotores,
       });
       if (minha !== analiseSeq || !p.isConnected) return;
+      if (res?.manual) {
+        if (res.avisoFallback) aviso(res.avisoFallback, { ms: 6000 });
+        modoExterno = true;
+        return;
+      }
+      if (res?.fallback && res?.avisoFallback) aviso(res.avisoFallback, { ms: 6000 });
       rascunho.resultado = res;
       rascunho.campos = extrairCamposResultado(res, rascunho.codigo);
       rascunho.etapa = 'revisao';
@@ -935,17 +922,6 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
       const arq = inp.files?.[0];
       inp.value = '';
       processarArquivoSlot(inp.dataset.arqSlot, arq);
-      return;
-    }
-    if (e.target.name === 'rotMotor') {
-      motorEscolha = e.target.value;
-      if (motorEscolha === 'agy' || motorEscolha === 'claude') salvarPonte({ motor: motorEscolha });
-      desenhar();
-      return;
-    }
-    if (e.target.name === 'rotModelo') {
-      modeloEscolha = e.target.value;
-      salvarPonte({ modelo: modeloEscolha });
       return;
     }
     if (e.target.closest('#form-rotulo-rev')) {
@@ -1006,7 +982,27 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
       return;
     }
     if (e.target.closest('[data-analisar]')) return analisar();
-    if (e.target.closest('[data-rechecar-ponte]')) { checarPonte(true); return desenhar(); }
+    const chipMotor = e.target.closest('[data-ia-motor]');
+    if (chipMotor) {
+      rotMotor = chipMotor.dataset.iaMotor;
+      usuarioTrocouMotor = true;
+      if (ehMotorPonte(rotMotor)) {
+        modeloEscolha = normalizarModeloParaMotor(rotMotor, modeloEscolha);
+        salvarEscolhaMotor(rotMotor, modeloEscolha);
+      }
+      vibrar(6);
+      desenhar();
+      return;
+    }
+    const chipMod = e.target.closest('[data-ia-modelo]');
+    if (chipMod) {
+      modeloEscolha = normalizarModeloParaMotor(rotMotor, chipMod.dataset.iaModelo);
+      salvarEscolhaMotor(rotMotor, modeloEscolha);
+      vibrar(6);
+      desenhar();
+      return;
+    }
+    if (e.target.closest('[data-ia-rechecar]')) { checarMotores(true); return desenhar(); }
     if (e.target.closest('[data-cancelar-analise]')) { analiseSeq++; analisando = false; desenhar(); return; }
     if (e.target.closest('[data-usar-gemini-agora]')) return analisar({ forcarGemini: true });
     if (e.target.closest('[data-rotulo-externo-carreg]')) { analiseSeq++; analisando = false; erroCaptura = ''; modoExterno = true; desenhar(); return; }
