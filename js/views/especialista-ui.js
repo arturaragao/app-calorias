@@ -169,7 +169,7 @@ export async function renderEspecialista(container, { papel = 'personal', aoInic
       </div>
 
       ${!motor ? `<div class="esp-aviso">
-        <p style="margin:0 0 8px"><b>Configure a IA em 1 minuto:</b> cadastre sua chave gratuita do Gemini ou ligue a Ponte Privada (Antigravity/Helium) em Configurações.</p>
+        <p style="margin:0 0 8px"><b>IA ainda não conectada neste aparelho:</b> entre na sua conta Google no topo do app (a IA do servidor já está ativa) ou ligue a Ponte Privada em Configurações › IA.</p>
         <a class="btn peq prim" href="#config">Ir para Configurações</a>
       </div>` : ''}
 

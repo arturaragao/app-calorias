@@ -254,22 +254,26 @@ export async function render(tela) {
       resumo: resumoIa(),
       idResumo: 'cfg-sum-ia',
       aberto: !!abertos.ia,
-      corpo: `<p class="mudo" style="margin-top:0">Foto, texto, rótulo, cardápio e coach. Usa a cota gratuita da API do Gemini com a sua chave (crie em
-        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> e <b>não ative faturamento</b>). A chave fica só neste aparelho.</p>
-      <form id="f-ia" class="campo" style="margin-bottom:4px">
-        <textarea name="chave" rows="2" placeholder="${lerChaves().length ? `${lerChaves().length} chave(s) salva(s) — cole outra(s) para trocar` : 'Cole 1 a 3 chaves (AIza…), separadas por vírgula ou quebra de linha'}" autocomplete="off" style="font-family:ui-monospace,monospace;font-size:.82rem"></textarea>
-        <div class="linha" style="margin-top:6px"><button class="btn prim">Salvar chave(s)</button>${lerChaves().length ? '<button type="button" class="btn peq suave" data-ia-remover>Remover todas</button>' : ''}</div>
-      </form>
-      <p class="mudo" style="margin:2px 0 6px;font-size:.76rem">Você pode colar até 3 chaves grátis (1 por conta Google, separadas por vírgula) — o app faz rodízio automático quando uma atinge o limite ou fica instável.</p>
-      <p class="mudo" id="ia-status" style="margin:10px 0 6px"></p>
-      <label class="campo" style="margin-top:8px"><span>Perfil do modelo Gemini</span>
+      corpo: `${lerWorkerUrl()
+        ? `<p class="mudo" style="margin-top:0">Foto, texto, rótulo, cardápio e assistentes já funcionam pelo <b>servidor compartilhado</b> (celular e computador), sem precisar cadastrar chave em cada aparelho.</p>`
+        : `<p class="mudo" style="margin-top:0">Foto, texto, rótulo, cardápio e assistentes. Usa a cota gratuita da API do Gemini com a sua chave (crie em <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> e <b>não ative faturamento</b>).</p>`}
+      <p id="ia-status" style="margin:8px 0 10px;font-weight:500"></p>
+      <label class="campo" style="margin-top:4px"><span>Perfil do modelo Gemini</span>
         <select name="ia-perfil-modelo">
           <option value="equilibrado" ${lerPerfilModelo() === 'equilibrado' ? 'selected' : ''}>Equilibrado (Gemini 2.5 Flash — melhor raciocínio)</option>
           <option value="rapido" ${lerPerfilModelo() === 'rapido' ? 'selected' : ''}>Rápido e econômico (Gemini 2.5 Flash-Lite — mais cota diária)</option>
         </select></label>
       <label class="campo"><span>Limite diário de chamadas ao Gemini (do app; padrão ${LIMITE_PADRAO})</span>
         <input type="text" inputmode="numeric" name="ia-limite" value="${limiteDiario()}" style="max-width:120px"></label>
-      <p class="mudo" style="margin:0;font-size:.76rem">O Google não informa a cota restante; este limite do app evita esbarrar nela. Se o Chrome tiver a IA embutida (Gemini Nano) pronta, ela é usada primeiro: offline e sem contar no limite.</p>
+      <p class="mudo" style="margin:0 0 8px;font-size:.76rem">O Google não informa a cota restante; este limite do app evita esbarrar nela.</p>
+      <details class="cfg-det" style="margin:6px 0" ${!lerWorkerUrl() || lerChaves().length ? 'open' : ''}>
+        <summary style="cursor:pointer;font-size:.86rem;color:var(--txt2);padding:8px 0">Chave própria neste aparelho (opcional)</summary>
+        <form id="f-ia" class="campo" style="margin:6px 0 4px">
+          <textarea name="chave" rows="2" placeholder="${lerChaves().length ? `${lerChaves().length} chave(s) salva(s) — cole outra(s) para trocar` : 'Cole 1 a 3 chaves (AIza…), separadas por vírgula ou quebra de linha'}" autocomplete="off" style="font-family:ui-monospace,monospace;font-size:.82rem"></textarea>
+          <div class="linha" style="margin-top:6px"><button class="btn prim">Salvar chave(s)</button>${lerChaves().length ? '<button type="button" class="btn peq suave" data-ia-remover>Remover todas</button>' : ''}</div>
+        </form>
+        <p class="mudo" style="margin:2px 0 6px;font-size:.76rem">Só é necessário se quiser usar chaves extras só neste aparelho (crie em <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> e não ative faturamento).</p>
+      </details>
       ${blocoRetratil({
         chave: 'ponte',
         icone: ic('globe', 'p'),
@@ -479,23 +483,23 @@ export async function render(tela) {
   ]).then(([local, cota, wk]) => {
     const el = $('#ia-status', tela);
     if (!el) return;
-    const prefixo = local ? 'IA do Chrome disponível neste aparelho (usada primeiro). ' : 'IA do Chrome não disponível neste aparelho. ';
+    const prefixo = local ? 'IA do Chrome ativa neste aparelho. ' : '';
     const cotaLimpa = cota.replace(/^IA do Chrome.*$/, '').trim();
     const nLocais = lerChaves().length;
     const pUrl = lerPonte().url;
     let detalhe;
     if (wk?.ia && lerSessaoWorker()) {
       const rotChaves = wk.iaChaves > 1 ? `${wk.iaChaves} chaves Gemini em rodízio` : '1 chave Gemini';
-      detalhe = `Servidor Cloudflare ativo (${rotChaves}).${cotaLimpa ? ' ' + cotaLimpa : ''}`;
+      detalhe = `IA pronta pelo servidor (${rotChaves}).${cotaLimpa ? ' ' + cotaLimpa : ''}`;
     } else if (wk?.ia) {
       const rotChaves = wk.iaChaves > 1 ? `${wk.iaChaves} chaves Gemini` : '1 chave Gemini';
-      detalhe = `Servidor Cloudflare ativo (${rotChaves}) — conecte sua conta no topo para usar.`;
+      detalhe = `Servidor ativo (${rotChaves}) — entre na sua conta Google no topo para usar.`;
     } else if (nLocais) {
       detalhe = `${nLocais} chave(s) local(is).${cotaLimpa ? ' ' + cotaLimpa : ''}`;
     } else if (pUrl) {
       detalhe = 'Ponte privada configurada.';
     } else {
-      detalhe = 'Sem chave do Gemini.';
+      detalhe = 'Nenhuma IA configurada.';
     }
     el.textContent = prefixo + detalhe;
   }).catch(() => {});

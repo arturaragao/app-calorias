@@ -1,6 +1,8 @@
 # PROGRESSO
 
-**Etapa atual:** v55 (**Dieta** — status real do servidor Cloudflare e contagem de chaves Gemini em Configurações › IA).
+**Etapa atual:** v56 (**Dieta** — tela de IA limpa sem avisos desnecessários de chave local ou IA do Chrome).
+
+**Dieta v56 (2026-12-21)** — Remove o aviso "IA do Chrome não disponível neste aparelho" e recolhe o campo opcional de chave local quando o servidor compartilhado está ativo; atualiza mensagens antigas de "cadastre sua chave" em Nutrição, Assistentes IA e erro interno para orientar o login Google no topo.
 
 **Dieta v55 (2026-12-21)** — Corrige `Configurações › IA`, que mostrava "Sem chave do Gemini" mesmo com o servidor Cloudflare ativo; agora consulta o servidor (`/health`), exibe quantas chaves estão em rodízio e orienta quando falta conectar a conta no topo.
 

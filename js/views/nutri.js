@@ -852,7 +852,7 @@ function folhaAdicionarVarios(destino = 'despensa') {
   const processarArqsLista = async (arqs) => {
     if (!arqs.length) return;
     if (!(await motorIA({ comImagem: true }))) {
-      st.textContent = 'Configure Gemini (grátis) ou Ponte Privada em Configurações › IA para ler fotos.';
+      st.textContent = 'Entre na sua conta Google no topo do app (ou confira Configurações › IA) para usar a IA.';
       return;
     }
     st.textContent = 'Lendo lista/cupom e limpando abreviações…';
@@ -886,7 +886,7 @@ function folhaAdicionarVarios(destino = 'despensa') {
 
 async function folhaFotoDespensa() {
   if (!(await motorIA({ comImagem: true }))) {
-    return aviso('Cadastre uma chave gratuita do Gemini ou configure a Ponte Privada em Configurações › IA.');
+    return aviso('Entre na sua conta Google no topo do app (ou confira Configurações › IA) para usar a IA.');
   }
   const seqNav = telaEl?.dataset?.navSeq || '';
   const p = abrirFolha('Foto da geladeira ou despensa', `
@@ -916,7 +916,7 @@ async function folhaFotoDespensa() {
 }
 
 async function executarChefIA() {
-  if (!(await motorIA())) return aviso('Configure Gemini (grátis) ou Ponte Privada em Configurações › IA.');
+  if (!(await motorIA())) return aviso('Entre na sua conta Google no topo do app (ou confira Configurações › IA) para usar a IA.');
   const btn = telaEl.querySelector('[data-chef-ia]');
   if (btn) { btn.disabled = true; btn.textContent = 'Pensando nas melhores opções…'; }
   try {
@@ -944,7 +944,7 @@ async function executarChefIA() {
 }
 
 async function executarComprasIA() {
-  if (!(await motorIA())) return aviso('Configure Gemini (grátis) ou Ponte Privada em Configurações › IA.');
+  if (!(await motorIA())) return aviso('Entre na sua conta Google no topo do app (ou confira Configurações › IA) para usar a IA.');
   const btn = telaEl.querySelector('[data-compras-ia]');
   if (btn) { btn.disabled = true; btn.textContent = 'Analisando despensa…'; }
   try {
@@ -972,7 +972,7 @@ async function executarComprasIA() {
 }
 
 async function executarNutriIA() {
-  if (!(await motorIA())) return aviso('Configure Gemini (grátis) ou Ponte Privada em Configurações › IA.');
+  if (!(await motorIA())) return aviso('Entre na sua conta Google no topo do app (ou confira Configurações › IA) para usar a IA.');
   const btn = telaEl.querySelector('[data-nutri-ia]');
   if (btn) { btn.disabled = true; btn.textContent = 'Analisando seu período…'; }
   try {

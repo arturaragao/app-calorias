@@ -698,7 +698,7 @@ export function parsearJsonExterno(texto = '') {
 async function chamarGemini(partes, esquema, { rapido = false } = {}) {
   const usaWorker = !!(lerWorkerUrl() && lerSessaoWorker());
   const chaves = lerChaves();
-  if (!usaWorker && !chaves.length) throw new Error('Cadastre sua chave do Gemini ou conecte o Worker Cloudflare (Configurações › IA).');
+  if (!usaWorker && !chaves.length) throw new Error('Entre na sua conta Google no topo do app para usar a IA do servidor (ou configure em Configurações › IA).');
   if (!navigator.onLine) throw new Error('Sem internet: a IA precisa de conexão.');
   if (restantesHoje() <= 0) throw new Error(`Limite diário do app atingido (${limiteDiario()} chamadas). Zera à meia-noite; dá para ajustar em Configurações › IA.`);
   const lembrado = ls(MODELO_LS);
