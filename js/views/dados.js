@@ -21,8 +21,10 @@ export async function dadosHistorico() {
   };
   const todos = (await db.getAll('diary')).map(([, d]) => d);
   const dias = todos.filter(temConsumo).map((d) => ({
-    data: d.data, tot: totalDia(d), meta: metaDoDia(estado.metas, d.data, pesoEm(d.data), { treino: ehTreino(d) }), refeicoes: d.refeicoes, tags: d.tags || [],
+    data: d.data, tot: totalDia(d), meta: metaDoDia(estado.metas, d.data, pesoEm(d.data), { treino: ehTreino(d) }), refeicoes: d.refeicoes, tags: d.tags || [], prontidao: d.prontidao || null,
   })).sort((a, b) => (a.data < b.data ? -1 : 1));
-  cache = { ts: Date.now(), pesos, pesoEm, tend: tendenciaPeso(pesos), todos, dias };
+  const retencaoDatas = todos.filter((d) => d?.prontidao?.ciclo === 'menstrual' || d?.prontidao?.ciclo === 'lutea').map((d) => d.data);
+  const plantaoDatas = todos.filter((d) => d?.prontidao?.plantao || d?.tags?.includes('plantao')).map((d) => d.data);
+  cache = { ts: Date.now(), pesos, pesoEm, tend: tendenciaPeso(pesos), todos, dias, retencaoDatas, plantaoDatas };
   return cache;
 }

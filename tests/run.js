@@ -1730,7 +1730,7 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
       throw new Error('graficoExercicioSVG sem pontos/tooltip interativos');
     }
     const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-    if (!sw.includes("const VERSAO = 'v52'")) throw new Error('sw.js não está em v52');
+    if (!sw.includes("const VERSAO = 'v53'")) throw new Error('sw.js não está em v53');
     if (/caches\.open\([^)]*midia/.test(sw) || sw.includes("resp.type === 'opaque'")) {
       throw new Error('sw.js ainda faz cache opaco pesado!');
     }
@@ -3097,6 +3097,183 @@ t('v50-a: lógica pura do arrastar (moverIndice)', async () => {
     if (!/situacoesSemana[\s\S]*?diaTeveTreino\(d,\s*c,\s*workouts\)/.test(diarioSrc)) {
       throw new Error('situacoesSemana em js/views/diario.js precisa usar diaTeveTreino(d, c, workouts)');
     }
+  });
+}
+
+// ---------- v53: as 8 melhorias (recorrentes, aquecimento, saldo semanal, TDEE resiliente, equivalentes, prontidão, pulsos proteicos e modo plantão) ----------
+{
+  const D53 = await import('../js/diary.js');
+  const P53 = await import('../js/progress.js');
+  const CK53 = await import('../js/checkin.js');
+  const TR53 = await import('../js/treino.js');
+  const TH53 = await import('../js/treino-hoje.js');
+  const NP53 = await import('../js/nutri-plus.js');
+  const CM53 = await import('../js/coach-memoria.js');
+  const BK53 = await import('../js/backup.js');
+
+  t('v53: itens recorrentes (criação, filtro por dia da semana, jaLancado e sync)', () => {
+    const baseItem = { id: 'it1', nome: 'Creatina', foodId: 'f-crea', g: 5, n: { kcal: 0, prot: 0, carb: 0, gord: 0, fibra: 0, sodio_mg: 0 }, rapido: true };
+    const rec = D53.criarRecorrenteDeItem(baseItem, { refId: 'cafe', diasSemana: [0, 2, 4] });
+    // 2026-12-21 = segunda (diaSemana === 0); 2026-12-22 = terça (diaSemana === 1)
+    const seg = D53.recorrentesDoDia([rec], '2026-12-21', D53.diaVazio('2026-12-21'));
+    eq(seg.length, 1);
+    eq(seg[0].jaLancado, false);
+    const ter = D53.recorrentesDoDia([rec], '2026-12-22', D53.diaVazio('2026-12-22'));
+    eq(ter.length, 0);
+    const dia = D53.adicionarItem(D53.diaVazio('2026-12-21'), 'cafe', 'Café da manhã', D53.criarItemDeRecorrente(rec));
+    const segApos = D53.recorrentesDoDia([rec], '2026-12-21', dia);
+    eq(segApos[0].jaLancado, true);
+
+    // mesclarBackup preserva recorrentes de ambos aparelhos, respeita tombstone e prontidao mais recente
+    const loc = { schemaVersion: 4, exportadoEm: '2026-12-20T10:00:00Z', stores: { kv: [['config', { recorrentes: [{ ...rec, id: 'r1', ts: 10 }, { ...rec, id: 'r3', ts: 10 }], _recorrentesApagados: { r3: 25 } }]], diary: [['2026-12-20', { data: '2026-12-20', nomes: {}, refeicoes: {}, prontidao: { sono: 'ruim', plantao: true, dor: 'ombro', ts: 20 } }]] } };
+    const rem = { schemaVersion: 4, exportadoEm: '2026-12-20T11:00:00Z', stores: { kv: [['config', { recorrentes: [{ ...rec, id: 'r2', ts: 15 }, { ...rec, id: 'r3', ts: 12 }] }]], diary: [['2026-12-20', { data: '2026-12-20', nomes: {}, refeicoes: {}, prontidao: { sono: 'bom', plantao: false, dor: '', ts: 5 } }]] } };
+    const m = BK53.mesclarBackup(loc, rem);
+    const cfgM = new Map(m.stores.kv).get('config');
+    eq(cfgM.recorrentes.length, 2);
+    if (cfgM.recorrentes.some((x) => x.id === 'r3')) throw new Error('recorrente excluído ressuscitou no merge');
+    const dM = new Map(m.stores.diary).get('2026-12-20');
+    eq(dM.prontidao.sono, 'ruim');
+    eq(dM.prontidao.plantao, true);
+  });
+
+  t('v53: gerador de séries de aquecimento (barra, halteres e peso corporal)', () => {
+    const barra = TR53.gerarSeriesAquecimento(100, { equipamentos: ['barra_olimpica'], barraKg: 20, anilhas: [25, 20, 15, 10, 5, 3, 2, 1] });
+    eq(barra.length, 3);
+    if (!barra.every((s) => s.tipo === 'aquec' && s.kg < 100 && Array.isArray(s.anilhasPorLado))) throw new Error('barra inválida');
+    if (!(barra[0].kg < barra[1].kg && barra[1].kg < barra[2].kg)) throw new Error('rampas devem subir');
+    const halt = TR53.gerarSeriesAquecimento(24, { equipamentos: ['halteres'], maxHalterKg: 24, passoHalterKg: 2 });
+    if (!halt.length || !halt.every((s) => s.kg < 24 && s.kg % 2 === 0)) throw new Error('halter inválido: ' + JSON.stringify(halt));
+    const corp = TR53.gerarSeriesAquecimento(80, { equipamentos: ['peso_corporal'] });
+    eq(corp.length, 0);
+  });
+
+  t('v53: saldo semanal (banco da semana)', () => {
+    const diarios = [
+      { data: '2026-12-14', tot: { kcal: 1800, prot: 150 } },
+      { data: '2026-12-15', tot: { kcal: 2100, prot: 170 } },
+    ];
+    const s = P53.saldoSemanal(diarios, () => ({ kcal: 2000, prot: 160 }), '2026-12-16', { hoje: '2026-12-16' });
+    eq(s.diasRegistrados, 2);
+    eq(s.kcalSaldo, 100);
+    eq(s.protSaldo, 0);
+    eq(s.diasRestantes, 4);
+    eq(s.ajusteDiarioRestante, 25);
+  });
+
+  t('v53: TDEE resiliente a lacunas e oscilação hídrica + check-in seguro', () => {
+    const hoje = '2026-12-20';
+    const tend = Array.from({ length: 28 }, (_, i) => ({ data: somarDias(hoje, -(27 - i)), y: 80 - i * 0.02 }));
+    // Lacuna de 5 dias (há 6..2 dias atrás) com apenas 1 dia retomado (hoje)
+    const diasGap = tend
+      .filter((_, i) => i < 22 || i === 27)
+      .map((p) => ({ data: p.data, tot: { kcal: 2000, prot: 150 } }));
+    const gGap = P53.tdeeAdaptativo(diasGap, tend, hoje);
+    eq(gGap.pausado, true);
+    if (gGap.diasParaRetomar < 1) throw new Error('deveria indicar diasParaRetomar');
+    const metasTeste = { modo: 'iguais', base: novoConjunto(2200), semana: Array.from({ length: 7 }, () => novoConjunto(2200)), historico: [] };
+    const ckGap = CK53.calcularCheckin({
+      dias: diasGap, tend, hoje,
+      perfil: { objetivo: 'perder', ritmo: 0.5 },
+      metas: metasTeste,
+      mc: { ajuste: -550, piso: 1500, tdee: 2500 },
+    });
+    eq(ckGap.pausado, true);
+    eq(ckGap.diferenca, 0);
+    if (!CK53.textoCheckin(ckGap)[0].toLowerCase().includes('pausado')) throw new Error('texto check-in pausado inválido');
+
+    // Oscilação hídrica por ciclo menstrual nos últimos 5 dias
+    const diasCiclo = tend.map((p, i) => ({
+      data: p.data,
+      tot: { kcal: 2000, prot: 150 },
+      prontidao: i === 26 ? { ciclo: 'menstrual' } : null,
+    }));
+    const gCiclo = P53.tdeeAdaptativo(diasCiclo, tend, hoje);
+    eq(gCiclo.oscilacaoHidrica, true);
+    eq(gCiclo.motivoOscilacao, 'ciclo');
+    const ckCiclo = CK53.calcularCheckin({
+      dias: diasCiclo, tend, hoje,
+      perfil: { objetivo: 'perder', ritmo: 0.5 },
+      metas: metasTeste,
+      mc: { ajuste: -550, piso: 1500, tdee: 2500 },
+    });
+    eq(ckCiclo.oscilacaoHidrica, true);
+    eq(ckCiclo.diferenca, 0);
+    eq(gCiclo.confianca, 'baixa');
+
+    // Retomada após 3 dias fechados completos mesmo com hoje ainda aberto -> não pausa
+    const diasRetomados = tend
+      .filter((_, i) => i < 20 || (i >= 24 && i <= 26))
+      .map((p) => ({ data: p.data, tot: { kcal: 2000, prot: 150 } }));
+    const gRet = P53.tdeeAdaptativo(diasRetomados, tend, hoje);
+    eq(gRet.pausado, false);
+
+    // Plantão em dia sem comida passado via opts.plantaoDatas -> detecta oscilacaoHidrica e rebaixa confiança
+    const diasSemTag = tend.map((p) => ({ data: p.data, tot: { kcal: 2000, prot: 150 } }));
+    const gOpt = P53.tdeeAdaptativo(diasSemTag, tend, hoje, 28, { plantaoDatas: [somarDias(hoje, -1)] });
+    eq(gOpt.oscilacaoHidrica, true);
+    eq(gOpt.motivoOscilacao, 'plantao');
+    eq(gOpt.confianca, 'baixa');
+  });
+
+  t('v53: troca rápida por equivalente compatível com equipamentos de casa', () => {
+    const equivs = TR53.equivalentesExercicio('supino-reto-barra', ['halteres', 'banco_inclinavel'], undefined, { maxHalterKg: 24, qtdHalteres: 2, limite: 5 });
+    if (!equivs.length) throw new Error('deveria encontrar equivalente para supino com halteres');
+    if (equivs.some((x) => x.exercicio.id === 'supino-reto-barra')) throw new Error('não pode sugerir o próprio exercício');
+    if (!equivs.every((x) => x.exercicio.equipamentos.every((eqId) => ['halteres', 'banco_inclinavel', 'peso_corporal'].includes(eqId)))) {
+      throw new Error('sugeriu equipamento indisponível');
+    }
+  });
+
+  t('v53: prontidão no Treino de hoje e dossiê integrado', () => {
+    const res = TH53.calcularTreinoHoje({
+      rotinas: [{ id: 'r1', nome: 'Superior', exercicios: [] }],
+      sessoes: [],
+      estadoFadiga: {},
+      prontidaoRecente: [{ data: '2026-12-20', sono: 'ruim', plantao: true, dor: 'ombro' }],
+      hoje: '2026-12-20',
+    });
+    if (!res.problemas.some((p) => p.tipo === 'prontidao')) throw new Error('faltou chip de prontidão');
+    if (!/plantão|sono/i.test(res.recomendacao)) throw new Error('recomendação deveria citar plantão/sono: ' + res.recomendacao);
+    const dossie = CM53.montarDossieIntegrado({
+      dias: [{ data: '2026-12-20', refeicoes: {}, tags: ['plantao'], prontidao: { sono: 'ruim', plantao: true, dor: 'ombro', ciclo: 'lutea' } }],
+      agoraMs: Date.parse('2026-12-20T15:00:00Z'),
+    });
+    eq(dossie.prontidao7d.diasPlantao, 1);
+    eq(dossie.prontidao7d.noitesSonoRuim, 1);
+    eq(dossie.prontidao7d.cicloAtual, 'lutea');
+  });
+
+  t('v53: pulsos proteicos (limiar de leucina) e modo Dia de Plantão no Chef', () => {
+    const dia = {
+      data: '2026-12-20',
+      tags: ['plantao'],
+      prontidao: { plantao: true },
+      refeicoes: {
+        cafe: [{ id: '1', n: { prot: 30 } }],
+        almoco: [{ id: '2', n: { prot: 40 } }],
+        lanche: [{ id: '3', n: { prot: 15 } }],
+        jantar: [{ id: '4', n: { prot: 32 }, planejado: true }],
+      },
+    };
+    const p = D53.calcularPulsosProteicos(dia, D53.REFEICOES_PADRAO, { pesoKg: 80, metaProt: 160 });
+    eq(p.limiarG, 28);
+    eq(p.atingidos, 2); // jantar é planejado, lanche < 28g
+    const prox = D53.proximaRefeicao(dia, D53.REFEICOES_PADRAO, { hora: 22, modoPlantao: true });
+    eq(prox.id, 'jantar'); // ignora horário fixo e pega próxima vazia
+
+    const foods = [
+      { id: 'f1', nome: 'Carne bovina cozida', kcal: 210, prot: 30, carb: 0, gord: 9 },
+      { id: 'f2', nome: 'Whey protein concentrado', kcal: 400, prot: 80, carb: 10, gord: 5 },
+      { id: 'f3', nome: 'Arroz branco cozido', kcal: 130, prot: 2, carb: 28, gord: 0.2 },
+    ];
+    const desp = [
+      { nome: 'Carne bovina cozida', foodId: 'f1', status: 'tem' },
+      { nome: 'Whey protein concentrado', foodId: 'f2', status: 'tem' },
+      { nome: 'Arroz branco cozido', foodId: 'f3', status: 'tem' },
+    ];
+    const sugs = NP53.sugerirRefeicoesDespensa({ kcal: 400, prot: 35 }, desp, foods, { n: 2, modoPlantao: true });
+    eq(sugs[0].itens[0].food.id, 'f2'); // whey portátil vem antes em dia de plantão
+    eq(sugs[0].portatil, true);
   });
 }
 

@@ -15,10 +15,14 @@ const sKg = (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${fmtNum(Math.round(Math.
 
 /** Check-in desta semana (calculado agora), ou null sem dados suficientes. */
 export async function checkinAtual() {
-  const { dias, tend } = await dadosHistorico();
+  const { dias, tend, retencaoDatas, plantaoDatas } = await dadosHistorico();
   const p = estado.perfil;
   if (!p) return null;
-  return calcularCheckin({ dias, tend, hoje: chaveData(), perfil: p, metas: estado.metas, mc: metaCalorica({ ...p, idade: idadePerfil(p) }) });
+  return calcularCheckin({
+    dias, tend, hoje: chaveData(), perfil: p, metas: estado.metas,
+    mc: metaCalorica({ ...p, idade: idadePerfil(p) }),
+    tdeeOpts: { retencaoDatas, plantaoDatas },
+  });
 }
 
 /** Cartão discreto no Diário quando o check-in semanal está disponível (dia configurável, padrão segunda). */
@@ -30,12 +34,20 @@ export async function cartaoCheckin(el, aoMudar) {
   const diaConfig = estado.config.checkinDia ?? 0;
   if (!checkinDisponivel({ checkin: c, feitos, hoje, diaConfig })) { el.hidden = true; return; }
   el.hidden = false;
-  const alinhada = Math.abs(c.diferenca) < 50;
+  const segurado = !!(c.pausado || c.oscilacaoHidrica);
+  const alinhada = !segurado && Math.abs(c.diferenca) < 50;
+  const subResumo = c.pausado
+    ? `Ajuste pausado (${c.diasParaRetomar || 1} dia(s) p/ retomar)`
+    : c.oscilacaoHidrica
+      ? `Oscilação hídrica esperada · manter ${fmtKcal(c.metaAtual)} kcal`
+      : alinhada
+        ? `Meta alinhada (${fmtKcal(c.metaAtual)} kcal)`
+        : `Sugestão: ${fmtKcal(c.metaSugerida)} kcal (${c.diferenca > 0 ? '+' : '−'}${fmtKcal(Math.abs(c.diferenca))})`;
   el.innerHTML = `<div class="ck-discreto">
       <span class="ck-discreto-ico" aria-hidden="true">${ic('calendar-check')}</span>
       <div class="ck-discreto-txt">
         <b>Check-in semanal disponível</b>
-        <span class="mudo num">${alinhada ? `Meta alinhada (${fmtKcal(c.metaAtual)} kcal)` : `Sugestão: ${fmtKcal(c.metaSugerida)} kcal (${c.diferenca > 0 ? '+' : '−'}${fmtKcal(Math.abs(c.diferenca))})`}</span>
+        <span class="mudo num">${subResumo}</span>
       </div>
       <button type="button" class="btn peq prim" data-ck-abrir>Iniciar</button>
     </div>`;
@@ -47,7 +59,8 @@ export async function cartaoCheckin(el, aoMudar) {
 /** Ritual semanal em 2 passos numa folha limpa. */
 export function abrirRitualCheckin(c, aoMudar) {
   let passo = 1;
-  const alinhada = Math.abs(c.diferenca) < 50;
+  const segurado = !!(c.pausado || c.oscilacaoHidrica);
+  const alinhada = segurado || Math.abs(c.diferenca) < 50;
   const p = abrirFolha('Check-in semanal', '<div id="ck-ritual"></div>');
   const box = p.querySelector('#ck-ritual');
 
@@ -102,9 +115,13 @@ export function abrirRitualCheckin(c, aoMudar) {
           <small class="mudo">${alinhada ? 'manter' : `${c.diferenca > 0 ? '+' : '−'}${fmtKcal(Math.abs(c.diferenca))} kcal`}</small>
         </div>
       </div>
-      <p class="mudo" style="margin:8px 0 12px">${alinhada
-        ? 'Sua meta atual já está bem alinhada ao seu gasto estimado.'
-        : `Para manter seu ritmo planejado, a meta passa para ${fmtKcal(c.metaSugerida)} kcal a partir de hoje.${c.piso ? ' Limitada ao piso de segurança.' : ''}`}</p>
+      <p class="mudo" style="margin:8px 0 12px">${c.pausado
+        ? `Ajuste pausado por lacuna de registros recentes — retoma automaticamente após mais ${c.diasParaRetomar || 1} dia(s) válido(s). Mantenha ${fmtKcal(c.metaAtual)} kcal por enquanto.`
+        : c.oscilacaoHidrica
+          ? `Oscilação hídrica esperada (${c.motivoOscilacao === 'ciclo' ? 'fase do ciclo' : c.motivoOscilacao === 'plantao' ? 'pós-plantão' : 'pós-plantão e fase do ciclo'}) — mantenha ${fmtKcal(c.metaAtual)} kcal esta semana.`
+          : alinhada
+            ? 'Sua meta atual já está bem alinhada ao seu gasto estimado.'
+            : `Para manter seu ritmo planejado, a meta passa para ${fmtKcal(c.metaSugerida)} kcal a partir de hoje.${c.piso ? ' Limitada ao piso de segurança.' : ''}`}</p>
       ${c.emGramas && !alinhada
         ? `<p class="nota" style="margin:0 0 10px">Seus macros estão em gramas (as kcal derivam deles): ajuste os gramas em Metas.</p>
            <div class="linha"><a class="btn suave" href="#metas" data-ck-fechar>Abrir Metas</a><button type="button" class="btn prim" data-ck-op="manter">Manter</button></div>`

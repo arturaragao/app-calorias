@@ -1,7 +1,7 @@
 // treino.js — motor puro de treino: 1RM, anilhas, progressão dupla, fadiga/recuperação por sub-região,
 // detector de musculatura negligenciada, gerador inteligente de sessão e importação de CSV do Hevy.
 
-import { SUBMUSCULOS, EXERCICIOS, compativelComEquipamentos } from './exercicios.js';
+import { SUBMUSCULOS, SUBMUSCULO_POR_ID, EXERCICIOS, buscarExercicio, compativelComEquipamentos } from './exercicios.js';
 import { chaveData } from './utils.js';
 
 const LN2 = Math.LN2;
@@ -730,4 +730,95 @@ export function corrigirDuracaoDataAlvo(workoutsEntries = [], dataAlvo = '2026-1
     }
   }
   return corrigidos;
+}
+
+// ---------- Séries de aquecimento e troca por equivalente (v53) ----------
+
+/**
+ * Gera rampas progressivas de aquecimento (baixa fadiga) arredondadas para barra/anilhas da casa,
+ * halteres (passo 2 kg e teto configurável) ou máquinas/polias (passo 2,5 kg).
+ */
+export function gerarSeriesAquecimento(cargaTrabalhoKg, {
+  equipamentos = [],
+  barraKg = 20,
+  anilhas = [25, 20, 15, 10, 5, 3, 2, 1],
+  maxHalterKg = 24,
+  passoHalterKg = 2,
+} = {}) {
+  const carga = Number(cargaTrabalhoKg);
+  const eqs = Array.isArray(equipamentos) ? equipamentos : [];
+  if (!(carga > 0)) return [];
+  if (eqs.length === 1 && eqs[0] === 'peso_corporal') return [];
+
+  const usaBarra = eqs.includes('barra_olimpica');
+  const usaHalter = !usaBarra && eqs.includes('halteres');
+
+  let rampas;
+  if (usaBarra) rampas = carga <= barraKg + 10 ? [[0.55, 8], [0.8, 4]] : [[0.4, 8], [0.6, 5], [0.8, 2]];
+  else if (usaHalter) rampas = carga <= 10 ? [[0.5, 8], [0.75, 4]] : [[0.4, 8], [0.6, 5], [0.8, 2]];
+  else rampas = [[0.4, 8], [0.6, 5], [0.8, 2]];
+
+  const mapa = new Map();
+  for (const [pct, reps] of rampas) {
+    const alvo = carga * pct;
+    let kg = alvo;
+    let anilhasPorLado = null;
+    if (usaBarra) {
+      const calc = calcularAnilhas(Math.max(barraKg, alvo), barraKg, anilhas);
+      kg = calc.totalAlcancado;
+      anilhasPorLado = calc.porLado;
+    } else if (usaHalter) {
+      const passo = Math.max(0.5, Number(passoHalterKg) || 2);
+      const teto = Number(maxHalterKg) > 0 ? Number(maxHalterKg) : Infinity;
+      kg = Math.min(teto, Math.max(passo, Math.round(alvo / passo) * passo));
+    } else {
+      kg = Math.max(5, Math.round(alvo / 2.5) * 2.5);
+    }
+    kg = Math.round(kg * 10) / 10;
+    if (kg >= carga) continue;
+    const prev = mapa.get(kg);
+    if (!prev || reps < prev.reps) {
+      const item = { kg, reps, feita: false, tipo: 'aquec' };
+      if (anilhasPorLado) item.anilhasPorLado = anilhasPorLado;
+      mapa.set(kg, item);
+    }
+  }
+  return [...mapa.values()].sort((a, b) => a.kg - b.kg);
+}
+
+/**
+ * Busca exercícios equivalentes compatíveis com o equipamento disponível,
+ * ranqueados pela sobreposição de sub-músculos (peso maior nos primários >= 0,7) e categoria.
+ */
+export function equivalentesExercicio(exercicioId, equipamentosUsuario, catalogo = EXERCICIOS, {
+  maxHalterKg = null,
+  qtdHalteres = 2,
+  limite = 6,
+  excluirIds = new Set(),
+} = {}) {
+  const alvo = buscarExercicio(exercicioId, catalogo);
+  if (!alvo) return [];
+  const excluir = excluirIds instanceof Set ? excluirIds : new Set(excluirIds || []);
+  const alvoSubs = alvo.submusculos || {};
+  const entriesAlvo = Object.entries(alvoSubs);
+  if (!entriesAlvo.length) return [];
+
+  const candidatos = [];
+  for (const c of catalogo || []) {
+    if (!c || c.id === alvo.id || excluir.has(c.id)) continue;
+    if (!compativelComEquipamentos(c, equipamentosUsuario, { maxHalterKg, qtdHalteres })) continue;
+    let score = 0;
+    const emComum = [];
+    for (const [subId, pesoAlvo] of entriesAlvo) {
+      const pesoCand = Number(c.submusculos?.[subId]) || 0;
+      if (pesoCand > 0) {
+        score += Math.min(Number(pesoAlvo) || 0, pesoCand) * ((Number(pesoAlvo) || 0) >= 0.7 ? 2.5 : 1);
+        emComum.push(SUBMUSCULO_POR_ID[subId]?.curto || subId);
+      }
+    }
+    if (c.categoria && c.categoria === alvo.categoria) score += 0.6;
+    if (score <= 0.4) continue;
+    candidatos.push({ exercicio: c, score: Math.round(score * 100) / 100, emComum });
+  }
+  return candidatos.sort((a, b) => b.score - a.score).slice(0, Math.max(1, limite));
 }

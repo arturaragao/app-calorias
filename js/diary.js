@@ -2,7 +2,7 @@
 // Dia = { data, nomes: {refId: nome}, refeicoes: {refId: [item]} }
 // item = { id, ts (lançamento), foodId, nome, fonte, g, porcao: {nome, g, qtd} | null, n: {kcal,…}, falta: [] }
 
-import { uid } from './utils.js';
+import { uid, diaSemana, normalizar } from './utils.js';
 
 export const NUTRIENTES = ['kcal', 'prot', 'carb', 'gord', 'fibra', 'sodio_mg'];
 
@@ -20,6 +20,23 @@ export const ETIQUETAS = [
   ['doente', 'Doente', 'thermometer'], ['viagem', 'Viagem', 'plane'], ['sono', 'Dormiu mal', 'bed'], ['plantao', 'Plantão', 'hospital'],
 ];
 export const ehTreino = (dia) => !!dia?.tags?.includes('treino');
+export const ehPlantao = (dia) => !!(dia?.prontidao?.plantao || dia?.tags?.includes('plantao'));
+export const DORES_ARTICULARES = [
+  ['', 'Nenhuma'], ['ombro', 'Ombro'], ['cotovelo', 'Cotovelo'],
+  ['joelho', 'Joelho'], ['lombar', 'Lombar'], ['punho', 'Punho'], ['outra', 'Outra'],
+];
+export const FASES_CICLO = [
+  ['', 'Não marcar'], ['menstrual', 'Menstrual'], ['folicular', 'Folicular'], ['lutea', 'Lútea'],
+];
+export function normalizarProntidao(p = {}) {
+  return {
+    sono: ['bom', 'medio', 'ruim'].includes(p?.sono) ? p.sono : null,
+    plantao: !!p?.plantao,
+    dor: String(p?.dor || ''),
+    ciclo: ['menstrual', 'folicular', 'lutea'].includes(p?.ciclo) ? p.ciclo : null,
+    ts: Number(p?.ts) || Date.now(),
+  };
+}
 export const diaTeveTreino = (dia, data, workouts = []) => ehTreino(dia)
   || (Array.isArray(workouts) && workouts.some((x) => {
     const w = Array.isArray(x) ? x[1] : x;
@@ -232,13 +249,21 @@ export function distribuicaoRefeicoes(refs, personal = {}) {
  * Escolhe a próxima refeição pelo horário atual (`hora`, 0–23):
  * se a refeição do horário ainda está vazia, ela mesma; senão a próxima refeição vazia com fração > 0.
  */
-export function proximaRefeicao(dia, refs = REFEICOES_PADRAO, { hora = new Date().getHours(), dist = null } = {}) {
+export function proximaRefeicao(dia, refs = REFEICOES_PADRAO, { hora = new Date().getHours(), dist = null, modoPlantao = false } = {}) {
   if (!refs.length) return null;
-  const idHora = hora < 10 ? 'cafe' : hora < 15 ? 'almoco' : hora < 18 ? 'lanche' : hora < 22 ? 'jantar' : 'ceia';
+  const plantao = modoPlantao || ehPlantao(dia);
   const ordem = refs.map((r) => r.id);
-  const ini = Math.max(0, ordem.indexOf(refs.find((r) => r.id === idHora)?.id));
   const temItens = (id) => (dia?.refeicoes?.[id] || []).some((i) => !i.planejado);
   const ativa = (id) => !dist || (dist[id] ?? 0) > 0;
+  if (plantao) {
+    const escolhida = ordem.find((id) => !temItens(id) && ativa(id))
+      || ordem.find((id) => !temItens(id))
+      || ordem.findLast?.((id) => ativa(id))
+      || ordem.at(-1);
+    return refs.find((r) => r.id === escolhida) || refs[0];
+  }
+  const idHora = hora < 10 ? 'cafe' : hora < 15 ? 'almoco' : hora < 18 ? 'lanche' : hora < 22 ? 'jantar' : 'ceia';
+  const ini = Math.max(0, ordem.indexOf(refs.find((r) => r.id === idHora)?.id));
   const candidatos = ordem.slice(ini);
   const escolhida = candidatos.find((id) => !temItens(id) && ativa(id))
     || candidatos.find((id) => !temItens(id))
@@ -404,4 +429,75 @@ export function mensagemAlertaSodio(alerta) {
   const fmt = (v) => Math.round(v).toLocaleString('pt-BR');
   const base = `Sódio passou de ${fmt(alerta.limite)} mg (${fmt(alerta.total)} mg)`;
   return alerta.responsavel ? `${base} — ${alerta.responsavel}` : base;
+}
+
+// ---------- Pulsos proteicos (limiar de leucina) ----------
+/** Conta quantas refeições do dia atingiram o limiar de proteína (~0,35 g/kg, entre 25 e 40 g) para síntese proteica. */
+export function calcularPulsosProteicos(dia, refs = REFEICOES_PADRAO, { pesoKg = 0, metaProt = 0 } = {}) {
+  const limiarG = pesoKg > 0 ? Math.min(40, Math.max(25, Math.round(pesoKg * 0.35))) : 25;
+  const metaPulsos = metaProt > 0 ? Math.min(5, Math.max(3, Math.round(metaProt / limiarG))) : 4;
+  const detalhes = (refs || []).map((r) => {
+    const prot = (dia?.refeicoes?.[r.id] || [])
+      .filter((it) => it && !it.planejado)
+      .reduce((s, it) => s + (Number(it.n?.prot) || 0), 0);
+    return { refId: r.id, nome: r.nome, prot: Math.round(prot * 10) / 10, atingiu: prot >= limiarG };
+  });
+  const atingidos = detalhes.filter((d) => d.atingiu).length;
+  return { atingidos, metaPulsos, limiarG, detalhes };
+}
+
+// ---------- Itens recorrentes (1 toque por dia da semana) ----------
+export function criarRecorrenteDeItem(item, { refId = 'cafe', diasSemana = [0, 1, 2, 3, 4, 5, 6] } = {}) {
+  const dias = [...new Set((Array.isArray(diasSemana) ? diasSemana : []).map(Number).filter((d) => d >= 0 && d <= 6))].sort((a, b) => a - b);
+  return {
+    id: 'rec-' + uid(),
+    nome: String(item?.nome || '').trim(),
+    foodId: item?.foodId || null,
+    fonte: item?.fonte || null,
+    g: Number(item?.g) || 100,
+    porcao: item?.porcao ? structuredClone(item.porcao) : null,
+    n: structuredClone(item?.n || {}),
+    por100: item?.por100 ? structuredClone(item.por100) : null,
+    rapido: !!item?.rapido,
+    refId: refId || 'cafe',
+    diasSemana: dias.length ? dias : [0, 1, 2, 3, 4, 5, 6],
+    ativo: true,
+    ts: Date.now(),
+  };
+}
+
+export function recorrentesDoDia(recorrentes = [], data, dia = null) {
+  if (!Array.isArray(recorrentes) || !data) return [];
+  const ds = diaSemana(data);
+  const todosDoDia = Object.entries(dia?.refeicoes || {}).flatMap(([refId, itens]) =>
+    (itens || []).filter((it) => it && !it.planejado).map((it) => ({ refId, it })),
+  );
+  return recorrentes
+    .filter((r) => r && r.ativo !== false && Array.isArray(r.diasSemana) && r.diasSemana.includes(ds))
+    .map((r) => {
+      const nomeNorm = normalizar(r.nome || '');
+      const jaLancado = todosDoDia.some(({ refId, it }) => {
+        if (it.recorrenteId && it.recorrenteId === r.id) return true;
+        if (refId !== r.refId) return false;
+        if (r.foodId && it.foodId && it.foodId === r.foodId) return true;
+        return nomeNorm && normalizar(it.nome || '') === nomeNorm;
+      });
+      return { ...r, jaLancado };
+    });
+}
+
+export function criarItemDeRecorrente(rec) {
+  return {
+    id: uid(),
+    recorrenteId: rec.id,
+    ts: Date.now(),
+    foodId: rec.foodId || null,
+    fonte: rec.fonte || (rec.rapido ? 'Recorrente' : null),
+    nome: rec.nome,
+    g: Number(rec.g) || 100,
+    porcao: rec.porcao ? structuredClone(rec.porcao) : null,
+    n: structuredClone(rec.n || {}),
+    por100: rec.por100 ? structuredClone(rec.por100) : null,
+    rapido: !!rec.rapido,
+  };
 }

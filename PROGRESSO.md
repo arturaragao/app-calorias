@@ -1,6 +1,8 @@
 # PROGRESSO
 
-**Etapa atual:** v52 (**Dieta** — correção do erro `navIniciada` ao abrir abas, limpeza de arraste entre telas, faixa semanal considerando treinos e restauração do limite de 24 kg nos halteres).
+**Etapa atual:** v53 (**Dieta** — as 8 melhorias: itens recorrentes 1 toque, gerador de séries de aquecimento, saldo semanal, TDEE resiliente a faltas/ciclo/plantão, troca rápida por exercício equivalente, prontidão diária, pulsos proteicos e modo Dia de Plantão).
+
+**Dieta v53 (2026-12-20)** — Implementação completa das 8 melhorias: (1) itens recorrentes com 1 toque por dia da semana e sincronização; (2) gerador de séries de aquecimento arredondadas para barra/anilhas da casa, halteres e máquinas; (3) saldo semanal ("banco da semana") de kcal e proteína no Diário sem vermelho punitivo; (4) gasto real (TDEE) resiliente a lacunas ≥4 dias e oscilações hídricas (pós-plantão/fase do ciclo), segurando ajuste no check-in semanal; (5) troca rápida de exercício por equivalente compatível com equipamento de casa; (6) prontidão diária (sono, dor articular, plantão, ciclo) integrada ao cartão Treino de hoje e ao dossiê IA; (7) indicador de pulsos proteicos (limiar de leucina) no resumo do Diário; (8) modo Dia de Plantão com horários flexíveis e Chef priorizando opções portáteis.
 
 **Dieta v52 (2026-12-20)** — Corrige `ReferenceError: navIniciada is not defined` em `js/layout.js` (que bloqueava Diário, Adicionar, Evolução e Registros); limpa listeners de arraste ao trocar de tela em `app.js`/`corpo.js` e liga arraste na aba Adicionar; `situacoesSemana` no Diário agora considera `workouts` registrados; salvar modalidade em Treino restaura `maxHalterKg` (24 kg) ao voltar de Academia Completa; evita religar arraste da `.nav` a cada `hashchange`.
 

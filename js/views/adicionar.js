@@ -26,6 +26,7 @@ import { folhaSalvas } from './salvas.js';
 import { db } from '../db.js';
 import { aplicarLayout, ligarArrastarBlocos } from '../layout.js';
 import { refeicaoPeloHorario as sugerirRefeicao } from './sugestao.js';
+import { folhaGerenciarRecorrentes } from './recorrentes-ui.js';
 
 const LOTE = 30;
 const MODOS_TOPO = [
@@ -407,6 +408,7 @@ export async function render(tela) {
           <button type="button" class="btn peq suave" data-novo-alim>+ Novo alimento</button>
           <a class="btn peq suave" href="#receita">+ Nova receita</a>
           <button type="button" class="btn peq suave" data-salvas>${ic('star')} Refeições salvas</button>
+          <button type="button" class="btn peq suave" data-recorrentes>${ic('rotate-ccw', 'p')} Recorrentes</button>
           ${sub === 'meus' && cat.meus.length ? `<button type="button" class="btn peq suave" data-completar-micros>${ic('layers', 'p')} Completar micronutrientes${semEq ? ` (${semEq})` : ''}</button>` : ''}
         </div>
         <div class="seg" style="margin-bottom:8px">
@@ -529,6 +531,7 @@ export async function render(tela) {
     if (e.target.closest('[data-texto-ia]')) return folhaFrase({ refId: estado.refeicaoAlvo, aoLancar: () => { location.hash = '#diario'; } });
     if (e.target.closest('[data-frase]')) return folhaFrase({ texto: q.value, refId: estado.refeicaoAlvo, aoLancar: () => { location.hash = '#diario'; } });
     if (e.target.closest('[data-salvas]')) return folhaSalvas({ refId: estado.refeicaoAlvo, aoLancar: () => { location.hash = '#diario'; } });
+    if (e.target.closest('[data-recorrentes]')) return folhaGerenciarRecorrentes();
     if (e.target.closest('[data-rotulo]')) return folhaRotulo({ aoSalvar: async (f) => { await recarregar(); abrir(f); } });
     if (e.target.closest('[data-continuar-rotulo]')) return folhaRotulo({ continuar: true, aoSalvar: async (f) => { if (rascBox) rascBox.innerHTML = ''; await recarregar(); abrir(f); } });
     if (e.target.closest('[data-novo-alim]')) return folhaAlimento(null, { aoSalvar: recarregar });

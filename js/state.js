@@ -71,12 +71,13 @@ export async function lerDia(chave) {
 }
 
 const temItens = (d) => Object.values(d?.refeicoes || {}).some((l) => l.length);
+const temProntidao = (d) => !!(d?.prontidao && (d.prontidao.sono || d.prontidao.plantao || d.prontidao.dor || d.prontidao.ciclo));
 let diasAtivos = null;   // Set de datas com algum item (cache em memória, atualizado a cada gravação)
 
 /** Dia sem itens é apagado do banco (mantém o banco enxuto e a contagem de dias correta). */
 export async function gravarDia(dia) {
   if (temConsumo(dia)) diasAtivos?.add(dia.data); else diasAtivos?.delete(dia.data);
-  if (temItens(dia) || dia.tags?.length || dia.nota) await db.put('diary', dia.data, dia);
+  if (temItens(dia) || dia.tags?.length || dia.nota || temProntidao(dia)) await db.put('diary', dia.data, dia);
   else await db.del('diary', dia.data);
 }
 

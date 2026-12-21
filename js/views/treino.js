@@ -5,7 +5,7 @@ import { estado, salvarConfig, lerDia, gravarDia, pesoAtual } from '../state.js'
 import { htmlFaixaProjeto, folhaProjeto } from './projeto-ui.js';
 import { ic } from '../icones.js';
 import { topo, esc, $, aviso, abrirFolha, fecharFolha, vibrar, confirmar } from '../ui.js';
-import { chaveData, fmtData, fmtNum, lerNumero } from '../utils.js';
+import { chaveData, somarDias, fmtData, fmtNum, lerNumero } from '../utils.js';
 import {
   EQUIPAMENTOS, EQUIPAMENTOS_PADRAO, MODALIDADES_TREINO, MODELOS_ROTINA_MODALIDADE,
   METAS_VOLUME_PRESETS, ROTINAS_PADRAO_INFERIOR,
@@ -17,7 +17,7 @@ import {
   sugerirProximaCarga, calcularFadigaSubmusculos, detectarNegligenciados,
   gerarSugestaoTreino, resumoSessao, importarHevyCSV, extrairRotinasDoHistorico,
   decodificarCsvBytes, limparTextoCorrompido, contarSeriesPorGrupo,
-  calcularFimSugerido,
+  calcularFimSugerido, gerarSeriesAquecimento, equivalentesExercicio,
 } from '../treino.js';
 import { lerSessaoAuth } from '../auth.js';
 import { renderMapaMuscular, renderMiniMapa, renderAvatarMuscular, resumirPorGrupoMuscular, ligarFallbackMapa } from '../mapa-muscular.js';
@@ -212,10 +212,25 @@ const rotuloModalidadeAtual = () => {
 const catalogoAtual = () => montarCatalogo(cfgTreino().exerciciosCustom);
 
 let dadosAlteradoEm = null;
+let prontidaoRecenteCache = [];
 async function carregarDados(forcar = false) {
   const mark = (() => { try { return localStorage.getItem('alteradoEm') || ''; } catch { return ''; } })();
   if (!forcar && dadosAlteradoEm !== null && mark === dadosAlteradoEm && rotinasCache.length) return;
-  const [ws, rs, pAtual] = await Promise.all([db.getAll('workouts'), db.getAll('routines'), pesoAtual().catch(() => 0)]);
+  const hoje = chaveData();
+  const [ws, rs, pAtual, dHoje, dOntem] = await Promise.all([
+    db.getAll('workouts'),
+    db.getAll('routines'),
+    pesoAtual().catch(() => 0),
+    lerDia(hoje).catch(() => null),
+    lerDia(somarDias(hoje, -1)).catch(() => null),
+  ]);
+  prontidaoRecenteCache = [dHoje, dOntem].filter(Boolean).map((d) => ({
+    data: d.data,
+    sono: d.prontidao?.sono || (d.tags?.includes('sono') ? 'ruim' : null),
+    plantao: !!(d.prontidao?.plantao || d.tags?.includes('plantao')),
+    dor: d.prontidao?.dor || '',
+    ciclo: d.prontidao?.ciclo || null,
+  }));
   pesoRecente = pAtual || estado.perfil?.peso || 0;
   sessoesCache = ordenarSessoes(ws.map(([, v]) => v).filter(Boolean).map((s) => ({
     ...s,
@@ -367,6 +382,7 @@ function assinaturaHojeAtual() {
     prioridades: estado.config.projeto?.prioridades || [],
     feedbacksRP: cfgTreino().feedbacksRP || {},
     memoriaFatos: estado.config.iaMemoria?.fatos || [],
+    prontidaoRecente: prontidaoRecenteCache,
     hoje: chaveData(),
   });
 }
@@ -495,6 +511,7 @@ function agendarTreinoHoje(seqAtual) {
       prioridades: estado.config.projeto?.prioridades || [],
       feedbacksRP: cfgTreino().feedbacksRP || {},
       memoriaFatos: estado.config.iaMemoria?.fatos || [],
+      prontidaoRecente: prontidaoRecenteCache,
       hoje: chaveData(),
       agoraMs: Date.now(),
     });
@@ -1419,6 +1436,14 @@ function folhaMenuExercicio(ei) {
         <span class="tr-cel-ic">${ic('chart-line', 'p')}</span>
         <span class="tr-cel-txt"><b>Ver detalhe e evolução</b><small>Histórico, 1RM e instruções</small></span>
       </button>
+      <button type="button" class="tr-cel" data-m-aquec>
+        <span class="tr-cel-ic">${ic('zap', 'p')}</span>
+        <span class="tr-cel-txt"><b>Gerar aquecimento</b><small>Rampas 40% / 60% / 80% já arredondadas</small></span>
+      </button>
+      <button type="button" class="tr-cel" data-m-equiv>
+        <span class="tr-cel-ic">${ic('rotate-ccw', 'p')}</span>
+        <span class="tr-cel-txt"><b>Trocar por equivalente</b><small>Mesmo músculo com seus equipamentos</small></span>
+      </button>
       <button type="button" class="tr-cel" data-m-ss>
         <span class="tr-cel-ic">${ic('layers', 'p')}</span>
         <span class="tr-cel-txt"><b>Agrupar supersérie</b><small>Atual: ${esc(ex.superserie || 'Nenhuma')} (toque para alternar A/B/C)</small></span>
@@ -1441,6 +1466,30 @@ function folhaMenuExercicio(ei) {
       </button>
     </div>`);
   $('[data-m-det]', p).onclick = () => folhaDetalheExercicio(ex.id);
+  $('[data-m-aquec]', p).onclick = () => {
+    const trabalho = (ex.series || []).find((s) => s.tipo !== 'aquec' && Number(s.kg) > 0);
+    const sug = !trabalho ? sugerirProximaCarga(ex.id, sessoesCache, ex.faixaReps || def?.faixaReps || [8, 12], { equipamentos: def?.equipamentos || [], maxHalterKg: equipOptsUsuario().maxHalterKg }) : null;
+    const carga = Number(trabalho?.kg) || Number(sug?.kg) || 0;
+    const rampas = gerarSeriesAquecimento(carga, {
+      equipamentos: def?.equipamentos || [],
+      barraKg: Number(cfgTreino().barraKg) || 20,
+      anilhas: cfgTreino().anilhas || [25, 20, 15, 10, 5, 3, 2, 1],
+      maxHalterKg: equipOptsUsuario().maxHalterKg,
+    });
+    if (!rampas.length) {
+      return aviso(carga > 0 ? 'Peso corporal ou carga leve demais para gerar rampas.' : 'Informe o peso da série de trabalho primeiro.');
+    }
+    const antes = structuredClone(ex.series);
+    const restantes = (ex.series || []).filter((s) => s.tipo !== 'aquec' || s.feita);
+    ex.series = [...rampas, ...restantes];
+    gravarAtivo(sessaoAtiva);
+    fecharFolha();
+    desenharSessao();
+    aviso(`${rampas.length} série(s) de aquecimento adicionada(s)`, {
+      acao: () => { if (!sessaoAtiva || !sessaoAtiva.exercicios[ei]) return; sessaoAtiva.exercicios[ei].series = antes; gravarAtivo(sessaoAtiva); desenharSessao(); },
+    });
+  };
+  $('[data-m-equiv]', p).onclick = () => folhaTrocarEquivalente(ei);
   $('[data-m-ss]', p).onclick = () => {
     const ord = ['', 'A', 'B', 'C'];
     ex.superserie = ord[(ord.indexOf(ex.superserie || '') + 1) % ord.length];
@@ -1459,6 +1508,54 @@ function folhaMenuExercicio(ei) {
     fecharFolha();
     desenharSessao();
     aviso(`${removido.nome} removido`, { acao: () => { if (!sessaoAtiva) return; sessaoAtiva.exercicios.splice(ei, 0, removido); gravarAtivo(sessaoAtiva); desenharSessao(); } });
+  };
+}
+
+function folhaTrocarEquivalente(ei) {
+  const ex = sessaoAtiva?.exercicios?.[ei];
+  if (!ex) return;
+  const excluir = new Set(sessaoAtiva.exercicios.map((x) => x.id));
+  const opts = equipOptsUsuario();
+  const equivs = equivalentesExercicio(ex.id, equipsUsuario(), catalogoAtual(), {
+    maxHalterKg: opts.maxHalterKg,
+    qtdHalteres: opts.qtdHalteres,
+    limite: 8,
+    excluirIds: excluir,
+  });
+  const p = abrirFolha('Trocar por equivalente', equivs.length
+    ? `<p class="mudo" style="margin-top:0">Mesmo grupo muscular com os equipamentos disponíveis em casa.</p>
+       <div class="tr-grupo">${equivs.map(({ exercicio: c, emComum }, i) => {
+         const sug = sugerirProximaCarga(c.id, sessoesCache, c.faixaReps || [8, 12], { equipamentos: c.equipamentos || [], maxHalterKg: opts.maxHalterKg });
+         const cargaTxt = sug?.kg > 0 ? ` · sug. ${fmtKg(sug.kg)} kg` : '';
+         return `<button type="button" class="tr-cel" data-pick-eq="${i}">
+           <span class="tr-cel-ic">${renderAvatarMuscular(c, 38)}</span>
+           <span class="tr-cel-txt"><b>${esc(c.nome)}</b><small>${esc(emComum.slice(0, 3).join(', '))}${esc(cargaTxt)}</small></span>
+         </button>`;
+       }).join('')}</div>`
+    : `<p class="mudo" style="margin-top:0">Nenhum outro exercício equivalente encontrado para seus equipamentos atuais.</p>`);
+  p.onclick = (e) => {
+    const b = e.target.closest('[data-pick-eq]');
+    if (!b) return;
+    const chosen = equivs[Number(b.dataset.pickEq)]?.exercicio;
+    if (!chosen || !sessaoAtiva?.exercicios?.[ei]) return;
+    const anterior = structuredClone(sessaoAtiva.exercicios[ei]);
+    const qtdSeries = Math.max(1, (anterior.series || []).filter((s) => s.tipo !== 'aquec').length || 3);
+    const sug = sugerirProximaCarga(chosen.id, sessoesCache, chosen.faixaReps || [8, 12], { equipamentos: chosen.equipamentos || [], maxHalterKg: opts.maxHalterKg });
+    const kgIni = sug?.kg > 0 ? sug.kg : '';
+    const repsIni = Array.isArray(chosen.faixaReps) ? chosen.faixaReps[0] : 10;
+    sessaoAtiva.exercicios[ei] = {
+      id: chosen.id,
+      nome: chosen.nome,
+      faixaReps: chosen.faixaReps || [8, 12],
+      superserie: anterior.superserie || '',
+      series: Array.from({ length: qtdSeries }, () => ({ kg: kgIni, reps: repsIni, feita: false, tipo: 'trabalho' })),
+    };
+    gravarAtivo(sessaoAtiva);
+    fecharFolha();
+    desenharSessao();
+    aviso(`Trocado para ${chosen.nome}`, {
+      acao: () => { if (!sessaoAtiva) return; sessaoAtiva.exercicios[ei] = anterior; gravarAtivo(sessaoAtiva); desenharSessao(); },
+    });
   };
 }
 

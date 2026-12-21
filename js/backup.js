@@ -94,7 +94,13 @@ function mesclarDia(loc, rem) {
   }
   const tags = [...new Set([...(loc.tags || []), ...(rem.tags || [])])];
   const nota = (rem.nota && (!loc.nota || rem.nota.length >= loc.nota.length)) ? rem.nota : (loc.nota || '');
-  return { ...rem, ...loc, data: loc.data || rem.data, nomes, refeicoes: refs, tags, nota };
+  let prontidao = loc.prontidao || rem.prontidao || undefined;
+  if (loc.prontidao && rem.prontidao) {
+    prontidao = (Number(rem.prontidao.ts) || 0) >= (Number(loc.prontidao.ts) || 0) ? rem.prontidao : loc.prontidao;
+  }
+  const out = { ...rem, ...loc, data: loc.data || rem.data, nomes, refeicoes: refs, tags, nota };
+  if (prontidao) out.prontidao = prontidao;
+  return out;
 }
 
 export function mesclarBackup(localObj, remotoObj) {
@@ -117,6 +123,21 @@ export function mesclarBackup(localObj, remotoObj) {
       const cfgRem = mapRem.get('config') || {};
       const cfgBase = tRem >= tLoc ? cfgRem : cfgLoc;
       const cfgOutro = tRem >= tLoc ? cfgLoc : cfgRem;
+      const recApagados = {};
+      for (const src of [cfgOutro._recorrentesApagados, cfgBase._recorrentesApagados]) {
+        if (!src || typeof src !== 'object') continue;
+        for (const [id, ts] of Object.entries(src)) {
+          if (typeof ts === 'number' && !(recApagados[id] >= ts)) recApagados[id] = ts;
+        }
+      }
+      const recMap = new Map();
+      for (const r of [...(cfgOutro.recorrentes || []), ...(cfgBase.recorrentes || [])]) {
+        if (!r?.id) continue;
+        const tsR = Number(r.ts) || 0;
+        if (recApagados[r.id] && recApagados[r.id] >= tsR) continue;
+        const cur = recMap.get(r.id);
+        if (!cur || tsR >= (Number(cur.ts) || 0)) recMap.set(r.id, r);
+      }
       const cfgJunto = {
         ...cfgOutro,
         ...cfgBase,
@@ -128,6 +149,10 @@ export function mesclarBackup(localObj, remotoObj) {
           feedbacksRP: { ...(cfgOutro.treino?.feedbacksRP || {}), ...(cfgBase.treino?.feedbacksRP || {}) },
         },
       };
+      if (recMap.size || Array.isArray(cfgLoc.recorrentes) || Array.isArray(cfgRem.recorrentes)) {
+        cfgJunto.recorrentes = [...recMap.values()];
+      }
+      if (Object.keys(recApagados).length) cfgJunto._recorrentesApagados = recApagados;
       m.set('config', cfgJunto);
       stores.kv = [...m.entries()];
       continue;

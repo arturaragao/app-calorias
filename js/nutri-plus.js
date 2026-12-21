@@ -623,7 +623,10 @@ export function sugerirComprasInteligentes(itensDespensa = [], lacunasMicros = [
  * Gera até `n` sugestões rápidas usando APENAS itens marcados como "tem" na despensa
  * que existam na base (por foodId ou casamento por nome), ajustando gramas para caber no saldo do dia.
  */
-export function sugerirRefeicoesDespensa(restante = {}, itensDespensa = [], foods = [], { n = 3 } = {}) {
+const REGEX_PORTATIL_PLANTAO = /whey|iogurte|queijo|ovo|atum|sardinha|frango|sanduiche|pao|wrap|tapioca|castanha|amendoim|pasta|banana|maca|uva|barra|aveia|leite|skyr|cottage|ricota|peito de peru|biscoito|mix/i;
+const ehPortatilPlantao = (nome = '') => REGEX_PORTATIL_PLANTAO.test(limparNome(nome));
+
+export function sugerirRefeicoesDespensa(restante = {}, itensDespensa = [], foods = [], { n = 3, modoPlantao = false } = {}) {
   const rawKcal = Number(restante.kcal);
   const rawProt = Number(restante.prot);
   const kcalAlvo = Number.isFinite(rawKcal) && rawKcal > 0 ? Math.max(180, Math.min(900, rawKcal)) : (rawKcal === 0 ? 180 : 500);
@@ -644,8 +647,21 @@ export function sugerirRefeicoesDespensa(restante = {}, itensDespensa = [], food
   }
   if (!resolvidos.length) return [];
 
-  const protFontes = resolvidos.filter((r) => (r.food.prot || 0) >= 10).sort((a, b) => (b.food.prot / b.food.kcal) - (a.food.prot / a.food.kcal));
-  const carbFontes = resolvidos.filter((r) => (r.food.carb || 0) >= 12 && (r.food.prot || 0) < 15);
+  const ordenarPlantao = (lista, tieFn = () => 0) => [...lista].sort((a, b) => {
+    if (modoPlantao) {
+      const pa = ehPortatilPlantao(a.food.nome) ? 1 : 0;
+      const pb = ehPortatilPlantao(b.food.nome) ? 1 : 0;
+      if (pb !== pa) return pb - pa;
+    }
+    return tieFn(a, b);
+  });
+  const protFontes = ordenarPlantao(
+    resolvidos.filter((r) => (r.food.prot || 0) >= 10),
+    (a, b) => (b.food.prot / b.food.kcal) - (a.food.prot / a.food.kcal),
+  );
+  const carbFontes = ordenarPlantao(
+    resolvidos.filter((r) => (r.food.carb || 0) >= 12 && (r.food.prot || 0) < 15),
+  );
   const vegFontes = resolvidos.filter((r) => r.food.kcal <= 80 && (r.food.fibra || 0) >= 1);
 
   const sugestoes = [];
@@ -682,6 +698,7 @@ export function sugerirRefeicoesDespensa(restante = {}, itensDespensa = [], food
     sugestoes.push({
       titulo: itens.map((x) => x.food.nome.split(',')[0]).join(' + '),
       origem: 'offline',
+      portatil: modoPlantao && itens.some((x) => ehPortatilPlantao(x.food.nome)),
       itens,
       totais: {
         kcal: itens.reduce((s, x) => s + x.kcal, 0),

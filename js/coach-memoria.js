@@ -160,6 +160,16 @@ export function montarDossieIntegrado({
     Object.values(exUltimos).map((x) => [x.id, { valor: x.valor, unidade: x.unidade, status: x.status, data: x.data }]),
   );
 
+  const ha7 = agoraMs - 7 * 86400000;
+  const dias7 = (dias || [])
+    .map((x) => (Array.isArray(x) ? x[1] : x))
+    .filter((d) => d && d.data && Date.parse(d.data + 'T12:00:00Z') >= ha7)
+    .sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
+  const diasPlantao = dias7.filter((d) => d.prontidao?.plantao || d.tags?.includes('plantao')).length;
+  const noitesSonoRuim = dias7.filter((d) => d.prontidao?.sono === 'ruim' || d.tags?.includes('sono')).length;
+  const dores = [...new Set(dias7.map((d) => d.prontidao?.dor).filter(Boolean))];
+  const cicloAtual = [...dias7].reverse().find((d) => d.prontidao?.ciclo)?.prontidao?.ciclo || null;
+
   return {
     perfil: {
       sexo: perfil?.sexo || null,
@@ -205,6 +215,7 @@ export function montarDossieIntegrado({
       despensaEmCasa: emCasa,
     },
     exames: Object.keys(exCompacto).length ? { ultimos: exCompacto, alertas: exAlertas.map((a) => `${a.titulo}: ${a.valor} ${a.unidade} (${a.acao})`) } : null,
+    prontidao7d: { diasPlantao, noitesSonoRuim, dores, cicloAtual },
     memoriaLonga: (Array.isArray(memoriaLonga) ? memoriaLonga : []).slice(-40),
   };
 }

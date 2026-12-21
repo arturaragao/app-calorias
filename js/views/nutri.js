@@ -7,7 +7,7 @@ import { ic } from '../icones.js';
 import { topo, esc, $, aviso, abrirFolha, fecharFolha, vibrar } from '../ui.js';
 import { chaveData, somarDias, fmtKcal, fmtMacro, fmtNum, fmtData, idadeEm, normalizar, uid } from '../utils.js';
 import { carregarBase, buscar } from '../foods.js';
-import { totalDia, ehTreino, diaTeveTreino, criarItem, criarItemRapido, adicionarItem, distribuicaoRefeicoes, proximaRefeicao, alvoRefeicao } from '../diary.js';
+import { totalDia, ehTreino, ehPlantao, diaTeveTreino, criarItem, criarItemRapido, adicionarItem, distribuicaoRefeicoes, proximaRefeicao, alvoRefeicao } from '../diary.js';
 import { metaDoDia } from '../goals.js';
 import { comprimir } from '../photos.js';
 import { motorIA, escanearDespensaFoto, escanearListaOuCupomFoto, sugerirChefIA, analiseNutricionistaIA, analisarComprasIA } from '../ia.js';
@@ -38,6 +38,7 @@ let iaChefCache = null;
 let iaNutriCache = null;
 let iaComprasCache = null;
 let chefRefSel = null;
+let chefPlantaoOverride = null;
 let examesCache = [];
 let buscaDesp = '';
 
@@ -220,10 +221,10 @@ function renderDespensa() {
 
 // ---------- Sub-aba 2: Chef (PRÓXIMA refeição calibrada por distribuição + só despensa) ----------
 
-function contextoChef(dia, meta, tot) {
+function contextoChef(dia, meta, tot, modoPlantao = false) {
   const refs = estado.config.refeicoes;
   const dist = distribuicaoRefeicoes(refs, estado.config.distRef || {});
-  const auto = proximaRefeicao(dia, refs, { dist });
+  const auto = proximaRefeicao(dia, refs, { dist, modoPlantao });
   const ref = (chefRefSel && refs.find((r) => r.id === chefRefSel)) || auto || refs[0];
   const rest = {
     kcal: Math.max(0, Math.round(meta.kcal - tot.kcal)),
@@ -240,8 +241,9 @@ async function renderChef() {
   const [dia, peso, ws] = await Promise.all([lerDia(hoje), pesoAtual(), db.getAll('workouts').catch(() => [])]);
   const meta = metaDoDia(estado.metas, hoje, peso, { treino: diaTeveTreino(dia, hoje, ws) });
   const tot = totalDia(dia);
-  const { refs, ref, rest, alvo } = contextoChef(dia, meta, tot);
-  const offline = sugerirRefeicoesDespensa(alvo.cheia.kcal >= 100 ? alvo.cheia : rest, itensDespensa, baseAlim, { n: 3 });
+  const modoPlantao = chefPlantaoOverride === null ? ehPlantao(dia) : chefPlantaoOverride;
+  const { refs, ref, rest, alvo } = contextoChef(dia, meta, tot, modoPlantao);
+  const offline = sugerirRefeicoesDespensa(alvo.cheia.kcal >= 100 ? alvo.cheia : rest, itensDespensa, baseAlim, { n: 3, modoPlantao });
   const lacunas = analiseAtual?.lacunas || [];
 
   return `
@@ -250,9 +252,12 @@ async function renderChef() {
         <b class="num">${fmtKcal(alvo.cheia.kcal)} kcal</b>
         <span>alvo de ${esc(ref?.nome || 'refeição')} (${alvo.pct}% do dia)</span>
       </div>
-      <label class="campo" style="margin:0"><span>Próxima refeição</span>
-        <select id="nt-chef-ref">${refs.map((r) => `<option value="${esc(r.id)}" ${r.id === ref?.id ? 'selected' : ''}>${esc(r.nome)}</option>`).join('')}</select>
-      </label>
+      <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">
+        <label class="campo" style="margin:0;flex:1;min-width:160px"><span>Próxima refeição</span>
+          <select id="nt-chef-ref">${refs.map((r) => `<option value="${esc(r.id)}" ${r.id === ref?.id ? 'selected' : ''}>${esc(r.nome)}</option>`).join('')}</select>
+        </label>
+        <button type="button" class="chip-tog${modoPlantao ? ' plantao-on' : ''}" data-chef-plantao aria-pressed="${modoPlantao}" style="min-height:44px">${ic('hospital', 'p')} Modo Plantão (portátil)</button>
+      </div>
       <div class="nt-macros">
         <div class="nt-mac"><b>${fmtNum(Math.round(alvo.cheia.prot))} g</b><span>Proteína</span></div>
         <div class="nt-mac"><b>${fmtNum(Math.round(alvo.cheia.carb))} g</b><span>Carbo</span></div>
@@ -536,6 +541,13 @@ function ligarEventos() {
     const av = e.target.closest('[data-add-varios]');
     if (av) return folhaAdicionarVarios(av.dataset.addVarios === 'compras' ? 'compras' : 'despensa');
     if (e.target.closest('[data-foto-desp]')) return folhaFotoDespensa();
+    if (e.target.closest('[data-chef-plantao]')) {
+      const diaHoje = await lerDia(chaveData());
+      const atual = chefPlantaoOverride === null ? ehPlantao(diaHoje) : chefPlantaoOverride;
+      chefPlantaoOverride = !atual;
+      iaChefCache = null;
+      return desenhar();
+    }
     if (e.target.closest('[data-chef-ia]')) return executarChefIA();
     if (e.target.closest('[data-nutri-ia]')) return executarNutriIA();
     if (e.target.closest('[data-compras-ia]')) return executarComprasIA();
@@ -910,7 +922,8 @@ async function executarChefIA() {
     const [dia, peso, ws] = await Promise.all([lerDia(hoje), pesoAtual(), db.getAll('workouts').catch(() => [])]);
     const meta = metaDoDia(estado.metas, hoje, peso, { treino: diaTeveTreino(dia, hoje, ws) });
     const tot = totalDia(dia);
-    const { dist, ref, rest, alvo } = contextoChef(dia, meta, tot);
+    const modoPlantao = chefPlantaoOverride === null ? ehPlantao(dia) : chefPlantaoOverride;
+    const { dist, ref, rest, alvo } = contextoChef(dia, meta, tot, modoPlantao);
     const exAtencao = (analiseAtual?.alertasExames || []).map((e) => `${e.titulo}: ${e.valor} ${e.unidade} (${e.acao})`);
     iaChefCache = await sugerirChefIA({
       restante: rest,
@@ -918,7 +931,7 @@ async function executarChefIA() {
       distribuicao: dist,
       despensa: itensDespensa,
       lacunasMicros: analiseAtual?.lacunas || [],
-      refeicao: ref?.nome || 'próxima refeição',
+      refeicao: (ref?.nome || 'próxima refeição') + (modoPlantao ? ' (dia de plantão: priorize opções portáteis, rápidas e ricas em proteína)' : ''),
       exames: exAtencao.length ? exAtencao : null,
     });
     desenhar();
@@ -1002,11 +1015,12 @@ async function lancarSugestao(chave) {
   const [dia, peso, ws] = await Promise.all([lerDia(hoje), pesoAtual(), db.getAll('workouts').catch(() => [])]);
   const meta = metaDoDia(estado.metas, hoje, peso, { treino: diaTeveTreino(dia, hoje, ws) });
   const tot = totalDia(dia);
-  const { ref, rest, alvo } = contextoChef(dia, meta, tot);
+  const modoPlantao = chefPlantaoOverride === null ? ehPlantao(dia) : chefPlantaoOverride;
+  const { ref, rest, alvo } = contextoChef(dia, meta, tot, modoPlantao);
   let sug = null;
   if (origem === 'ia') sug = iaChefCache?.[idx];
   else {
-    sug = sugerirRefeicoesDespensa(alvo.cheia.kcal >= 100 ? alvo.cheia : rest, itensDespensa, baseAlim, { n: 3 })[idx];
+    sug = sugerirRefeicoesDespensa(alvo.cheia.kcal >= 100 ? alvo.cheia : rest, itensDespensa, baseAlim, { n: 3, modoPlantao })[idx];
   }
   if (!sug?.itens?.length) return;
   const refId = ref?.id || refeicaoPeloHorario();

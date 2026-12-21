@@ -28,13 +28,15 @@ export async function gerarRelatorioPDF(n) {
   const pesoEm = (data) => { let kg = p.peso; for (const x of pesos) { if (x.data <= data) kg = x.kg; else break; } return kg; };
   const brutos = (await db.getAll('diary')).map(([, d]) => d);
   const comItens = brutos.filter((d) => Object.values(d.refeicoes).some((l) => l.length));
-  const dias = comItens.map((d) => ({ data: d.data, tot: totalDia(d), meta: metaDoDia(estado.metas, d.data, pesoEm(d.data), { treino: ehTreino(d) }) }))
+  const dias = comItens.map((d) => ({ data: d.data, tot: totalDia(d), meta: metaDoDia(estado.metas, d.data, pesoEm(d.data), { treino: ehTreino(d) }), tags: d.tags || [], prontidao: d.prontidao || null }))
     .sort((a, b) => (a.data < b.data ? -1 : 1));
+  const retencaoDatas = brutos.filter((d) => d?.prontidao?.ciclo === 'menstrual' || d?.prontidao?.ciclo === 'lutea').map((d) => d.data);
+  const plantaoDatas = brutos.filter((d) => d?.prontidao?.plantao || d?.tags?.includes('plantao')).map((d) => d.data);
   const ini = n ? somarDias(hoje, -(n - 1)) : (dias[0]?.data || pesos[0]?.data || hoje);
   const dP = P.noPeriodo(dias, n, hoje), pP = P.noPeriodo(pesos, n, hoje);
   const brP = comItens.filter((d) => d.data >= ini && d.data <= hoje);
   const tend = P.tendenciaPeso(pesos), tP = P.noPeriodo(tend, n, hoje);
-  const ritmo = P.ritmoSemanal(tend, hoje), gasto = P.tdeeAdaptativo(dias, tend, hoje);
+  const ritmo = P.ritmoSemanal(tend, hoje), gasto = P.tdeeAdaptativo(dias, tend, hoje, 28, { retencaoDatas, plantaoDatas });
   const mm = P.mediasMacros(dP), ad = P.aderencia(dP);
   const mc = metaCalorica({ ...p, idade: idadePerfil(p) });
   const metaHoje = metaDoDia(estado.metas, hoje, pesoEm(hoje));

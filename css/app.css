@@ -1946,3 +1946,81 @@ body:has(.nav[hidden]) .sync-dot { display: none; }
 @media (max-width: 400px) {
   .mt-macros-grid { grid-template-columns: 1fr; }
 }
+
+/* ---------- v53: pulsos proteicos, saldo semanal, recorrentes, prontidão, plantão e TDEE resiliente ---------- */
+.resumo-extras {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--borda);
+  font-size: var(--fs-12);
+  color: var(--txt2);
+}
+.res-extra-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.res-extra-item b { color: var(--txt); }
+.res-extra-item.saldo-sem { color: var(--txt2); }
+.pulsos-dots { display: inline-flex; align-items: center; gap: 3px; margin-left: 2px; }
+.pulso-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--borda); display: inline-block; }
+.pulso-dot.on { background: var(--prot, var(--acento)); }
+
+.rec-card { padding: 12px 14px; }
+.rec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.rec-tit { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-14); }
+.rec-head-acoes { display: flex; gap: 6px; flex-wrap: wrap; }
+.rec-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.rec-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  min-height: 44px; padding: 0 14px; border-radius: 999px;
+  border: 1px solid var(--borda); background: var(--sup-alto, var(--fundo));
+  color: var(--txt); font: inherit; font-size: var(--fs-13); font-weight: 500;
+  cursor: pointer;
+}
+.rec-chip:active { transform: scale(.97); }
+.rec-chip.feito { opacity: .62; border-style: dashed; color: var(--acento); }
+
+.rec-lista { display: flex; flex-direction: column; gap: 10px; }
+.rec-item { padding: 10px 12px; border: 1px solid var(--borda); border-radius: 14px; background: var(--sup-alto, var(--fundo)); }
+.rec-item-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.linha-acoes { display: inline-flex; gap: 4px; flex: none; }
+
+.pront-grid, .rec-dias { display: flex; flex-wrap: wrap; gap: 6px; }
+.pront-pill {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-height: 44px; min-width: 44px; padding: 0 12px;
+  border-radius: 999px; border: 1px solid var(--borda);
+  background: transparent; color: var(--txt); font: inherit; font-size: var(--fs-13);
+  cursor: pointer;
+}
+.pront-pill.peq { min-height: 40px; min-width: 36px; padding: 0 8px; font-size: var(--fs-12); }
+.pront-pill[aria-pressed="true"] {
+  background: var(--acento-suave);
+  border-color: var(--acento);
+  color: var(--acento);
+  font-weight: 600;
+}
+
+.chip-tog.plantao-on {
+  background: var(--acento-suave);
+  border-color: var(--acento);
+  color: var(--acento);
+  font-weight: 600;
+}
+.plantao-selo { font-size: var(--fs-12); align-self: center; }
+
+.tdee-aviso {
+  display: flex; align-items: flex-start; gap: 8px;
+  margin-top: 10px; padding: 10px 12px;
+  border-radius: 12px; border: 1px solid var(--borda);
+  background: var(--sup-alto, var(--acento-suave));
+  color: var(--txt); font-size: var(--fs-13); line-height: 1.35;
+}
+.tdee-aviso b { color: var(--txt); }

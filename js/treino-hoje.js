@@ -242,6 +242,7 @@ export function detectarProblemasTreino({
   feedbacksRP = {},
   sessoes = [],
   memoriaFatos = [],
+  prontidaoRecente = [],
   maxChips = 4,
 } = {}) {
   const chips = [];
@@ -250,6 +251,32 @@ export function detectarProblemasTreino({
   const diasSemTreinar = proximo?.diasSemTreinar ?? null;
   const esquecidas = proximo?.esquecidas || [];
   const temHistorico = (sessoes || []).length > 0;
+
+  // 0) Prontidão do dia / pós-plantão / sono ruim / dor articular
+  const recList = Array.isArray(prontidaoRecente) ? prontidaoRecente.filter(Boolean) : [];
+  const temPlantao = recList.some((p) => p.plantao);
+  const temSonoRuim = recList.some((p) => p.sono === 'ruim');
+  const dorHoje = recList.find((p) => p.dor)?.dor || '';
+  if (temPlantao || temSonoRuim) {
+    chips.push({
+      id: 'pront-recup',
+      tipo: 'prontidao',
+      tom: 'alerta',
+      rotulo: temPlantao ? 'Pós-plantão: -1 série' : 'Sono curto: RIR conservador',
+      texto: temPlantao ? 'Pós-plantão / sono curto: reduza 1 série por exercício' : 'Sono curto hoje: foque em técnica e RIR mais conservador',
+      acao: 'personal',
+    });
+  }
+  if (dorHoje) {
+    chips.push({
+      id: 'pront-dor',
+      tipo: 'prontidao',
+      tom: 'perigo',
+      rotulo: encurtarRotulo(`Dor (${dorHoje}): use equiv.`, 28),
+      texto: `Dor em ${dorHoje}: use Trocar por equivalente se incomodar`,
+      acao: 'personal',
+    });
+  }
 
   // 1) Dor articular relatada no feedback RP
   const doresArt = Object.entries(feedbacksRP || {})
@@ -375,7 +402,11 @@ export function gerarRecomendacaoLocal({
   const diasSemTreinar = proximo?.diasSemTreinar ?? null;
   const esquecida = proximo?.esquecidas?.[0] || null;
   const temArticulacao = (problemas || []).some((p) => p.tipo === 'articulacao');
+  const chipPront = (problemas || []).find((p) => p.tipo === 'prontidao');
 
+  if (chipPront) {
+    frases.push(chipPront.texto || chipPront.rotulo);
+  }
   if (temArticulacao) {
     frases.push('Há alerta articular recente: aqueça bem e evite carga que piore o incômodo.');
   }
@@ -423,6 +454,7 @@ export function calcularTreinoHoje({
   prioridades = [],
   feedbacksRP = {},
   memoriaFatos = [],
+  prontidaoRecente = [],
   hoje = chaveData(),
   agoraMs = Date.now(),
 } = {}) {
@@ -434,6 +466,7 @@ export function calcularTreinoHoje({
     feedbacksRP,
     sessoes,
     memoriaFatos,
+    prontidaoRecente,
     maxChips: 4,
   });
   const recomendacao = gerarRecomendacaoLocal({
@@ -460,7 +493,7 @@ export function calcularTreinoHoje({
 }
 
 /** Assinatura leve para guardar o resultado em memória e recalcular só quando algo muda. */
-export function assinaturaTreinoHoje({ rotinas = [], sessoes = [], prioridades = [], feedbacksRP = {}, memoriaFatos = [], hoje = chaveData() } = {}) {
+export function assinaturaTreinoHoje({ rotinas = [], sessoes = [], prioridades = [], feedbacksRP = {}, memoriaFatos = [], prontidaoRecente = [], hoje = chaveData() } = {}) {
   const ultSes = sessoes?.[0];
   return [
     hoje,
@@ -473,5 +506,6 @@ export function assinaturaTreinoHoje({ rotinas = [], sessoes = [], prioridades =
     Object.keys(feedbacksRP || {}).length,
     Object.values(feedbacksRP || {}).map((f) => `${f?.dorArticular || 0}${f?.dorMuscular || 0}${f?.esforco || 0}`).join(''),
     (memoriaFatos || []).length,
+    (prontidaoRecente || []).map((p) => `${p?.plantao ? 1 : 0}${p?.sono || ''}${p?.dor || ''}`).join(','),
   ].join('|');
 }

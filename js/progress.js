@@ -125,10 +125,10 @@ export const KCAL_POR_KG = 7700;
 export const TDEE_MIN_DIAS = 14;
 
 /**
- * dias: [{data, tot:{kcal}}] (só dias com registro); tend: tendência diária.
- * Retorna null se faltam dados, ou { tdee, mediaKcal, deltaKg, periodo, registrados, cobertura, confianca }.
+ * dias: [{data, tot:{kcal}, tags?, prontidao?}] (só dias com registro); tend: tendência diária.
+ * Retorna null se faltam dados, ou { tdee, mediaKcal, deltaKg, periodo, registrados, cobertura, confianca, pausado, motivoPausa, diasParaRetomar, oscilacaoHidrica, motivoOscilacao }.
  */
-export function tdeeAdaptativo(dias, tend, hoje, janela = 28) {
+export function tdeeAdaptativo(dias, tend, hoje, janela = 28, opts = {}) {
   const t = noPeriodo(tend, janela, hoje);
   if (t.length < TDEE_MIN_DIAS) return null;
   const ini = t[0].data, fim = t.at(-1).data;
@@ -139,8 +139,86 @@ export function tdeeAdaptativo(dias, tend, hoje, janela = 28) {
   const deltaKg = t.at(-1).y - t[0].y;
   const tdee = mediaKcal - (deltaKg * KCAL_POR_KG) / periodo;
   const cobertura = ds.length / periodo;
-  const confianca = cobertura >= 0.85 && periodo >= 21 ? 'alta' : cobertura >= 0.7 ? 'média' : 'baixa';
-  return { tdee, mediaKcal, deltaKg, periodo, registrados: ds.length, cobertura, confianca, ini, fim };
+
+  // Resiliência MacroFactor V3: pausa após lacuna recente (>=4 dias sem registro nos últimos 10 dias fechados) até retomar 3 dias válidos.
+  const datasComReg = new Set(dias.filter((d) => (d.tot?.kcal || 0) > 0).map((d) => d.data));
+  let maxGap = 0, curGap = 0;
+  for (let i = 10; i >= 1; i--) {
+    const dt = somarDias(hoje, -i);
+    if (datasComReg.has(dt)) { curGap = 0; }
+    else { curGap++; if (curGap > maxGap) maxGap = curGap; }
+  }
+  let diasRetomada = 0;
+  for (let i = 0; i <= 3 && diasRetomada < 3; i++) {
+    const dt = somarDias(hoje, -i);
+    if (datasComReg.has(dt)) diasRetomada++;
+    else if (i === 0) continue; // hoje ainda pode estar em aberto
+    else break;
+  }
+  const pausado = maxGap >= 4 && diasRetomada < 3;
+  const motivoPausa = pausado ? 'lacuna' : null;
+  const diasParaRetomar = pausado ? Math.max(1, 3 - diasRetomada) : 0;
+
+  // Oscilação hídrica aguda: últimos 5 dias com plantão ou fase menstrual/lútea (inclui dias sem alimento via opts).
+  const retencaoSet = opts?.retencaoDatas instanceof Set ? opts.retencaoDatas : new Set(opts?.retencaoDatas || []);
+  const plantaoSet = opts?.plantaoDatas instanceof Set ? opts.plantaoDatas : new Set(opts?.plantaoDatas || []);
+  const iniOsc = somarDias(hoje, -4);
+  let temPlantao = false, temCiclo = false;
+  for (const dt of plantaoSet) if (dt >= iniOsc && dt <= hoje) temPlantao = true;
+  for (const dt of retencaoSet) if (dt >= iniOsc && dt <= hoje) temCiclo = true;
+  for (const d of dias) {
+    if (!d?.data || d.data < iniOsc || d.data > hoje) continue;
+    if (d.tags?.includes('plantao') || d.prontidao?.plantao) temPlantao = true;
+    const ciclo = d.prontidao?.ciclo;
+    if (ciclo === 'menstrual' || ciclo === 'lutea') temCiclo = true;
+  }
+  const oscilacaoHidrica = temPlantao || temCiclo;
+  const motivoOscilacao = temCiclo && temPlantao ? 'ciclo_e_plantao' : temCiclo ? 'ciclo' : temPlantao ? 'plantao' : null;
+
+  let confianca = cobertura >= 0.85 && periodo >= 21 ? 'alta' : cobertura >= 0.7 ? 'média' : 'baixa';
+  if (pausado || oscilacaoHidrica) confianca = 'baixa';
+  return {
+    tdee, mediaKcal, deltaKg, periodo, registrados: ds.length, cobertura, confianca, ini, fim,
+    pausado, motivoPausa, diasParaRetomar, oscilacaoHidrica, motivoOscilacao,
+  };
+}
+
+/** Saldo semanal ("banco da semana"): acumula consumo x meta de seg até dataRef (<= hoje) e calcula saldo de kcal e proteína. */
+export function saldoSemanal(diariosSemana = [], metaFn, dataRef, { hoje = dataRef } = {}) {
+  const ini = inicioSemana(dataRef);
+  const fim = somarDias(ini, 6);
+  const lim = dataRef <= hoje ? dataRef : hoje;
+  const mapa = new Map((diariosSemana || []).filter((d) => d?.data).map((d) => [d.data, d]));
+  let diasRegistrados = 0, kcalMetaAcum = 0, kcalConsAcum = 0, protMetaAcum = 0, protConsAcum = 0;
+  for (let i = 0; i < 7; i++) {
+    const dt = somarDias(ini, i);
+    if (dt > lim) break;
+    const d = mapa.get(dt);
+    if (!d) continue;
+    const tot = d.tot || Object.values(d.refeicoes || {}).flat().reduce((acc, it) => {
+      if (!it || it.planejado) return acc;
+      acc.kcal += Number(it.n?.kcal) || 0;
+      acc.prot += Number(it.n?.prot) || 0;
+      return acc;
+    }, { kcal: 0, prot: 0 });
+    if (!(tot.kcal > 0)) continue;
+    const meta = typeof metaFn === 'function' ? metaFn(dt, d) : (metaFn || { kcal: 0, prot: 0 });
+    kcalConsAcum += Number(tot.kcal) || 0;
+    kcalMetaAcum += Number(meta?.kcal) || 0;
+    protConsAcum += Number(tot.prot) || 0;
+    protMetaAcum += Number(meta?.prot) || 0;
+    diasRegistrados++;
+  }
+  const kcalSaldo = Math.round(kcalMetaAcum - kcalConsAcum);
+  const protSaldo = Math.round((protConsAcum - protMetaAcum) * 10) / 10;
+  const diasRestantes = Math.max(0, Math.min(6, diasEntre(dataRef, fim)));
+  const ajusteDiarioRestante = diasRestantes > 0 ? Math.round(kcalSaldo / diasRestantes) : 0;
+  return {
+    ini, fim, diasRegistrados, diasRestantes,
+    kcalMetaAcum: Math.round(kcalMetaAcum), kcalConsAcum: Math.round(kcalConsAcum), kcalSaldo,
+    protMetaAcum: Math.round(protMetaAcum * 10) / 10, protConsAcum: Math.round(protConsAcum * 10) / 10, protSaldo,
+    ajusteDiarioRestante,
+  };
 }
 
 /** Meta sugerida a partir do gasto real: gasto + ajuste do objetivo (arredondada a 10), respeitando o piso. */

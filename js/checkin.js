@@ -25,8 +25,8 @@ export function checkinDisponivel({ checkin, feitos = [], hoje, diaConfig = 0 })
  * dias: [{data, tot:{kcal, prot?}}] com registro; tend: tendência do peso; perfil: {objetivo, ritmo}; mc: metaCalorica(perfil) ({ajuste, piso, tdee}).
  * Devolve null sem dados suficientes, ou o check-in da semana (segunda-feira = chave).
  */
-export function calcularCheckin({ dias, tend, hoje, perfil, metas, mc }) {
-  const g = tdeeAdaptativo(dias, tend, hoje);
+export function calcularCheckin({ dias, tend, hoje, perfil, metas, mc, tdeeOpts = {} }) {
+  const g = tdeeAdaptativo(dias, tend, hoje, 28, tdeeOpts);
   if (!g) return null;
   const sugerida = metaSugerida(g.tdee, mc.ajuste, mc.piso);
   const atual = Math.round(mediaMetas(metas));
@@ -35,12 +35,18 @@ export function calcularCheckin({ dias, tend, hoje, perfil, metas, mc }) {
   const dsJan = dias.filter((d) => d.data >= g.ini && d.data <= g.fim);
   const mediaProt = dsJan.length ? Math.round(dsJan.reduce((s, d) => s + (d.tot?.prot || 0), 0) / dsJan.length) : 0;
   const aderenciaPct = Math.round(g.cobertura * 100);
+  const pausado = !!g.pausado;
+  const oscilacaoHidrica = !!g.oscilacaoHidrica;
+  const seguro = pausado || oscilacaoHidrica;
+  const sugeridaFinal = seguro ? atual : sugerida;
   return {
     semana: inicioSemana(hoje), data: hoje,
     tdee: Math.round(g.tdee), confianca: g.confianca, mediaKcal: Math.round(g.mediaKcal), mediaProt,
     aderenciaPct, diasRegistrados: g.registrados, deltaKg: g.deltaKg, periodo: g.periodo,
-    ritmoReal, ritmoPlan, metaAtual: atual, metaSugerida: sugerida, diferenca: sugerida - atual, piso: sugerida === mc.piso,
+    ritmoReal, ritmoPlan, metaAtual: atual, metaSugerida: sugeridaFinal, diferenca: sugeridaFinal - atual, piso: !seguro && sugeridaFinal === mc.piso,
     emGramas: metasEmGramas(metas),
+    pausado, motivoPausa: g.motivoPausa || null, diasParaRetomar: g.diasParaRetomar || 0,
+    oscilacaoHidrica, motivoOscilacao: g.motivoOscilacao || null,
   };
 }
 
@@ -53,6 +59,23 @@ export function textoCheckin(c) {
   const sinal = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + n2(Math.abs(v));
   const ritmo = c.ritmoReal == null ? 'ritmo ainda indefinido'
     : `ritmo real ${sinal(c.ritmoReal)} kg/semana (planejado ${sinal(c.ritmoPlan)})`;
+  if (c.pausado) {
+    return [
+      `Ajuste pausado temporariamente por lacuna de registros recentes.`,
+      `Retoma automaticamente após mais ${c.diasParaRetomar || 1} dia(s) válido(s) para não distorcer sua meta.`,
+      `Mantenha sua meta atual (${kc(c.metaAtual)} kcal) por enquanto.`,
+    ];
+  }
+  if (c.oscilacaoHidrica) {
+    const causa = c.motivoOscilacao === 'ciclo' ? 'fase do ciclo'
+      : c.motivoOscilacao === 'plantao' ? 'pós-plantão'
+        : 'pós-plantão e fase do ciclo';
+    return [
+      `Gasto estimado: ${kc(c.tdee)} kcal/dia (oscilação hídrica esperada: ${causa}).`,
+      `Tendência: ${ritmo}.`,
+      `Para evitar cortes falsos por retenção de água, mantenha sua meta atual (${kc(c.metaAtual)} kcal) esta semana.`,
+    ];
+  }
   return [
     `Gasto estimado: ${kc(c.tdee)} kcal/dia (confiança ${c.confianca}), pelo que você registrou (${kc(c.mediaKcal)} kcal/dia em média) e pela tendência do peso (${sinal(c.deltaKg)} kg em ${c.periodo} dias).`,
     `Tendência: ${ritmo}.`,

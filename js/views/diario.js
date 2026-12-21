@@ -7,13 +7,15 @@ import { totalAgua, AGUA_PADRAO, metaAguaAtual } from './reg-agua.js';
 import { aplicarLayout, botaoOrganizar, ligarArrastarBlocos } from '../layout.js';
 import { metaDoDia } from '../goals.js';
 import { totalDia, totalRefeicao, refeicoesDoDia, removerItem, alterarQuantidade, substituirItem,
-  criarItemRapido, adicionarItem, copiarPara, criarItem, lancarSalva, ETIQUETAS, ehTreino, diaTeveTreino, alvoProteinaRefeicao, linhaDoTempo, confirmarPlanejado,
+  criarItemRapido, adicionarItem, copiarPara, criarItem, lancarSalva, ETIQUETAS, ehTreino, ehPlantao,
+  DORES_ARTICULARES, FASES_CICLO, normalizarProntidao, calcularPulsosProteicos, recorrentesDoDia, criarItemDeRecorrente,
+  diaTeveTreino, alvoProteinaRefeicao, linhaDoTempo, confirmarPlanejado,
   verificarSodioAlto, mensagemAlertaSodio } from '../diary.js';
 import { avisoKcalMacros, registrarRecente } from '../custom.js';
 import { diasSemBackup } from '../backup.js';
 import { contagemDoDia } from '../photos.js';
 import { topo, esc, ICONES, iconeRef, $, aviso, abrirFolha, fecharFolha, vibrar, esqueleto, talvezDica } from '../ui.js';
-import { situacaoDia } from '../progress.js';
+import { situacaoDia, saldoSemanal } from '../progress.js';
 import { microsMaisDistantes } from '../micros.js';
 import { lerEquivalentesKv, obterRegistroEquivalente } from '../micros.js';
 import { textoTagOrigensMicros } from './micros-ui.js';
@@ -26,6 +28,7 @@ import { pendenteToque } from '../drive.js';
 import { folhaOQueComer, diariosRecentes, contextoSuspeito, primeiraSugestao, lancarCombo, refeicaoPeloHorario } from './sugestao.js';
 import { refeicaoDeSempre, avaliarSuspeito } from '../inteligencia.js';
 import { htmlFaixaProjeto, folhaProjeto } from './projeto-ui.js';
+import { folhaNovoRecorrente, folhaGerenciarRecorrentes } from './recorrentes-ui.js';
 
 // Carregados só quando usados (abrir o Diário fica mais leve: orçamento de JS inicial do Pacote 16)
 const sob = (mod, nome) => async (...a) => (await import(mod))[nome](...a);
@@ -143,6 +146,24 @@ function anelMacro(cls, nome, v, m, tam) {
     <span class="mac-falta num">${falta >= 0 ? `faltam <b>${fmtG(falta)} g</b>` : `<b>+${fmtG(-falta)} g</b> acima`}</span></div>`;
 }
 
+function htmlResumoExtras(tot) {
+  const refs = refeicoesDoDia(dia, estado.config.refeicoes);
+  const pulsos = calcularPulsosProteicos(dia, refs, { pesoKg: pesoDiaCache, metaProt: meta?.prot || 0 });
+  const bolinhas = Array.from({ length: pulsos.metaPulsos }, (_, i) =>
+    `<i class="pulso-dot${i < pulsos.atingidos ? ' on' : ''}" aria-hidden="true"></i>`).join('');
+  const s = usado?.saldoSem || null;
+  const saldoHtml = s && s.diasRegistrados > 0
+    ? `<span class="res-extra-item saldo-sem">${ic('calendar-check', 'p')} <span>Semana: <b class="num">${s.kcalSaldo >= 0 ? '+' + fmtKcal(s.kcalSaldo) + ' no banco' : fmtKcal(Math.abs(s.kcalSaldo)) + ' acima'}</b> · P <b class="num">${s.protSaldo >= 0 ? '+' : ''}${fmtG(s.protSaldo)}g</b></span></span>`
+    : '';
+  return `<div class="resumo-extras" data-resumo-extras>
+    <span class="res-extra-item" title="Refeições com pelo menos ${pulsos.limiarG} g de proteína (limiar de leucina)">
+      ${ic('zap', 'p')} <span>Pulsos prot.: <b class="num">${pulsos.atingidos}/${pulsos.metaPulsos}</b> <small class="mudo">(≥${pulsos.limiarG}g)</small></span>
+      <span class="pulsos-dots" aria-hidden="true">${bolinhas}</span>
+    </span>
+    ${saldoHtml}
+  </div>`;
+}
+
 /** Páginas do carrossel. `so1`: só a 1ª (a que aparece); as outras entram logo depois da pintura (completarHeroi). */
 function paginasHeroi({ tot, restante, frac, C }, so1 = false) {
   const p = estado.perfil || {};
@@ -159,7 +180,8 @@ function paginasHeroi({ tot, restante, frac, C }, so1 = false) {
     </div>
     <div class="equacao num"><div><b>${fmtKcal(meta.kcal)} <small>kcal</small></b><span>Meta</span></div>
       <div><b>${fmtKcal(tot.kcal)} <small>kcal</small></b><span>Consumido</span></div>
-      <div><b style="${restante < 0 ? 'color:var(--alerta)' : ''}">${restante < 0 ? '+' + fmtKcal(-restante) : fmtKcal(restante)} <small>kcal</small></b><span>${restante < 0 ? 'Acima' : 'Restante'}</span></div></div>`;
+      <div><b style="${restante < 0 ? 'color:var(--alerta)' : ''}">${restante < 0 ? '+' + fmtKcal(-restante) : fmtKcal(restante)} <small>kcal</small></b><span>${restante < 0 ? 'Acima' : 'Restante'}</span></div></div>
+    ${htmlResumoExtras(tot)}`;
   if (so1) return [pag1, '', ''];
   const itensDia = Object.values(dia.refeicoes).flat();
   const micDe = (it) => it.por100?.mic || (it.foodId && baseCache?.porId.get(it.foodId)?.mic) || null;
@@ -231,7 +253,7 @@ async function mudarDia(chave) {
 
 // v47: o que não aparece no 1º quadro (fotos, chips "Ontem/De sempre", pontos de aderência da semana, avisos de backup/dobras,
 // páginas 2 e 3 do resumo) é lido e desenhado depois da pintura; a última leitura do mesmo dia é reaproveitada para não piscar.
-let secundario = null, usado = null, gerDiario = 0, baseCache = null, eqMapaCache = null;
+let secundario = null, usado = null, gerDiario = 0, baseCache = null, eqMapaCache = null, pesoDiaCache = 0;
 const aposPintar = (f) => requestAnimationFrame(() => setTimeout(f, 0));
 
 function htmlNotas(bk, dias, ehHoje) {
@@ -278,6 +300,7 @@ async function desenhar() {
   if (seqNav && tela.dataset.navSeq !== seqNav) return;
   if (minha !== gerDiario) return;
   dia = diaLido;
+  pesoDiaCache = peso || 0;
   treinouNoDia = diaTeveTreino(dia, estado.dataAtual, workouts);
   meta = metaDoDia(estado.metas, estado.dataAtual, peso, { treino: treinouNoDia });
   alvoProtRef = alvoProteinaRefeicao(peso);
@@ -319,6 +342,7 @@ async function desenhar() {
     ${cartaoHeroi(ctxHeroi, true)}
     ${ehHoje && restante >= 50 ? `<section class="card agora-card" data-bloco="agora" aria-live="polite">${esqueleto(['', ''])}</section>` : ''}
     ${faixaEtiquetas()}
+    ${blocoRecorrentes()}
     ${ehHoje ? '<section class="card checkin-card" data-bloco="checkin" hidden></section>' : ''}
     <section class="card agua-card" data-bloco="agua" aria-label="Água">
       <div class="gota">${ICONES.gota}</div>
@@ -380,11 +404,21 @@ async function completarDiario(vivo, { ativos, peso, ehHoje, restMacros, workout
   const novoChips = calcularChips(refs, ontem, recentes);
   const diariosSem = [dia, ...recentes.filter((d) => d.data !== data)];
   const plantasSem = plantasDaSemana(diariosSem, data, baseCache?.porId || new Map());
-  const novo = { data, ehHoje, sits, fotos: fotosLidas, chips: novoChips, notas: htmlNotas(bk, dias, ehHoje), plantasSem };
+  const saldoSem = saldoSemanal(
+    diariosSem,
+    (dt, d) => metaDoDia(estado.metas, dt, peso, { treino: diaTeveTreino(d, dt, workouts) }),
+    data,
+    { hoje: chaveData() },
+  );
+  const novo = { data, ehHoje, sits, fotos: fotosLidas, chips: novoChips, notas: htmlNotas(bk, dias, ehHoje), plantasSem, saldoSem };
   const antes = usado;
   secundario = novo; usado = novo; fotosCont = novo.fotos; chips = novo.chips;
   const mudou = (k) => JSON.stringify(antes[k]) !== JSON.stringify(novo[k]);
   const molde = (html) => { const t = document.createElement('template'); t.innerHTML = html; return t.content; };
+  if (mudou('saldoSem')) {
+    const extEl = tela.querySelector('[data-resumo-extras]');
+    if (extEl) extEl.replaceWith(molde(htmlResumoExtras(totalDia(dia))).firstElementChild);
+  }
   if (mudou('plantasSem') || baseLida) {
     const totNow = totalDia(dia);
     const restNow = meta.kcal - totNow.kcal;
@@ -643,6 +677,12 @@ async function clique(e) {
   if (e.target.closest('[data-agora-lancar]') && comboAgora) return lancarCombo(estado.dataAtual, comboAgora.refId, comboAgora.combo, desenhar);
   if (e.target.closest('[data-detalhe]')) return abrirDetalhe();
   if (e.target.closest('[data-nota]')) return folhaNota();
+  if (e.target.closest('[data-toggle-plantao]')) return alternarPlantao();
+  if (e.target.closest('[data-prontidao]')) return folhaProntidao();
+  if (e.target.closest('[data-gerenciar-rec]')) return folhaGerenciarRecorrentes(desenhar);
+  if (e.target.closest('[data-lancar-todos-rec]')) return lancarTodosRecorrentes();
+  const bRec = e.target.closest('[data-lancar-rec]');
+  if (bRec) return lancarRecorrenteUnico(bRec.dataset.lancarRec);
   const dr = e.target.closest('[data-drive]');
   if (dr) { dr.disabled = true; try { await enviarAgora(); dr.remove(); } catch (err) { aviso(err.message, { ms: 8000 }); dr.disabled = false; } return; }
   if (e.target.closest('[data-copiar-dia]')) return copiarDeOntem(null);
@@ -752,6 +792,7 @@ function menuRefeicao(refId, nomeRef) {
     <button class="btn" data-op="cardapio">${ic('clipboard-list')} Foto de cardápio (IA)</button>
     <button class="btn" data-op="salvas">${ic('star')} Lançar refeição salva</button>
     ${tem ? '<button class="btn" data-op="salvar">' + ic('save') + ' Salvar como refeição salva</button>' : ''}
+    ${tem ? '<button class="btn" data-op="recorrente">' + ic('rotate-ccw') + ' Tornar item recorrente (1 toque)</button>' : ''}
     <button class="btn" data-op="copiar">${ICONES.copiar} Copiar ${esc(nomeRef)} de ontem</button>
     ${tem ? `<button class="btn" data-op="copiar-dias">${ic('calendar-range')} Copiar ${esc(nomeRef)} para outros dias</button>` : ''}
     ${Object.values(dia.refeicoes).some((l) => l.length) ? `<button class="btn" data-op="copiar-dia">${ic('calendar-range')} Copiar o dia inteiro para outros dias</button>` : ''}
@@ -766,6 +807,17 @@ function menuRefeicao(refId, nomeRef) {
     if (op === 'cardapio') depois(() => folhaCardapioIA({ data: estado.dataAtual, refId, aoLancar: desenhar }));
     if (op === 'salvas') depois(() => folhaSalvas({ data: estado.dataAtual, refId, aoLancar: desenhar }));
     if (op === 'salvar') depois(() => folhaSalvarRefeicao(dia.refeicoes[refId], nomeRef));
+    if (op === 'recorrente') depois(() => {
+      const lista = dia.refeicoes[refId] || [];
+      if (lista.length === 1) return folhaNovoRecorrente(lista[0], refId, desenhar);
+      const pr = abrirFolha('Escolha o item recorrente', `<div class="menu-lista">${lista.map((it) => `<button type="button" class="btn" data-pick-rec="${esc(it.id)}">${esc(it.nome)} <span class="mudo num">${fmtKcal(it.n?.kcal || 0)} kcal</span></button>`).join('')}</div>`);
+      pr.onclick = (ev2) => {
+        const pk = ev2.target.closest('[data-pick-rec]');
+        if (!pk) return;
+        const chosen = lista.find((x) => x.id === pk.dataset.pickRec);
+        if (chosen) { fecharFolha(); setTimeout(() => folhaNovoRecorrente(chosen, refId, desenhar), 250); }
+      };
+    });
     if (op === 'copiar') { fecharFolha(); copiarDeOntem(refId); }
     if (op === 'copiar-dias' || op === 'copiar-dia') depois(() => import('./copiar-dias.js').then((m) =>
       m.folhaCopiarDias(dia, { refId: op === 'copiar-dias' ? refId : null, nomeRef, aoTerminar: desenhar })));
@@ -839,15 +891,168 @@ function abrirDetalhe() {
 
 // ---------- Etiquetas e nota do dia ----------
 
+function blocoRecorrentes() {
+  const recs = recorrentesDoDia(estado.config?.recorrentes || [], estado.dataAtual, dia);
+  if (!recs.length) return '';
+  const pendentes = recs.filter((r) => !r.jaLancado);
+  return `<section class="card rec-card" data-bloco="recorrentes" aria-label="Itens recorrentes">
+    <div class="rec-head">
+      <span class="rec-tit">${ic('rotate-ccw', 'p')} <b>Recorrentes de hoje</b></span>
+      <div class="rec-head-acoes">
+        ${pendentes.length >= 2 ? `<button type="button" class="chip-tog" data-lancar-todos-rec>${ic('plus', 'p')} Lançar todos (${pendentes.length})</button>` : ''}
+        <button type="button" class="chip-tog" data-gerenciar-rec aria-label="Gerenciar itens recorrentes">${ic('sliders-horizontal', 'p')} Gerenciar</button>
+      </div>
+    </div>
+    <div class="rec-chips">
+      ${recs.map((r) => `<button type="button" class="rec-chip${r.jaLancado ? ' feito' : ''}" data-lancar-rec="${esc(r.id)}" ${r.jaLancado ? 'disabled' : ''} aria-label="${r.jaLancado ? 'Já lançado: ' : 'Lançar '}${esc(r.nome)}">
+        ${ic(r.jaLancado ? 'check' : 'plus', 'p')} <span>${esc(r.nome.split(',')[0])}</span>
+      </button>`).join('')}
+    </div>
+  </section>`;
+}
+
+async function lancarRecorrenteUnico(recId) {
+  const recs = recorrentesDoDia(estado.config?.recorrentes || [], estado.dataAtual, dia);
+  const rec = recs.find((r) => r.id === recId);
+  if (!rec || rec.jaLancado) return;
+  const refs = refeicoesDoDia(dia, estado.config.refeicoes);
+  const nomeRef = refs.find((r) => r.id === rec.refId)?.nome || refs[0]?.nome || 'Refeição';
+  const refId = refs.some((r) => r.id === rec.refId) ? rec.refId : (refs[0]?.id || 'cafe');
+  const antes = dia;
+  const novo = criarItemDeRecorrente(rec);
+  const depois = adicionarItem(dia, refId, nomeRef, novo);
+  await gravarDia(depois);
+  const sodioAl = verificarSodioAlto(antes, depois, { adicionados: [novo] });
+  vibrar(10);
+  await desenhar();
+  aviso(`${rec.nome.split(',')[0]} → ${nomeRef}`, {
+    sub: mensagemAlertaSodio(sodioAl),
+    ms: sodioAl ? 5000 : 3000,
+    acao: async () => { await gravarDia(antes); desenhar(); },
+  });
+}
+
+async function lancarTodosRecorrentes() {
+  const recs = recorrentesDoDia(estado.config?.recorrentes || [], estado.dataAtual, dia).filter((r) => !r.jaLancado);
+  if (!recs.length) return;
+  const refs = refeicoesDoDia(dia, estado.config.refeicoes);
+  const antes = dia;
+  let d = antes;
+  const adicionados = [];
+  for (const rec of recs) {
+    const refId = refs.some((r) => r.id === rec.refId) ? rec.refId : (refs[0]?.id || 'cafe');
+    const nomeRef = refs.find((r) => r.id === refId)?.nome || 'Refeição';
+    const item = criarItemDeRecorrente(rec);
+    d = adicionarItem(d, refId, nomeRef, item);
+    adicionados.push(item);
+  }
+  await gravarDia(d);
+  const sodioAl = verificarSodioAlto(antes, d, { adicionados });
+  vibrar(12);
+  await desenhar();
+  aviso(`${adicionados.length} recorrente(s) lançado(s)`, {
+    sub: mensagemAlertaSodio(sodioAl),
+    ms: sodioAl ? 5000 : 3000,
+    acao: async () => { await gravarDia(antes); desenhar(); },
+  });
+}
+
+async function alternarPlantao() {
+  const ativo = !ehPlantao(dia);
+  const tags = new Set(dia.tags || []);
+  if (ativo) tags.add('plantao'); else tags.delete('plantao');
+  const prontidao = normalizarProntidao({ ...(dia.prontidao || {}), plantao: ativo, ts: Date.now() });
+  const novo = { ...dia, tags: [...tags], prontidao };
+  await gravarDia(novo);
+  vibrar(8);
+  await desenhar();
+  aviso(ativo ? 'Modo Plantão ativo · horários flexíveis' : 'Modo Plantão desativado');
+}
+
+function resumoProntidaoCurto(d) {
+  const p = d?.prontidao;
+  if (!p) return 'Prontidão';
+  const partes = [];
+  if (p.sono === 'bom') partes.push('Sono bom');
+  else if (p.sono === 'medio') partes.push('Sono médio');
+  else if (p.sono === 'ruim') partes.push('Sono ruim');
+  if (p.dor) partes.push(p.dor[0].toUpperCase() + p.dor.slice(1));
+  if (p.ciclo) partes.push(FASES_CICLO.find(([id]) => id === p.ciclo)?.[1] || p.ciclo);
+  return partes.length ? partes.join(' · ') : 'Prontidão';
+}
+
+function folhaProntidao() {
+  const pAtual = normalizarProntidao(dia.prontidao || { plantao: ehPlantao(dia) });
+  let sono = pAtual.sono;
+  let dor = pAtual.dor;
+  let plantao = pAtual.plantao;
+  let ciclo = pAtual.ciclo;
+  const sh = abrirFolha('Prontidão do dia', '<div id="pront-box"></div>');
+  const pintar = () => {
+    const box = $('#pront-box', sh);
+    if (!box) return;
+    box.innerHTML = `
+      <p class="mudo" style="margin-top:0">3 toques rápidos: cruza com seu peso, gasto real e treino de hoje (sem cobrança em pós-plantão ou retenção hídrica).</p>
+      <div class="campo"><span>Sono</span>
+        <div class="pront-grid">
+          ${[['bom', 'Bom'], ['medio', 'Médio'], ['ruim', 'Ruim']].map(([id, r]) => `<button type="button" class="pront-pill" data-psono="${id}" aria-pressed="${sono === id}">${r}</button>`).join('')}
+        </div>
+      </div>
+      <div class="campo"><span>Dor articular</span>
+        <div class="pront-grid">
+          ${DORES_ARTICULARES.map(([id, r]) => `<button type="button" class="pront-pill" data-pdor="${esc(id)}" aria-pressed="${dor === id}">${r}</button>`).join('')}
+        </div>
+      </div>
+      <div class="campo"><span>Rotina</span>
+        <div class="pront-grid">
+          <button type="button" class="pront-pill" data-pplantao="0" aria-pressed="${!plantao}">Normal</button>
+          <button type="button" class="pront-pill" data-pplantao="1" aria-pressed="${plantao}">${ic('hospital', 'p')} Plantão</button>
+        </div>
+      </div>
+      <div class="campo"><span>Fase do ciclo (opcional)</span>
+        <div class="pront-grid">
+          ${FASES_CICLO.map(([id, r]) => `<button type="button" class="pront-pill" data-pciclo="${esc(id)}" aria-pressed="${(ciclo || '') === id}">${r}</button>`).join('')}
+        </div>
+      </div>
+      <button type="button" class="btn prim bloco" style="margin-top:12px" data-psalvar>${ic('check', 'p')} Salvar prontidão</button>`;
+    box.onclick = async (ev) => {
+      const bs = ev.target.closest('[data-psono]');
+      if (bs) { sono = sono === bs.dataset.psono ? null : bs.dataset.psono; return pintar(); }
+      const bd = ev.target.closest('[data-pdor]');
+      if (bd) { dor = bd.dataset.pdor; return pintar(); }
+      const bp = ev.target.closest('[data-pplantao]');
+      if (bp) { plantao = bp.dataset.pplantao === '1'; return pintar(); }
+      const bc = ev.target.closest('[data-pciclo]');
+      if (bc) { ciclo = bc.dataset.pciclo || null; return pintar(); }
+      if (ev.target.closest('[data-psalvar]')) {
+        const tags = new Set(dia.tags || []);
+        if (plantao) tags.add('plantao'); else tags.delete('plantao');
+        if (sono === 'ruim') tags.add('sono'); else tags.delete('sono');
+        const novo = { ...dia, tags: [...tags], prontidao: normalizarProntidao({ sono, dor, plantao, ciclo, ts: Date.now() }) };
+        await gravarDia(novo);
+        fecharFolha();
+        await desenhar();
+        aviso('Prontidão salva');
+      }
+    };
+  };
+  pintar();
+}
+
 function faixaEtiquetas() {
   const tags = dia.tags || [];
   const extra = Number(estado.metas.treinoExtra) || 0;
   const temTreino = tags.includes('treino') || treinouNoDia;
-  const outros = tags.filter((t) => t !== 'treino').map((t) => ETIQUETAS.find(([id]) => id === t)?.[1] || t);
+  const emPlantao = ehPlantao(dia);
+  const outros = tags.filter((t) => t !== 'treino' && t !== 'plantao').map((t) => ETIQUETAS.find(([id]) => id === t)?.[1] || t);
+  const prontRot = resumoProntidaoCurto(dia);
   return `<div class="etiquetas-dia" data-bloco="etiquetas">
     ${temTreino ? `<span class="chip">${ic('dumbbell', 'p')} Treino${extra ? ` +${fmtKcal(extra)} kcal` : ''}</span>` : ''}
+    <button type="button" class="chip-tog${emPlantao ? ' plantao-on' : ''}" data-toggle-plantao aria-pressed="${emPlantao}">${ic('hospital', 'p')} ${emPlantao ? 'Modo Plantão' : 'Plantão'}</button>
+    <button type="button" class="chip-tog" data-prontidao aria-label="Registrar prontidão do dia">${ic('activity', 'p')} ${esc(prontRot)}</button>
     ${outros.map((r) => `<span class="chip">${esc(r)}</span>`).join('')}
-    <button class="chip-tog" data-nota aria-label="Nota e etiquetas do dia">${dia.nota ? ic('notebook-pen', 'p') + ' ' + esc(dia.nota.slice(0, 28)) + (dia.nota.length > 28 ? '…' : '') : ic('notebook-pen', 'p') + ' Nota'}</button></div>`;
+    <button class="chip-tog" data-nota aria-label="Nota e etiquetas do dia">${dia.nota ? ic('notebook-pen', 'p') + ' ' + esc(dia.nota.slice(0, 28)) + (dia.nota.length > 28 ? '…' : '') : ic('notebook-pen', 'p') + ' Nota'}</button>
+    ${emPlantao ? '<span class="mudo plantao-selo">horários flexíveis</span>' : ''}</div>`;
 }
 
 function folhaNota() {
@@ -869,6 +1074,14 @@ function folhaNota() {
     const d = structuredClone(dia);
     d.tags = ETIQUETAS.map(([id]) => id).filter((id) => tags.has(id));
     d.nota = e.target.nota.value.trim();
+    if (d.prontidao || tags.has('plantao') || tags.has('sono')) {
+      const pBase = { ...(d.prontidao || {}) };
+      pBase.plantao = tags.has('plantao');
+      if (!tags.has('sono') && pBase.sono === 'ruim') pBase.sono = null;
+      else if (tags.has('sono') && !pBase.sono) pBase.sono = 'ruim';
+      pBase.ts = Date.now();
+      d.prontidao = normalizarProntidao(pBase);
+    }
     if (!d.tags.length) delete d.tags;
     if (!d.nota) delete d.nota;
     await gravarDia(d);
