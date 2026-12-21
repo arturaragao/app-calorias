@@ -83,8 +83,8 @@ const autenticado = (req) => {
   return timingSafeEqual(recebido, TOKEN_BUF);
 };
 
-const rodarCli = (cmd, args, cwd, inputStdin = null) => new Promise((ok, erro) => {
-  const child = execFile(cmd, args, { cwd, timeout: 120000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
+const rodarCli = (cmd, args, cwd, inputStdin = null, timeoutMs = 50000) => new Promise((ok, erro) => {
+  const child = execFile(cmd, args, { cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
     if (err) return erro(new Error(stderr || err.message));
     ok(String(stdout || ''));
   });
@@ -105,17 +105,30 @@ const extrairJson = (txt) => {
 const detectarMotores = async () => {
   const ativos = [];
   for (const cmd of ['agy', 'claude']) {
-    try { await rodarCli(cmd, ['--version'], process.cwd()); ativos.push(cmd); } catch {}
+    try { await rodarCli(cmd, ['--version'], process.cwd(), null, 4000); ativos.push(cmd); } catch {}
   }
   return ativos;
 };
 
-const argsSeguros = (motor) => {
+const argsSeguros = (motor, modeloOpt = '') => {
   // Evita execução de shell/edição de arquivos a partir de texto/imagem externa (prompt injection).
+  const mod = String(modeloOpt || '').toLowerCase();
   if (motor === 'claude') {
-    return ['-p', '--allowedTools', 'Read', '--disallowedTools', 'Bash,Write,Edit,MultiEdit,WebFetch,WebSearch'];
+    const claudeMod = (mod === 'analitico' || mod === 'equilibrado' || mod === 'sonnet') ? 'sonnet' : 'haiku';
+    return ['-p', '--model', claudeMod, '--allowedTools', 'Read', '--disallowedTools', 'Bash,Write,Edit,MultiEdit,WebFetch,WebSearch'];
   }
-  return MODELO_AGY ? ['-p', '--model', MODELO_AGY] : ['-p'];
+  let agyMod = 'Gemini Helium (Low)';
+  if (mod === 'equilibrado') agyMod = 'Gemini Helium (Medium)';
+  else if (mod === 'analitico' || mod === 'neon') agyMod = 'Gemini Neon (Medium)';
+  return ['--disable-slash-commands', '--output-format', 'text', '--print-timeout', '45s', '--model', agyMod];
+};
+
+let cacheMotores = { ts: 0, lista: null };
+const detectarMotoresRapido = async () => {
+  if (cacheMotores.lista !== null && Date.now() - cacheMotores.ts < 60000) return cacheMotores.lista;
+  const lista = await detectarMotores();
+  cacheMotores = { ts: Date.now(), lista };
+  return lista;
 };
 
 const servidor = createServer(async (req, res) => {
@@ -125,8 +138,8 @@ const servidor = createServer(async (req, res) => {
 
     const url = new URL(req.url || '/', `http://${HOST}:${PORTA}`);
     if (req.method === 'GET' && url.pathname === '/health') {
-      const motores = await detectarMotores();
-      return responder(req, res, 200, { ok: true, motores, modo: MOTOR, modelo: MODELO_AGY });
+      const motores = await detectarMotoresRapido();
+      return responder(req, res, 200, { ok: true, motores, modo: MOTOR, modelo: MODELO_AGY, rapido: true });
     }
 
     if (req.method === 'POST' && url.pathname === '/ia') {
@@ -157,13 +170,32 @@ const servidor = createServer(async (req, res) => {
           textos.join('\n\n'),
         ].filter(Boolean).join('\n\n');
 
-        const ordem = MOTOR === 'agy' ? ['agy'] : MOTOR === 'claude' ? ['claude'] : ['agy', 'claude'];
+        const motorReq = ['agy', 'claude', 'auto'].includes(String(payload?.motor || '').toLowerCase())
+          ? String(payload.motor).toLowerCase()
+          : MOTOR;
+        const modeloReq = ['padrao', 'rapido', 'equilibrado', 'analitico', 'helium', 'neon', 'haiku', 'sonnet'].includes(String(payload?.modelo || '').toLowerCase())
+          ? String(payload.modelo).toLowerCase()
+          : 'rapido';
+        const ordem = motorReq === 'agy' ? ['agy'] : motorReq === 'claude' ? ['claude'] : ['agy', 'claude'];
         let ultimoErro = null;
         for (const m of ordem) {
           try {
-            const out = await rodarCli(m, argsSeguros(m), dirTmp, prompt);
+            const baseArgs = argsSeguros(m, modeloReq);
+            let args = baseArgs;
+            let stdinTxt = prompt;
+            if (m === 'agy') {
+              stdinTxt = null;
+              let promptArg = prompt;
+              if (prompt.length > 6000) {
+                const promptArq = join(dirTmp, 'prompt.txt');
+                await writeFile(promptArq, prompt, 'utf8');
+                promptArg = `Leia integralmente as instruções e os dados em ${promptArq} e responda APENAS com o JSON válido solicitado.`;
+              }
+              args = [...baseArgs, '--add-dir', dirTmp, '-p', promptArg];
+            }
+            const out = await rodarCli(m, args, dirTmp, stdinTxt, ordem.length > 1 ? 30000 : 48000);
             const dados = extrairJson(out);
-            return responder(req, res, 200, { ok: true, motor: m, dados });
+            return responder(req, res, 200, { ok: true, motor: m, modelo: modeloReq, dados });
           } catch (e) {
             ultimoErro = e;
           }

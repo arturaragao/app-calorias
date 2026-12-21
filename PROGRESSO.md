@@ -1,6 +1,8 @@
 # PROGRESSO
 
-**Etapa atual:** v56 (**Dieta** — tela de IA limpa sem avisos desnecessários de chave local ou IA do Chrome).
+**Etapa atual:** v57 (**Dieta** — correção definitiva da Ponte Tailscale (`agy`/`claude`) + seletor de motor/modelo no Ler rótulo com Tailscale como padrão).
+
+**Dieta v57 (2026-12-21)** — Corrige `scripts/ponte-ia.mjs` (flags do `agy` antes de `-p` e nomes reais de modelo `Gemini Helium (Low/Medium)` / `Gemini Neon (Medium)` + `--model haiku|sonnet` no Claude + cache de `/health`); adiciona ping rápido (2,5 s) para nunca travar 90 s quando o Tailscale está offline; `Ler rótulo` passa a detectar Tailscale automaticamente como padrão com seletor rápido de motor (Antigravity / Claude Code / Gemini) e perfil (Rápido / Equilibrado / Mais analítico), além de botões Cancelar e Usar Gemini durante o carregamento.
 
 **Dieta v56 (2026-12-21)** — Remove o aviso "IA do Chrome não disponível neste aparelho" e recolhe o campo opcional de chave local quando o servidor compartilhado está ativo; atualiza mensagens antigas de "cadastre sua chave" em Nutrição, Assistentes IA e erro interno para orientar o login Google no topo.
 

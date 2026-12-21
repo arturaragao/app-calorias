@@ -1730,7 +1730,7 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
       throw new Error('graficoExercicioSVG sem pontos/tooltip interativos');
     }
     const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-    if (!sw.includes("const VERSAO = 'v56'")) throw new Error('sw.js não está em v56');
+    if (!sw.includes("const VERSAO = 'v57'")) throw new Error('sw.js não está em v57');
     if (/caches\.open\([^)]*midia/.test(sw) || sw.includes("resp.type === 'opaque'")) {
       throw new Error('sw.js ainda faz cache opaco pesado!');
     }
@@ -3326,6 +3326,14 @@ t('v50-a: lógica pura do arrastar (moverIndice)', async () => {
     }
     if (cfgSrc.includes('IA do Chrome não disponível')) {
       throw new Error('config.js não deve exibir "IA do Chrome não disponível"');
+    }
+    const ponteSrc = readFileSync(new URL('../scripts/ponte-ia.mjs', import.meta.url), 'utf8');
+    if (!ponteSrc.includes('Gemini Helium (Low)') || !ponteSrc.includes("'-p', promptArg")) {
+      throw new Error('ponte-ia.mjs precisa usar nome de modelo válido e -p no fim para agy');
+    }
+    const fotoIaSrc = readFileSync(new URL('../js/views/foto-ia.js', import.meta.url), 'utf8');
+    if (!fotoIaSrc.includes('rotMotor') || !fotoIaSrc.includes('verificarPonteRapido')) {
+      throw new Error('foto-ia.js precisa do seletor de motor/modelo Tailscale');
     }
   });
 }

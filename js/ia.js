@@ -10,6 +10,7 @@ import { lerWorkerUrl, lerSessaoWorker, chamarGeminiPeloWorker } from './worker-
 
 const CHAVE_LS = 'geminiChave', MODELO_LS = 'geminiModelo';
 const PONTE_URL_LS = 'ponteIaUrl', PONTE_TOKEN_LS = 'ponteIaToken', PONTE_MODO_LS = 'ponteIaModo';
+const PONTE_MOTOR_LS = 'ponteIaMotor', PONTE_MODELO_LS = 'ponteIaModelo';
 // Ordem de tentativa: o primeiro que existir para a chave é lembrado (modelos mudam de nome com o tempo).
 export const MODELOS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-3-flash-preview'];
 const PERFIL_MODELO_LS = 'geminiPerfilModelo';
@@ -46,13 +47,46 @@ export const salvarChave = (c) => {
 export const lerPonte = () => ({
   url: ls(PONTE_URL_LS).replace(/\/+$/, ''),
   token: ls(PONTE_TOKEN_LS),
-  modo: ls(PONTE_MODO_LS) || 'auto',   // 'auto' | 'ponte' | 'gemini'
+  modo: ls(PONTE_MODO_LS) || 'auto',       // 'auto' | 'ponte' | 'gemini'
+  motor: ls(PONTE_MOTOR_LS) || 'agy',      // 'agy' | 'claude' | 'auto'
+  modelo: ls(PONTE_MODELO_LS) || 'rapido', // 'rapido' | 'equilibrado' | 'analitico'
 });
-export const salvarPonte = ({ url = '', token = '', modo = 'auto' } = {}) => {
-  ls(PONTE_URL_LS, String(url || '').trim().replace(/\/+$/, ''));
-  ls(PONTE_TOKEN_LS, String(token || '').trim());
-  ls(PONTE_MODO_LS, ['auto', 'ponte', 'gemini'].includes(modo) ? modo : 'auto');
+export const salvarPonte = ({ url, token, modo, motor, modelo } = {}) => {
+  if (url !== undefined) ls(PONTE_URL_LS, String(url || '').trim().replace(/\/+$/, ''));
+  if (token !== undefined) ls(PONTE_TOKEN_LS, String(token || '').trim());
+  if (modo !== undefined) ls(PONTE_MODO_LS, ['auto', 'ponte', 'gemini'].includes(modo) ? modo : 'auto');
+  if (motor !== undefined) ls(PONTE_MOTOR_LS, ['agy', 'claude', 'auto'].includes(motor) ? motor : 'agy');
+  if (modelo !== undefined) ls(PONTE_MODELO_LS, ['rapido', 'equilibrado', 'analitico'].includes(modelo) ? modelo : 'rapido');
+  if (url !== undefined || token !== undefined) cachePonteHealth = { ts: 0, res: null };
 };
+let cachePonteHealth = { ts: 0, res: null };
+export async function verificarPonteRapido({ forcar = false, timeoutMs = 2500 } = {}) {
+  const { url, token } = lerPonte();
+  if (!url) return { ok: false, motivo: 'nao_configurada' };
+  if (!forcar && cachePonteHealth.res && Date.now() - cachePonteHealth.ts < 20000) {
+    return cachePonteHealth.res;
+  }
+  const ctrl = new AbortController();
+  const tm = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetch(`${url}/health`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      signal: ctrl.signal,
+    });
+    const j = await r.json().catch(() => ({}));
+    const res = r.ok && j.ok
+      ? { ok: true, motores: j.motores || [], modelo: j.modelo || '' }
+      : { ok: false, motivo: `http_${r.status}` };
+    cachePonteHealth = { ts: Date.now(), res };
+    return res;
+  } catch {
+    const res = { ok: false, motivo: 'offline' };
+    cachePonteHealth = { ts: Date.now(), res };
+    return res;
+  } finally {
+    clearTimeout(tm);
+  }
+}
 export async function testarPonte() {
   const { url, token } = lerPonte();
   if (!url) throw new Error('Informe o endereço da Ponte Privada.');
@@ -62,6 +96,7 @@ export async function testarPonte() {
     const r = await fetch(`${url}/health`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: ctrl.signal });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.ok) throw new Error(j?.erro || `Ponte respondeu HTTP ${r.status}`);
+    cachePonteHealth = { ts: Date.now(), res: { ok: true, motores: j.motores || [], modelo: j.modelo || '' } };
     return j;
   } finally { clearTimeout(tm); }
 }
@@ -597,42 +632,52 @@ export async function rotuloCota({ comImagem = false, preferirPrivada = false } 
   return '';
 }
 
-async function chamarPonte(partes, esquema, tarefa = '') {
+async function chamarPonte(partes, esquema, { tarefa = '', motor = 'agy', modelo = 'rapido' } = {}) {
   const { url, token } = lerPonte();
   if (!url) throw new Error('Ponte Privada não configurada (Configurações › IA).');
   const payloadPartes = await Promise.all(partes.map(async (p) => (
     p.blob ? { tipo: 'imagem', mime: p.blob.type || 'image/jpeg', data: await blobBase64(p.blob) } : { tipo: 'texto', text: p.text }
   )));
   const ctrl = new AbortController();
-  const tm = setTimeout(() => ctrl.abort(), 90000);
+  const tm = setTimeout(() => ctrl.abort(), 52000);
   try {
     const r = await fetch(`${url}/ia`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify({ partes: payloadPartes, esquema, tarefa }),
+      body: JSON.stringify({ partes: payloadPartes, esquema, tarefa, motor, modelo }),
       signal: ctrl.signal,
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.ok) throw new Error(j?.erro || `Erro na Ponte Privada (${r.status}).`);
     return j.dados;
+  } catch (e) {
+    if (e?.name === 'AbortError') throw new Error('A Ponte Privada demorou demais (52 s).');
+    throw e;
   } finally { clearTimeout(tm); }
 }
 
-/** Chamada genérica: Ponte Privada → IA do Chrome → Gemini. Para fotos privadas, nunca faz fallback externo silencioso. */
-async function chamar(partes, esquema, { preferirPrivada = false, permitirExterno = true, tarefa = '' } = {}) {
+/** Chamada genérica: Ponte Privada (Tailscale, se online) → IA do Chrome → Gemini (Cloudflare). */
+async function chamar(partes, esquema, { preferirPrivada = false, permitirExterno = true, tarefa = '', motorForcado = null, ponteMotor = null, ponteModelo = null } = {}) {
   const ponte = lerPonte();
   const comImagem = partes.some((p) => p.blob);
-  const usaWorker = !!(lerWorkerUrl() && lerSessaoWorker());
-  const tentarPonte = ponte.url && ponte.modo !== 'gemini' && (ponte.modo === 'ponte' || preferirPrivada || (!lerChave() && !usaWorker));
+  const tentarPonte = motorForcado !== 'gemini' && ponte.url && (motorForcado === 'ponte' || ponte.modo !== 'gemini');
   if (tentarPonte) {
-    try { return await chamarPonte(partes, esquema, tarefa); }
-    catch (e) {
-      if (ponte.modo === 'ponte' || !permitirExterno) throw e;
-      console.warn('Ponte Privada indisponível; tentando fallback', e);
+    const hp = await verificarPonteRapido();
+    if (hp.ok || ponte.modo === 'ponte' || motorForcado === 'ponte') {
+      try {
+        return await chamarPonte(partes, esquema, {
+          tarefa,
+          motor: ponteMotor || ponte.motor || 'agy',
+          modelo: ponteModelo || ponte.modelo || 'rapido',
+        });
+      } catch (e) {
+        if (ponte.modo === 'ponte' || !permitirExterno) throw e;
+        console.warn('Ponte Privada indisponível; usando servidor Gemini', e);
+      }
     }
   }
   if (!permitirExterno) throw new Error('Configure a Ponte Privada (Configurações › IA) ou autorize o envio ao Gemini.');
-  if (await localDisponivel(comImagem)) {
+  if (motorForcado !== 'gemini' && await localDisponivel(comImagem)) {
     try { return await promptLocal(partes, esquema); } catch (e) { console.warn('IA do Chrome falhou; usando o Gemini', e); }
   }
   const rapido = optsRapido(tarefa);
@@ -805,7 +850,7 @@ export async function estimarTexto(texto) {
  * Foto(s) do rótulo (1–3: tabela, frente, ingredientes) → UMA única chamada de IA.
  * Aceita um Blob (compatibilidade), array de Blobs ou lista [{ tipo, blob }].
  */
-export async function lerRotulo(entrada, { dica = '' } = {}) {
+export async function lerRotulo(entrada, { dica = '', motorForcado = null, ponteMotor = null, ponteModelo = null } = {}) {
   const bruto = Array.isArray(entrada) ? entrada : [entrada];
   const itens = bruto
     .map((x) => (x && x.blob ? { tipo: x.tipo || '', blob: x.blob } : { tipo: '', blob: x }))
@@ -821,7 +866,7 @@ export async function lerRotulo(entrada, { dica = '' } = {}) {
   const extra = (ordemTxt.length ? `\nOrdem das imagens: ${ordemTxt.join('; ')}.` : '')
     + (dica ? `\nDica do usuário: ${dica}` : '');
   partes.push({ text: PROMPT_ROTULO_MULTI + extra });
-  const o = await chamar(partes, ESQUEMA_ROTULO_MULTI, { tarefa: 'ler-rotulo' });
+  const o = await chamar(partes, ESQUEMA_ROTULO_MULTI, { tarefa: 'ler-rotulo', motorForcado, ponteMotor, ponteModelo });
   return normalizarRotuloMulti(o);
 }
 

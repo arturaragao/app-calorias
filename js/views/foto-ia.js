@@ -10,6 +10,7 @@ import { criarItem, criarItemRapido, adicionarItem, nutrientesPorGramas, NUTRIEN
 import { comprimir, comprimirDataUrl, dataUrlParaBlob, fotosDe, gravarFotos } from '../photos.js';
 import {
   estimarFoto, estimarTexto, estimarCardapio, lerRotulo, salvarChave, chaveValida, motorIA, rotuloCota,
+  lerPonte, salvarPonte, verificarPonteRapido,
   lerRascunhoRotulo, salvarRascunhoRotulo, limparRascunhoRotulo, rascunhoTemConteudo, normalizarRascunhoRotulo,
   normalizarRotuloMulti, promptExternoRotulo, parsearJsonExterno,
   LIMITES_ROTULO_100G,
@@ -349,6 +350,64 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
   let jsonExternoTxt = '';
   let ctrlEq = null;
   let eqSelecionado = null;
+  let ponteEstado = { ok: false, checando: !!lerPonte().url, motores: [] };
+  let motorEscolha = (() => {
+    const pt = lerPonte();
+    if (pt.url && pt.modo !== 'gemini') return pt.motor === 'claude' ? 'claude' : 'agy';
+    return 'gemini';
+  })();
+  let modeloEscolha = lerPonte().modelo || 'rapido';
+  let analiseSeq = 0;
+
+  const checarPonte = async (forcar = false) => {
+    if (!lerPonte().url) { ponteEstado = { ok: false, checando: false, motores: [] }; return; }
+    ponteEstado = { ...ponteEstado, checando: true };
+    const res = await verificarPonteRapido({ forcar });
+    ponteEstado = { ok: !!res.ok, checando: false, motores: res.motores || [] };
+    if (ponteEstado.ok && lerPonte().modo !== 'gemini' && motorEscolha === 'gemini') {
+      motorEscolha = lerPonte().motor === 'claude' ? 'claude' : 'agy';
+    }
+    if (!analisando && !modoExterno && rascunho.etapa === 'captura' && p.isConnected) desenhar();
+  };
+  if (lerPonte().url) setTimeout(() => { if (p.isConnected) checarPonte(true); }, 0);
+
+  const htmlSeletorMotor = () => {
+    const pt = lerPonte();
+    if (!pt.url) return '';
+    const ok = ponteEstado.ok;
+    const dotCls = ok ? ' on' : '';
+    const stTxt = ponteEstado.checando
+      ? 'Verificando Tailscale…'
+      : ok
+        ? 'Tailscale conectado (padrão)'
+        : 'Tailscale offline — usando servidor Gemini';
+    const opcoesModelo = motorEscolha === 'claude'
+      ? [['rapido', 'Haiku (rápido · padrão)'], ['analitico', 'Sonnet (mais analítico)']]
+      : [['rapido', 'Helium baixo (rápido · padrão)'], ['equilibrado', 'Helium médio (equilibrado)'], ['analitico', 'Neon (mais analítico)']];
+    return `<div class="rot-motor-box">
+      <div class="rot-motor-st">
+        <span class="rot-motor-st-esq"><i class="rot-motor-dot${dotCls}" aria-hidden="true"></i><span>${stTxt}</span></span>
+        ${!ok && !ponteEstado.checando ? '<button type="button" class="btn texto peq" data-rechecar-ponte style="min-height:32px;padding:0 6px">Reconectar</button>' : ''}
+      </div>
+      ${ok ? `<div class="rot-motor-grid">
+        <select name="rotMotor" aria-label="Motor de IA">
+          <option value="agy" ${motorEscolha === 'agy' ? 'selected' : ''}>Antigravity (Tailscale)</option>
+          <option value="claude" ${motorEscolha === 'claude' ? 'selected' : ''}>Claude Code (Tailscale)</option>
+          <option value="gemini" ${motorEscolha === 'gemini' ? 'selected' : ''}>Gemini (servidor)</option>
+        </select>
+        ${motorEscolha !== 'gemini' ? `<select name="rotModelo" aria-label="Modelo">
+          ${opcoesModelo.map(([v, r]) => `<option value="${v}" ${modeloEscolha === v || (motorEscolha === 'claude' && modeloEscolha === 'equilibrado' && v === 'analitico') ? 'selected' : ''}>${r}</option>`).join('')}
+        </select>` : ''}
+      </div>` : ''}
+    </div>`;
+  };
+
+  const rotuloMotorAtivo = () => {
+    if (!ponteEstado.ok || motorEscolha === 'gemini') return 'servidor Gemini';
+    if (motorEscolha === 'claude') return `Tailscale (Claude · ${modeloEscolha === 'rapido' ? 'Haiku' : 'Sonnet'})`;
+    const m = modeloEscolha === 'analitico' ? 'Neon' : modeloEscolha === 'equilibrado' ? 'Helium médio' : 'Helium rápido';
+    return `Tailscale (Antigravity · ${m})`;
+  };
 
   const persistirAgora = async () => {
     clearTimeout(timerSave);
@@ -368,6 +427,8 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
     id: ID_FOLHA_ROTULO,
     foco: false,
     fechar: () => {
+      analiseSeq++;
+      analisando = false;
       window.removeEventListener('pagehide', onHide);
       clearTimeout(timerEq);
       limparFolhaAberta();
@@ -445,6 +506,7 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
         <input type="text" name="dicaRotulo" maxlength="140" value="${esc(rascunho.dica)}" placeholder="ex.: embalagem de 1 kg, porção de 2 fatias"></label>
       ${semTabela ? `<p class="nota alerta">${ic('triangle-alert', 'p')} A tabela nutricional não foi adicionada. A IA vai identificar nome, ingredientes e NOVA, mas pode faltar kcal/macros.</p>` : ''}
       ${erroCaptura ? `<p class="erro">${esc(erroCaptura)}</p>` : ''}
+      ${htmlSeletorMotor()}
       <button type="button" class="btn prim bloco" data-analisar ${qtd ? '' : 'disabled'}>
         ${qtd ? `Analisar rótulo (${qtd} ${qtd === 1 ? 'foto' : 'fotos'})` : 'Adicione ao menos 1 foto'}
       </button>
@@ -475,7 +537,11 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
       <div class="rot-loading-thumbs">${SLOTS_ROTULO.filter((s) => rascunho.fotos[s.id]).map((s) =>
         `<img src="${rascunho.fotos[s.id]}" alt="${esc(s.titulo)}" decoding="async">`).join('')}</div>
       <div class="esqueleto"><i></i><i class="medio"></i><i></i></div>
-      <p class="mudo" style="text-align:center;margin:6px 0 0">Analisando ${nFotos()} ${nFotos() === 1 ? 'foto' : 'fotos'} em uma chamada…</p>
+      <p class="mudo" style="text-align:center;margin:6px 0 8px">Analisando ${nFotos()} ${nFotos() === 1 ? 'foto' : 'fotos'} via <b>${esc(rotuloMotorAtivo())}</b>…</p>
+      <div class="grade2">
+        <button type="button" class="btn peq suave" data-cancelar-analise>Cancelar</button>
+        ${ponteEstado.ok && motorEscolha !== 'gemini' ? '<button type="button" class="btn peq" data-usar-gemini-agora>Usar Gemini</button>' : '<button type="button" class="btn peq" data-rotulo-externo-carreg>App Gemini/Claude</button>'}
+      </div>
     </div>`;
 
   const htmlRevisao = () => {
@@ -597,15 +663,30 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
     }
   };
 
-  const analisar = async () => {
+  const analisar = async ({ forcarGemini = false } = {}) => {
     const entradasSlots = SLOTS_ROTULO.filter((s) => rascunho.fotos[s.id]);
-    if (!entradasSlots.length || analisando) return;
+    if (!entradasSlots.length) return;
+    const minha = ++analiseSeq;
+    let usarPonte = !forcarGemini && ponteEstado.ok && motorEscolha !== 'gemini';
+    if (!forcarGemini && !ponteEstado.ok && ponteEstado.checando && motorEscolha !== 'gemini' && lerPonte().url) {
+      const hp = await verificarPonteRapido();
+      if (minha !== analiseSeq || !p.isConnected) return;
+      ponteEstado = { ok: !!hp.ok, checando: false, motores: hp.motores || [] };
+      usarPonte = ponteEstado.ok;
+    }
     analisando = true;
     erroCaptura = '';
+    if (forcarGemini) motorEscolha = 'gemini';
     desenhar();
     try {
       const entradas = await Promise.all(entradasSlots.map(async (s) => ({ tipo: s.id, blob: await dataUrlParaBlob(rascunho.fotos[s.id]) })));
-      const res = await lerRotulo(entradas, { dica: rascunho.dica });
+      const res = await lerRotulo(entradas, {
+        dica: rascunho.dica,
+        motorForcado: usarPonte ? 'ponte' : 'gemini',
+        ponteMotor: usarPonte ? motorEscolha : null,
+        ponteModelo: usarPonte ? modeloEscolha : null,
+      });
+      if (minha !== analiseSeq || !p.isConnected) return;
       rascunho.resultado = res;
       rascunho.campos = extrairCamposResultado(res, rascunho.codigo);
       rascunho.etapa = 'revisao';
@@ -613,10 +694,13 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
       await persistirAgora();
       vibrar(12);
     } catch (e) {
+      if (minha !== analiseSeq || !p.isConnected) return;
       erroCaptura = e?.message || 'Não consegui analisar as fotos agora. Suas fotos continuam salvas no rascunho.';
     } finally {
-      analisando = false;
-      desenhar();
+      if (minha === analiseSeq && p.isConnected) {
+        analisando = false;
+        desenhar();
+      }
     }
   };
 
@@ -652,6 +736,17 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
       const arq = inp.files?.[0];
       inp.value = '';
       processarArquivoSlot(inp.dataset.arqSlot, arq);
+      return;
+    }
+    if (e.target.name === 'rotMotor') {
+      motorEscolha = e.target.value;
+      if (motorEscolha === 'agy' || motorEscolha === 'claude') salvarPonte({ motor: motorEscolha });
+      desenhar();
+      return;
+    }
+    if (e.target.name === 'rotModelo') {
+      modeloEscolha = e.target.value;
+      salvarPonte({ modelo: modeloEscolha });
       return;
     }
     if (e.target.closest('#form-rotulo-rev')) {
@@ -710,6 +805,10 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
       return;
     }
     if (e.target.closest('[data-analisar]')) return analisar();
+    if (e.target.closest('[data-rechecar-ponte]')) { checarPonte(true); return desenhar(); }
+    if (e.target.closest('[data-cancelar-analise]')) { analiseSeq++; analisando = false; desenhar(); return; }
+    if (e.target.closest('[data-usar-gemini-agora]')) return analisar({ forcarGemini: true });
+    if (e.target.closest('[data-rotulo-externo-carreg]')) { analiseSeq++; analisando = false; erroCaptura = ''; modoExterno = true; desenhar(); return; }
     if (e.target.closest('[data-rotulo-externo]')) { erroCaptura = ''; modoExterno = true; desenhar(); return; }
     if (e.target.closest('[data-ext-voltar]')) { erroCaptura = ''; modoExterno = false; desenhar(); return; }
     if (e.target.closest('[data-ext-copiar]')) {

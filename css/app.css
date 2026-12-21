@@ -2094,3 +2094,27 @@ body:has(.nav[hidden]) .sync-dot { display: none; }
 .cam-disparo:disabled { opacity: 0.45; }
 .ext-rot-links { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0; }
 .ext-rot-ta { width: 100%; min-height: 120px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-12); }
+
+/* ---------- v57: seletor rápido de motor/modelo (Tailscale padrão) no Ler rótulo ---------- */
+.rot-motor-box {
+  margin: 10px 0 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--borda);
+  background: var(--sup-alto, rgba(255, 255, 255, 0.03));
+}
+.rot-motor-st {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-12);
+  color: var(--txt2);
+  margin-bottom: 6px;
+}
+.rot-motor-st-esq { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.rot-motor-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--txt2); flex: none; }
+.rot-motor-dot.on { background: #22c55e; }
+.rot-motor-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.rot-motor-grid select { min-height: 44px; font-size: var(--fs-13); }
+@media (max-width: 400px) { .rot-motor-grid { grid-template-columns: 1fr; } }

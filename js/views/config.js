@@ -287,10 +287,22 @@ export async function render(tela) {
           <label class="campo"><span>Endereço da ponte (use HTTPS via <code>tailscale serve</code>)</span><input type="url" name="ponteUrl" value="${esc(lerPonte().url)}" placeholder="https://sua-maquina.sua-tailnet.ts.net" autocomplete="off"></label>
           <label class="campo"><span>Token</span><input type="password" name="ponteToken" value="${esc(lerPonte().token)}" placeholder="Token definido em PONTE_TOKEN" autocomplete="off"></label>
           <label class="campo"><span>Modo de uso</span><select name="ponteModo">
-            <option value="auto" ${lerPonte().modo === 'auto' ? 'selected' : ''}>Automático (Ponte para privacidade / Gemini no dia a dia)</option>
+            <option value="auto" ${lerPonte().modo === 'auto' ? 'selected' : ''}>Automático (usa Tailscale quando conectado, senão servidor)</option>
             <option value="ponte" ${lerPonte().modo === 'ponte' ? 'selected' : ''}>Só Ponte Privada</option>
-            <option value="gemini" ${lerPonte().modo === 'gemini' ? 'selected' : ''}>Só Gemini / IA do Chrome</option>
+            <option value="gemini" ${lerPonte().modo === 'gemini' ? 'selected' : ''}>Só servidor Gemini</option>
           </select></label>
+          <div class="grade2">
+            <label class="campo"><span>Motor padrão da ponte</span><select name="ponteMotor">
+              <option value="agy" ${lerPonte().motor === 'agy' ? 'selected' : ''}>Antigravity (padrão)</option>
+              <option value="claude" ${lerPonte().motor === 'claude' ? 'selected' : ''}>Claude Code</option>
+              <option value="auto" ${lerPonte().motor === 'auto' ? 'selected' : ''}>Automático (agy → claude)</option>
+            </select></label>
+            <label class="campo"><span>Perfil padrão</span><select name="ponteModelo">
+              <option value="rapido" ${lerPonte().modelo === 'rapido' ? 'selected' : ''}>Rápido (Helium / Haiku)</option>
+              <option value="equilibrado" ${lerPonte().modelo === 'equilibrado' ? 'selected' : ''}>Equilibrado</option>
+              <option value="analitico" ${lerPonte().modelo === 'analitico' ? 'selected' : ''}>Mais analítico (Neon / Sonnet)</option>
+            </select></label>
+          </div>
           <div class="grade2"><button class="btn prim">Salvar ponte</button><button type="button" class="btn suave" data-testar-ponte>Testar conexão</button></div>
         </form>
         <p class="mudo" id="ponte-status" style="margin:8px 0 0"></p>`,
@@ -428,14 +440,16 @@ export async function render(tela) {
     const url = e.target.ponteUrl.value.trim();
     const token = e.target.ponteToken.value.trim();
     const modo = e.target.ponteModo.value;
-    salvarPonte({ url, token, modo });
+    const motor = e.target.ponteMotor.value;
+    const modelo = e.target.ponteModelo.value;
+    salvarPonte({ url, token, modo, motor, modelo });
     setResumo(tela, 'cfg-sum-ponte', resumoPonte());
     setResumo(tela, 'cfg-sum-ia', resumoIa());
     aviso(url ? 'Ponte Privada salva neste aparelho.' : 'Ponte Privada desativada.');
   };
   $('[data-testar-ponte]', tela).onclick = async () => {
     const f = $('#f-ponte', tela);
-    salvarPonte({ url: f.ponteUrl.value.trim(), token: f.ponteToken.value.trim(), modo: f.ponteModo.value });
+    salvarPonte({ url: f.ponteUrl.value.trim(), token: f.ponteToken.value.trim(), modo: f.ponteModo.value, motor: f.ponteMotor.value, modelo: f.ponteModelo.value });
     setResumo(tela, 'cfg-sum-ponte', resumoPonte());
     setResumo(tela, 'cfg-sum-ia', resumoIa());
     const st = $('#ponte-status', tela);
