@@ -61,13 +61,17 @@ No menu **⋯** de uma refeição → **Estimar por foto (IA)**, ou **Por foto**
 4. Incremente `VERSAO` em `sw.js` e em `js/versao.js` e publique.
 
 ## Ponte Privada de IA (opcional, via Tailscale)
-Para usar seu plano local do Claude Code em análises privadas (ex.: avaliação muscular por foto e revisões completas), rode no seu PC:
+Para usar seus planos locais do Antigravity e do Claude Code em análises privadas (ex.: avaliação muscular por foto e revisões completas), rode no seu PC:
 
 ```bash
 PONTE_TOKEN="troque-por-um-token-longo-16-chars+" PONTE_ORIGEM="https://seu-usuario.github.io" node scripts/ponte-ia.mjs
 ```
 
-O Antigravity (`agy`) está **pausado por segurança**: não há como bloquear, por execução, a busca na web e os subagentes. O Claude roda sem nenhuma ferramenta e sem gravar a conversa. No PC, instale ou atualize a cópia fixa com `powershell -ExecutionPolicy Bypass -File scripts\atualizar-ponte.ps1` (volta com `-Voltar`).
+- **Sem ferramentas:** Claude e Antigravity só recebem o pedido e devolvem JSON. O Antigravity roda por `agy acp` com um agente próprio sem ferramentas e um perfil descartável, apagado com a conversa ao fim de cada chamada. A ponte testa essa trava ao ligar e a cada versão nova do `agy`, confere o agente antes de enviar qualquer dado e encerra tudo no primeiro uso de ferramenta (aí o Antigravity fica pausado e o app usa o Claude).
+- **Memória do site:** a ponte mantém uma cópia só de leitura da `main` deste repositório (renovada a cada 10 min; sem internet vale a última) e põe no pedido as regras, o estado e as decisões; em pergunta sobre o app, também trechos dos documentos e do código. `/health` mostra a versão e a data dessa cópia.
+- **Partes:** `ponte-ia.mjs` (servidor), `ponte-nucleo.mjs` (motores, reaproveitável em outra ponte) e `ponte-contexto.mjs` (memória do site).
+
+No PC, instale ou atualize a cópia fixa com `powershell -ExecutionPolicy Bypass -File scripts\atualizar-ponte.ps1` (volta com `-Voltar`).
 
 Exponha em HTTPS privado com `tailscale serve` e cole o endereço (`https://<maquina>.<tailnet>.ts.net`) e o token em **Ajustes › IA › Ponte Privada**. O token fica salvo apenas no navegador do aparelho.
 

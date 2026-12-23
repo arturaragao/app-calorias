@@ -470,6 +470,7 @@ async function reabrirFolhaAposRecarga() {
 async function iniciarAppPosAuth() {
   window.removeEventListener('hashchange', navegar);
   window.addEventListener('hashchange', navegar);
+  window.addEventListener('ponte-motor', (e) => aviso(e.detail, { ms: 5000 }));
   await aplicarFixDuracao20261219();
   await navegar();
   reabrirFolhaAposRecarga();

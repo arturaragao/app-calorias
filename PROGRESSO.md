@@ -1,6 +1,8 @@
 # PROGRESSO
 
-**Etapa atual:** v59 (segurança da ponte de IA); antes: v58 (**Dieta** — salvamento local e na nuvem de todas as fotos da IA + redesign do card de rascunhos pendentes).
+**Etapa atual:** v60 (Antigravity de volta na ponte + memória do site); antes: v59 (segurança da ponte de IA), v58 (**Dieta** — salvamento local e na nuvem de todas as fotos da IA + redesign do card de rascunhos pendentes).
+
+**Dieta v60 (2026-12-23)** — Ponte de IA: Antigravity religado sem nenhuma ferramenta (trava testada ao ligar e a cada versão), Helium/Neon no seletor, e memória atualizada do app no pedido dos dois motores. Testar no celular: Ajustes › IA › testar a ponte (mostra a versão da memória); Ler rótulo pelo Antigravity; perguntar ao Nutri "o que mudou na última versão do app?".
 
 **Dieta v59 (2026-12-23)** — Segurança da ponte de IA: Antigravity pausado, Claude sem ferramentas e sem gravar conversa, erro genérico, uma chamada por vez com cancelamento, script `scripts/atualizar-ponte.ps1`. Testar no celular: Ler rótulo com o PC ligado; o seletor mostra o Antigravity pausado.
 
