@@ -9,3 +9,4 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: node tests/run.js
+      - run: node tests/ponte.test.mjs

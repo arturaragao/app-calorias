@@ -10,7 +10,7 @@ import { criarItem, criarItemRapido, adicionarItem, nutrientesPorGramas, NUTRIEN
 import { comprimir, comprimirDataUrl, dataUrlParaBlob, fotosDe, gravarFotos } from '../photos.js';
 import {
   estimarFoto, estimarTexto, estimarCardapio, lerRotulo, salvarChave, chaveValida, motorIA, rotuloCota,
-  lerPonte, salvarPonte, verificarPonteRapido,
+  lerPonte, salvarPonte, verificarPonteRapido, motorPonteEfetivo,
   lerRascunhoRotulo, salvarRascunhoRotulo, limparRascunhoRotulo, rascunhoTemConteudo, normalizarRascunhoRotulo,
   lerRascunhosMidia, salvarRascunhoMidia, removerRascunhoMidia,
   normalizarRotuloMulti, promptExternoRotulo, parsearJsonExterno,
@@ -553,15 +553,17 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
   })();
   let modeloEscolha = lerPonte().modelo || 'rapido';
   let analiseSeq = 0;
+  let ctrlAnalise = null;
 
   const checarPonte = async (forcar = false) => {
     if (!lerPonte().url) { ponteEstado = { ok: false, checando: false, motores: [] }; return; }
     ponteEstado = { ...ponteEstado, checando: true };
     const res = await verificarPonteRapido({ forcar });
-    ponteEstado = { ok: !!res.ok, checando: false, motores: res.motores || [] };
+    ponteEstado = { ok: !!res.ok, checando: false, motores: res.motores || [], pausados: res.pausados };
     if (ponteEstado.ok && lerPonte().modo !== 'gemini' && motorEscolha === 'gemini') {
       motorEscolha = lerPonte().motor === 'claude' ? 'claude' : 'agy';
     }
+    if (motorEscolha !== 'gemini') motorEscolha = motorPonteEfetivo(motorEscolha, ponteEstado);
     if (!analisando && !modoExterno && rascunho.etapa === 'captura' && p.isConnected) desenhar();
   };
   if (lerPonte().url) setTimeout(() => { if (p.isConnected) checarPonte(true); }, 0);
@@ -574,7 +576,7 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
     const stTxt = ponteEstado.checando
       ? 'Verificando Tailscale…'
       : ok
-        ? 'Tailscale conectado (padrão)'
+        ? (ponteEstado.pausados?.agy ? 'Tailscale conectado · Antigravity pausado por segurança' : 'Tailscale conectado (padrão)')
         : 'Tailscale offline — usando servidor Gemini';
     const opcoesModelo = motorEscolha === 'claude'
       ? [['rapido', 'Haiku (rápido · padrão)'], ['analitico', 'Sonnet (mais analítico)']]
@@ -586,7 +588,7 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
       </div>
       ${ok ? `<div class="rot-motor-grid">
         <select name="rotMotor" aria-label="Motor de IA">
-          <option value="agy" ${motorEscolha === 'agy' ? 'selected' : ''}>Antigravity (Tailscale)</option>
+          <option value="agy" ${motorEscolha === 'agy' ? 'selected' : ''} ${ponteEstado.pausados?.agy ? 'disabled' : ''}>Antigravity (${ponteEstado.pausados?.agy ? 'pausado por segurança' : 'Tailscale'})</option>
           <option value="claude" ${motorEscolha === 'claude' ? 'selected' : ''}>Claude Code (Tailscale)</option>
           <option value="gemini" ${motorEscolha === 'gemini' ? 'selected' : ''}>Gemini (servidor)</option>
         </select>
@@ -867,12 +869,15 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
     if (!forcarGemini && !ponteEstado.ok && ponteEstado.checando && motorEscolha !== 'gemini' && lerPonte().url) {
       const hp = await verificarPonteRapido();
       if (minha !== analiseSeq || !p.isConnected) return;
-      ponteEstado = { ok: !!hp.ok, checando: false, motores: hp.motores || [] };
+      ponteEstado = { ok: !!hp.ok, checando: false, motores: hp.motores || [], pausados: hp.pausados };
       usarPonte = ponteEstado.ok;
+      motorEscolha = motorPonteEfetivo(motorEscolha, ponteEstado);
     }
     analisando = true;
     erroCaptura = '';
     if (forcarGemini) motorEscolha = 'gemini';
+    ctrlAnalise?.abort(); // a análise anterior na ponte não é mais esperada
+    ctrlAnalise = new AbortController();
     desenhar();
     try {
       const entradas = await Promise.all(entradasSlots.map(async (s) => ({ tipo: s.id, blob: await dataUrlParaBlob(rascunho.fotos[s.id]) })));
@@ -881,6 +886,7 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
         motorForcado: usarPonte ? 'ponte' : 'gemini',
         ponteMotor: usarPonte ? motorEscolha : null,
         ponteModelo: usarPonte ? modeloEscolha : null,
+        sinal: ctrlAnalise.signal,
       });
       if (minha !== analiseSeq || !p.isConnected) return;
       rascunho.resultado = res;

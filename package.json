@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node tests/run.js"
+    "test": "node tests/run.js && node tests/ponte.test.mjs"
   },
   "devDependencies": {
     "lucide-static": "^1.54.0",

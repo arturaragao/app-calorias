@@ -1,6 +1,8 @@
 # PROGRESSO
 
-**Etapa atual:** v58 (**Dieta** — salvamento local e na nuvem de todas as fotos da IA + redesign do card de rascunhos pendentes).
+**Etapa atual:** v59 (segurança da ponte de IA); antes: v58 (**Dieta** — salvamento local e na nuvem de todas as fotos da IA + redesign do card de rascunhos pendentes).
+
+**Dieta v59 (2026-12-23)** — Segurança da ponte de IA: Antigravity pausado, Claude sem ferramentas e sem gravar conversa, erro genérico, uma chamada por vez com cancelamento, script `scripts/atualizar-ponte.ps1`. Testar no celular: Ler rótulo com o PC ligado; o seletor mostra o Antigravity pausado.
 
 **Dieta v58 (2026-12-21)** — Toda imagem enviada para análise de IA (rótulo, prato, cardápio/receita, restaurante, laudo de exame, lista/cupom e geladeira) agora é salva imediatamente no aparelho e sincronizada na nuvem até ser concluída ou descartada, com exclusão sincronizada (tombstone) entre dispositivos; corrige o alinhamento do banner "Continuar rótulo" (removendo o conflito com `button.nota`) e unifica todos os rascunhos em cards horizontais com miniatura real, status, botão Continuar/Reenviar e botão descartar no Diário e em Adicionar.
 
