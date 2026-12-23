@@ -146,7 +146,7 @@ export async function renderEspecialista(container, { papel = 'personal', aoInic
   let carregando = false;
 
   const rotuloMotor = motor === 'ponte'
-    ? 'Ponte Privada (Helium)'
+    ? 'Ponte Privada (seu PC)'
     : motor === 'gemini'
       ? (lerPerfilModelo() === 'rapido' ? 'Gemini Flash-Lite' : 'Gemini Flash')
       : motor === 'local'

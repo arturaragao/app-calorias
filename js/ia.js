@@ -76,7 +76,7 @@ export async function verificarPonteRapido({ forcar = false, timeoutMs = 2500 } 
     });
     const j = await r.json().catch(() => ({}));
     const res = r.ok && j.ok
-      ? { ok: true, motores: j.motores || [], modelo: j.modelo || '' }
+      ? { ok: true, motores: j.motores || [], modelo: j.modelo || '', pausados: j.pausados || {} }
       : { ok: false, motivo: `http_${r.status}` };
     cachePonteHealth = { ts: Date.now(), res };
     return res;
@@ -97,10 +97,13 @@ export async function testarPonte() {
     const r = await fetch(`${url}/health`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: ctrl.signal });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.ok) throw new Error(j?.erro || `Ponte respondeu HTTP ${r.status}`);
-    cachePonteHealth = { ts: Date.now(), res: { ok: true, motores: j.motores || [], modelo: j.modelo || '' } };
+    cachePonteHealth = { ts: Date.now(), res: { ok: true, motores: j.motores || [], modelo: j.modelo || '', pausados: j.pausados || {} } };
     return j;
   } finally { clearTimeout(tm); }
 }
+
+/** Motor que a ponte aceita agora: com o Antigravity pausado no PC, o pedido vai para o Claude Code. */
+export const motorPonteEfetivo = (motor, saude) => (saude?.pausados?.agy && motor !== 'claude' ? 'claude' : motor);
 
 // ---------- Prompts e esquemas ----------
 
@@ -744,7 +747,7 @@ export async function rotuloCota({ comImagem = false, preferirPrivada = false } 
   return '';
 }
 
-async function chamarPonte(partes, esquema, { tarefa = '', motor = 'agy', modelo = 'rapido' } = {}) {
+async function chamarPonte(partes, esquema, { tarefa = '', motor = 'agy', modelo = 'rapido', sinal = null } = {}) {
   const { url, token } = lerPonte();
   if (!url) throw new Error('Ponte Privada não configurada (Configurações › IA).');
   const payloadPartes = await Promise.all(partes.map(async (p) => (
@@ -752,6 +755,9 @@ async function chamarPonte(partes, esquema, { tarefa = '', motor = 'agy', modelo
   )));
   const ctrl = new AbortController();
   const tm = setTimeout(() => ctrl.abort(), 52000);
+  // desistência na tela: abortar aqui faz a ponte encerrar o processo no PC
+  const desistir = () => ctrl.abort();
+  if (sinal?.aborted) desistir(); else sinal?.addEventListener('abort', desistir, { once: true });
   try {
     const r = await fetch(`${url}/ia`, {
       method: 'POST',
@@ -765,11 +771,11 @@ async function chamarPonte(partes, esquema, { tarefa = '', motor = 'agy', modelo
   } catch (e) {
     if (e?.name === 'AbortError') throw new Error('A Ponte Privada demorou demais (52 s).');
     throw e;
-  } finally { clearTimeout(tm); }
+  } finally { clearTimeout(tm); sinal?.removeEventListener('abort', desistir); }
 }
 
 /** Chamada genérica: Ponte Privada (Tailscale, se online) → IA do Chrome → Gemini (Cloudflare). */
-async function chamar(partes, esquema, { preferirPrivada = false, permitirExterno = true, tarefa = '', motorForcado = null, ponteMotor = null, ponteModelo = null } = {}) {
+async function chamar(partes, esquema, { preferirPrivada = false, permitirExterno = true, tarefa = '', motorForcado = null, ponteMotor = null, ponteModelo = null, sinal = null } = {}) {
   const ponte = lerPonte();
   const comImagem = partes.some((p) => p.blob);
   const tentarPonte = motorForcado !== 'gemini' && ponte.url && (motorForcado === 'ponte' || ponte.modo !== 'gemini');
@@ -779,12 +785,13 @@ async function chamar(partes, esquema, { preferirPrivada = false, permitirExtern
       try {
         return await chamarPonte(partes, esquema, {
           tarefa,
-          motor: ponteMotor || ponte.motor || 'agy',
+          motor: motorPonteEfetivo(ponteMotor || ponte.motor || 'agy', hp),
           modelo: ponteModelo || ponte.modelo || 'rapido',
+          sinal,
         });
       } catch (e) {
-        if (ponte.modo === 'ponte' || !permitirExterno) throw e;
-        console.warn('Ponte Privada indisponível; usando servidor Gemini', e);
+        if (sinal?.aborted || ponte.modo === 'ponte' || !permitirExterno) throw e;
+        console.warn('Ponte Privada indisponível; usando servidor Gemini'); // sem o erro: pode citar o conteúdo enviado
       }
     }
   }
@@ -962,7 +969,7 @@ export async function estimarTexto(texto) {
  * Foto(s) do rótulo (1–3: tabela, frente, ingredientes) → UMA única chamada de IA.
  * Aceita um Blob (compatibilidade), array de Blobs ou lista [{ tipo, blob }].
  */
-export async function lerRotulo(entrada, { dica = '', motorForcado = null, ponteMotor = null, ponteModelo = null } = {}) {
+export async function lerRotulo(entrada, { dica = '', motorForcado = null, ponteMotor = null, ponteModelo = null, sinal = null } = {}) {
   const bruto = Array.isArray(entrada) ? entrada : [entrada];
   const itens = bruto
     .map((x) => (x && x.blob ? { tipo: x.tipo || '', blob: x.blob } : { tipo: '', blob: x }))
@@ -978,7 +985,7 @@ export async function lerRotulo(entrada, { dica = '', motorForcado = null, ponte
   const extra = (ordemTxt.length ? `\nOrdem das imagens: ${ordemTxt.join('; ')}.` : '')
     + (dica ? `\nDica do usuário: ${dica}` : '');
   partes.push({ text: PROMPT_ROTULO_MULTI + extra });
-  const o = await chamar(partes, ESQUEMA_ROTULO_MULTI, { tarefa: 'ler-rotulo', motorForcado, ponteMotor, ponteModelo });
+  const o = await chamar(partes, ESQUEMA_ROTULO_MULTI, { tarefa: 'ler-rotulo', motorForcado, ponteMotor, ponteModelo, sinal });
   return normalizarRotuloMulti(o);
 }
 

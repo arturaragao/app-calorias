@@ -61,11 +61,13 @@ No menu **⋯** de uma refeição → **Estimar por foto (IA)**, ou **Por foto**
 4. Incremente `VERSAO` em `sw.js` e em `js/versao.js` e publique.
 
 ## Ponte Privada de IA (opcional, via Tailscale)
-Para usar seus planos locais (`agy` ou `claude`) em análises privadas (ex.: avaliação muscular por foto e revisões completas), rode no seu PC:
+Para usar seu plano local do Claude Code em análises privadas (ex.: avaliação muscular por foto e revisões completas), rode no seu PC:
 
 ```bash
 PONTE_TOKEN="troque-por-um-token-longo-16-chars+" PONTE_ORIGEM="https://seu-usuario.github.io" node scripts/ponte-ia.mjs
 ```
+
+O Antigravity (`agy`) está **pausado por segurança**: não há como bloquear, por execução, a busca na web e os subagentes. O Claude roda sem nenhuma ferramenta e sem gravar a conversa. No PC, instale ou atualize a cópia fixa com `powershell -ExecutionPolicy Bypass -File scripts\atualizar-ponte.ps1` (volta com `-Voltar`).
 
 Exponha em HTTPS privado com `tailscale serve` e cole o endereço (`https://<maquina>.<tailnet>.ts.net`) e o token em **Ajustes › IA › Ponte Privada**. O token fica salvo apenas no navegador do aparelho.
 
