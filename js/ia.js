@@ -76,7 +76,7 @@ export async function verificarPonteRapido({ forcar = false, timeoutMs = 2500 } 
     });
     const j = await r.json().catch(() => ({}));
     const res = r.ok && j.ok
-      ? { ok: true, motores: j.motores || [], modelo: j.modelo || '', pausados: j.pausados || {} }
+      ? { ok: true, motores: j.motores || [], modelo: j.modelo || '', pausados: j.pausados || {}, contexto: j.contexto || null }
       : { ok: false, motivo: `http_${r.status}` };
     cachePonteHealth = { ts: Date.now(), res };
     return res;
@@ -97,7 +97,7 @@ export async function testarPonte() {
     const r = await fetch(`${url}/health`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: ctrl.signal });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.ok) throw new Error(j?.erro || `Ponte respondeu HTTP ${r.status}`);
-    cachePonteHealth = { ts: Date.now(), res: { ok: true, motores: j.motores || [], modelo: j.modelo || '', pausados: j.pausados || {} } };
+    cachePonteHealth = { ts: Date.now(), res: { ok: true, motores: j.motores || [], modelo: j.modelo || '', pausados: j.pausados || {}, contexto: j.contexto || null } };
     return j;
   } finally { clearTimeout(tm); }
 }
@@ -747,6 +747,9 @@ export async function rotuloCota({ comImagem = false, preferirPrivada = false } 
   return '';
 }
 
+/** Aviso quando a ponte respondeu com um motor diferente do pedido ('' = o mesmo). */
+export const avisoTrocaMotor = (pedido, respondeu) => (pedido === 'agy' && respondeu === 'claude' ? 'O Antigravity não respondeu; quem analisou foi o Claude Code.' : '');
+
 async function chamarPonte(partes, esquema, { tarefa = '', motor = 'agy', modelo = 'rapido', sinal = null } = {}) {
   const { url, token } = lerPonte();
   if (!url) throw new Error('Ponte Privada não configurada (Configurações › IA).');
@@ -767,6 +770,8 @@ async function chamarPonte(partes, esquema, { tarefa = '', motor = 'agy', modelo
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.ok) throw new Error(j?.erro || `Erro na Ponte Privada (${r.status}).`);
+    const troca = avisoTrocaMotor(motor, j.motor);
+    if (troca) globalThis.dispatchEvent?.(new CustomEvent('ponte-motor', { detail: troca })); // o app.js mostra
     return j.dados;
   } catch (e) {
     if (e?.name === 'AbortError') throw new Error('A Ponte Privada demorou demais (52 s).');

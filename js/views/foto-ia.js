@@ -576,7 +576,7 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
     const stTxt = ponteEstado.checando
       ? 'Verificando Tailscale…'
       : ok
-        ? (ponteEstado.pausados?.agy ? 'Tailscale conectado · Antigravity pausado por segurança' : 'Tailscale conectado (padrão)')
+        ? (ponteEstado.pausados?.agy ? 'Tailscale conectado · Antigravity pausado, usando o Claude' : 'Tailscale conectado (padrão)')
         : 'Tailscale offline — usando servidor Gemini';
     const opcoesModelo = motorEscolha === 'claude'
       ? [['rapido', 'Haiku (rápido · padrão)'], ['analitico', 'Sonnet (mais analítico)']]
@@ -588,7 +588,7 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
       </div>
       ${ok ? `<div class="rot-motor-grid">
         <select name="rotMotor" aria-label="Motor de IA">
-          <option value="agy" ${motorEscolha === 'agy' ? 'selected' : ''} ${ponteEstado.pausados?.agy ? 'disabled' : ''}>Antigravity (${ponteEstado.pausados?.agy ? 'pausado por segurança' : 'Tailscale'})</option>
+          <option value="agy" ${motorEscolha === 'agy' ? 'selected' : ''} ${ponteEstado.pausados?.agy ? 'disabled' : ''}>Antigravity (${ponteEstado.pausados?.agy ? 'pausado' : 'Tailscale'})</option>
           <option value="claude" ${motorEscolha === 'claude' ? 'selected' : ''}>Claude Code (Tailscale)</option>
           <option value="gemini" ${motorEscolha === 'gemini' ? 'selected' : ''}>Gemini (servidor)</option>
         </select>

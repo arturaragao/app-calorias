@@ -7,17 +7,17 @@ $ErrorActionPreference = 'Stop'
 
 $pasta    = Join-Path $env:USERPROFILE '.ponte-dieta'
 $anterior = Join-Path $pasta 'anterior'
+$arquivos = 'ponte-ia.mjs', 'ponte-nucleo.mjs', 'ponte-contexto.mjs'
 $copia    = Join-Path $pasta 'ponte-ia.mjs'
 $cmd      = Join-Path $pasta 'rodar-ponte.cmd'
 $vbs      = Join-Path $pasta 'ponte-oculto.vbs'
-$novo     = Join-Path $PSScriptRoot 'ponte-ia.mjs'
 $semBom   = New-Object System.Text.UTF8Encoding($false)
 
 foreach ($f in $cmd, $vbs) { if (-not (Test-Path $f)) { throw "Nao encontrei $f" } }
 
-# So a ponte: node rodando um arquivo ponte-ia.mjs.
+# So a ponte desta pasta (.ponte-dieta): outra ponte-ia.mjs aberta no PC (testes, outro projeto) fica de pe.
 function Get-Ponte {
-  Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match '[\\/]ponte-ia\.mjs"?\s*$' }
+  Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match ('[\s"]' + [regex]::Escape($copia) + '"?\s*$') }
 }
 function Stop-Ponte {
   foreach ($p in @(Get-Ponte)) { & taskkill.exe /PID $p.ProcessId /T /F | Out-Null }
@@ -30,8 +30,10 @@ function Start-Ponte {
 }
 function Restore-Anterior {
   Copy-Item (Join-Path $anterior 'rodar-ponte.cmd') $cmd -Force
-  $antiga = Join-Path $anterior 'ponte-ia.mjs'
-  if (Test-Path $antiga) { Copy-Item $antiga $copia -Force }
+  foreach ($a in $arquivos) {
+    $antiga = Join-Path $anterior $a
+    if (Test-Path $antiga) { Copy-Item $antiga (Join-Path $pasta $a) -Force }
+  }
 }
 
 if ($Voltar) {
@@ -43,8 +45,10 @@ if ($Voltar) {
   return
 }
 
-& node.exe --check $novo
-if ($LASTEXITCODE -ne 0) { throw 'O arquivo novo tem erro de sintaxe; nada foi alterado.' }
+foreach ($a in $arquivos) {
+  & node.exe --check (Join-Path $PSScriptRoot $a)
+  if ($LASTEXITCODE -ne 0) { throw "$a tem erro de sintaxe; nada foi alterado." }
+}
 
 $linhas = [IO.File]::ReadAllLines($cmd, $semBom)
 $achou = $false
@@ -55,11 +59,15 @@ if (-not $achou) { throw 'rodar-ponte.cmd nao cita ponte-ia.mjs; nada foi altera
 
 New-Item -ItemType Directory -Force $anterior | Out-Null
 Copy-Item $cmd (Join-Path $anterior 'rodar-ponte.cmd') -Force
-if (Test-Path $copia) { Copy-Item $copia (Join-Path $anterior 'ponte-ia.mjs') -Force }
+foreach ($a in $arquivos) {
+  $atual = Join-Path $pasta $a
+  $guardada = Join-Path $anterior $a
+  if (Test-Path $atual) { Copy-Item $atual $guardada -Force } elseif (Test-Path $guardada) { Remove-Item $guardada -Force }
+}
 
 Stop-Ponte
 try {
-  Copy-Item $novo $copia -Force
+  foreach ($a in $arquivos) { Copy-Item (Join-Path $PSScriptRoot $a) (Join-Path $pasta $a) -Force }
   [IO.File]::WriteAllLines($cmd, [string[]]$linhas, $semBom)
   Start-Ponte
 } catch {

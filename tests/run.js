@@ -1730,7 +1730,7 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
       throw new Error('graficoExercicioSVG sem pontos/tooltip interativos');
     }
     const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-    if (!sw.includes("const VERSAO = 'v59'")) throw new Error('sw.js não está em v59');
+    if (!sw.includes("const VERSAO = 'v60'")) throw new Error('sw.js não está em v60');
     if (/caches\.open\([^)]*midia/.test(sw) || sw.includes("resp.type === 'opaque'")) {
       throw new Error('sw.js ainda faz cache opaco pesado!');
     }
@@ -3445,9 +3445,9 @@ t('v50-a: lógica pura do arrastar (moverIndice)', async () => {
     if (cfgSrc.includes('IA do Chrome não disponível')) {
       throw new Error('config.js não deve exibir "IA do Chrome não disponível"');
     }
-    const ponteSrc = readFileSync(new URL('../scripts/ponte-ia.mjs', import.meta.url), 'utf8');
-    if (/spawn\(\s*'agy'|execFile\(/.test(ponteSrc) || !ponteSrc.includes("'--tools', ''")) {
-      throw new Error('ponte-ia.mjs não pode chamar o agy (pausado) e o claude deve rodar sem ferramentas');
+    const [ponteSrc, nucleoSrc] = ['ponte-ia', 'ponte-nucleo'].map((n) => readFileSync(new URL('../scripts/' + n + '.mjs', import.meta.url), 'utf8'));
+    if (/child_process/.test(ponteSrc) || !nucleoSrc.includes("'--tools', ''") || !/^tools: \[\]$/m.test(nucleoSrc) || !nucleoSrc.includes("'acp'")) {
+      throw new Error('a ponte só abre motores pelo núcleo: claude sem ferramentas e agy por acp com agente de tools: []');
     }
     const fotoIaSrc = readFileSync(new URL('../js/views/foto-ia.js', import.meta.url), 'utf8');
     if (!fotoIaSrc.includes('rotMotor') || !fotoIaSrc.includes('verificarPonteRapido')) {
@@ -3463,6 +3463,7 @@ t('Ponte: com agy pausado o app pede ao Claude; sem pausa mantém a escolha', ()
   eq(m('auto', { pausados: { agy: 'x' } }), 'claude');
   eq(m('agy', { pausados: {} }), 'agy');
   eq(m('claude', null), 'claude');
+  eq([['agy', 'claude'], ['agy', 'agy'], ['claude', 'claude'], ['auto', 'claude']].map((p) => !!IAponte.avisoTrocaMotor(...p)).join(), 'true,false,false,false');
 });
 
 // ---------- Resultado ----------

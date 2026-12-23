@@ -282,7 +282,7 @@ export async function render(tela) {
         idResumo: 'cfg-sum-ponte',
         inner: true,
         aberto: !!abertos.ponte,
-        corpo: `<p class="mudo" style="margin:0 0 8px">Opcional: usa sua cota local do Claude Code pelo seu computador (o Antigravity está pausado por segurança) — ideal para fotos privadas e revisões completas. Rode <code>scripts/ponte-ia.mjs</code> no PC.</p>
+        corpo: `<p class="mudo" style="margin:0 0 8px">Opcional: usa suas cotas locais do Antigravity (padrão <b>Helium</b>, rápido) ou do Claude Code pelo seu computador, com a memória atualizada do app — ideal para fotos privadas e revisões completas. Rode <code>scripts/ponte-ia.mjs</code> no PC.</p>
         <form id="f-ponte" novalidate>
           <label class="campo"><span>Endereço da ponte (use HTTPS via <code>tailscale serve</code>)</span><input type="url" name="ponteUrl" value="${esc(lerPonte().url)}" placeholder="https://sua-maquina.sua-tailnet.ts.net" autocomplete="off"></label>
           <label class="campo"><span>Token</span><input type="password" name="ponteToken" value="${esc(lerPonte().token)}" placeholder="Token definido em PONTE_TOKEN" autocomplete="off"></label>
@@ -293,14 +293,14 @@ export async function render(tela) {
           </select></label>
           <div class="grade2">
             <label class="campo"><span>Motor padrão da ponte</span><select name="ponteMotor">
-              <option value="agy" ${lerPonte().motor === 'agy' ? 'selected' : ''}>Antigravity (pausado por segurança; usa Claude)</option>
+              <option value="agy" ${lerPonte().motor === 'agy' ? 'selected' : ''}>Antigravity (padrão)</option>
               <option value="claude" ${lerPonte().motor === 'claude' ? 'selected' : ''}>Claude Code</option>
-              <option value="auto" ${lerPonte().motor === 'auto' ? 'selected' : ''}>Automático (Claude Code)</option>
+              <option value="auto" ${lerPonte().motor === 'auto' ? 'selected' : ''}>Automático (Antigravity → Claude)</option>
             </select></label>
             <label class="campo"><span>Perfil padrão</span><select name="ponteModelo">
-              <option value="rapido" ${lerPonte().modelo === 'rapido' ? 'selected' : ''}>Rápido (Haiku)</option>
+              <option value="rapido" ${lerPonte().modelo === 'rapido' ? 'selected' : ''}>Rápido (Helium / Haiku)</option>
               <option value="equilibrado" ${lerPonte().modelo === 'equilibrado' ? 'selected' : ''}>Equilibrado</option>
-              <option value="analitico" ${lerPonte().modelo === 'analitico' ? 'selected' : ''}>Mais analítico (Sonnet)</option>
+              <option value="analitico" ${lerPonte().modelo === 'analitico' ? 'selected' : ''}>Mais analítico (Neon / Sonnet)</option>
             </select></label>
           </div>
           <div class="grade2"><button class="btn prim">Salvar ponte</button><button type="button" class="btn suave" data-testar-ponte>Testar conexão</button></div>
@@ -456,7 +456,7 @@ export async function render(tela) {
     st.textContent = 'Testando conexão…';
     try {
       const r = await testarPonte();
-      st.textContent = `Conectado! Motores: ${(r.motores || []).join(', ') || 'nenhum'}${r.modelo ? ` · modelo padrão: ${r.modelo}` : ''}${r.pausados?.agy ? ' · Antigravity pausado por segurança' : ''}.`;
+      st.textContent = `Conectado! Motores: ${(r.motores || []).join(', ') || 'nenhum'}${r.modelo ? ` · modelo padrão: ${r.modelo}` : ''}${r.pausados?.agy ? ` · ${r.pausados.agy}` : ''}${r.contexto?.versao ? ` · memória do app: ${r.contexto.versao}, ${new Date(r.contexto.data).toLocaleDateString('pt-BR')}` : ''}${r.contexto?.aviso ? ` · ${r.contexto.aviso}` : ''}`;
     } catch (err) {
       st.textContent = err.message || 'Falha ao conectar à ponte.';
     }
