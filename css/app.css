@@ -226,6 +226,22 @@ dialog.dialogo .acoes { display: flex; justify-content: flex-end; gap: var(--e2)
 .agua-card .info { flex: 1; min-width: 0; }
 .agua-card .trilho { height: 6px; background: var(--anel-fundo); border-radius: 3px; overflow: hidden; margin-top: 5px; }
 .agua-card .enche { height: 100%; background: var(--agua); border-radius: 3px; transition: width .4s; }
+.agua-clima-box { margin-top: 12px; padding: 10px 12px; border-radius: var(--r-m); background: var(--sup2); border: 1px solid var(--borda); }
+.agua-clima-topo { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: var(--fs-13); }
+.agua-clima-topo > span:first-child { display: inline-flex; align-items: center; gap: 6px; color: var(--txt); }
+.agua-clima-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 8px; text-align: center; }
+.agua-clima-grid > div { padding: 6px 4px; border-radius: var(--r-s); background: var(--sup); border: 1px solid var(--borda); display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.agua-clima-grid .mudo { font-size: var(--fs-12); }
+.agua-clima-grid b { font-size: var(--fs-14); font-weight: var(--fw-sb); color: var(--txt); white-space: nowrap; }
+.agua-clima-pos { color: var(--agua-forte) !important; }
+.agua-clima-acoes { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+.agua-clima-acoes .btn { flex: 1 1 auto; }
+.agua-clima-acoes [data-clima-atualizar] { flex: 0 0 auto; min-width: 44px; padding: 0 10px; }
+.agua-cidade-busca { display: flex; gap: 6px; align-items: center; }
+.agua-cidade-busca input { flex: 1; min-width: 0; }
+.agua-cidades-lista { margin-top: 4px; }
+.agua-cidades-lista button > span { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+@media (max-width: 400px) { .agua-clima-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* ---------- Refeições e itens ---------- */
 .ref-tit { display: flex; justify-content: space-between; align-items: center; gap: 8px; }

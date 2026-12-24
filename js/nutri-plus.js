@@ -4,6 +4,7 @@
 
 import { MICROS, refMicro, somarMicros, obterRegistroEquivalente } from './micros.js';
 import { qualidadeDia, alimentosRicos, novaDoItem, classificarUltraprocessado } from './nutricao.js';
+import { calcularAjusteAguaClima } from './clima.js';
 import { normalizar, diaSemana, somarDias } from './utils.js';
 
 export const CATEGORIAS_DESPENSA = [
@@ -79,7 +80,7 @@ function totaisBasicos(itens) {
  * - Ajuste leve por peso (ref. 70 kg H / 60 kg M: ±25 mL total/kg, teto ±600 mL).
  * - Ajuste opcional por treino do dia (+500 mL bebida) e calor (+400 mL bebida).
  */
-export function metaAguaEFSA({ sexo = 'M', pesoKg = 0, treino = false, calor = false } = {}) {
+export function metaAguaEFSA({ sexo = 'M', pesoKg = 0, treino = false, calor = false, clima = null } = {}) {
   const fem = String(sexo || 'M').toUpperCase() === 'F';
   const baseTotal = fem ? 2000 : 2500;
   const refPeso = fem ? 60 : 70;
@@ -90,12 +91,19 @@ export function metaAguaEFSA({ sexo = 'M', pesoKg = 0, treino = false, calor = f
   const alimentosMl = Math.round(totalMl * 0.2);
   const bebidaBaseMl = Math.round((totalMl * 0.8) / 50) * 50;
   const ajusteTreinoMl = treino ? 500 : 0;
-  const ajusteCalorMl = calor ? 400 : 0;
+  const climaInfo = clima ? calcularAjusteAguaClima(clima, { treino }) : null;
+  const ajusteCalorMl = climaInfo ? climaInfo.ajusteMl : (calor ? 400 : 0);
   const metaBebidaMl = Math.round((bebidaBaseMl + ajusteTreinoMl + ajusteCalorMl) / 50) * 50;
   const extras = [];
   if (ajustePesoMl !== 0) extras.push(`${ajustePesoMl > 0 ? '+' : ''}${Math.round(ajustePesoMl * 0.8)} ml peso`);
   if (treino) extras.push('+500 ml treino');
-  if (calor) extras.push('+400 ml calor');
+  if (climaInfo) {
+    extras.push(climaInfo.ajusteMl > 0
+      ? `+${climaInfo.ajusteMl} ml suor (${climaInfo.resumo})`
+      : `${climaInfo.resumo} (ameno)`);
+  } else if (calor) {
+    extras.push('+400 ml calor');
+  }
   const explicacao = `EFSA: ${(baseTotal / 1000).toLocaleString('pt-BR')} L/dia total (~20% dos alimentos = ${(alimentosMl / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 2 })} L)${extras.length ? ` · ${extras.join(' · ')}` : ''}.`;
   return {
     totalMl,
@@ -104,9 +112,10 @@ export function metaAguaEFSA({ sexo = 'M', pesoKg = 0, treino = false, calor = f
     ajustePesoMl,
     ajusteTreinoMl,
     ajusteCalorMl,
+    clima: climaInfo,
     metaBebidaMl,
     explicacao,
-    fonte: 'EFSA 2010',
+    fonte: climaInfo ? 'EFSA 2010 + Clima local' : 'EFSA 2010',
   };
 }
 
@@ -405,11 +414,11 @@ export function analisarSaudePeriodo(
   diarios = [],
   waters = [],
   metaFn,
-  { sexo = 'M', idade = 30, peso = 0, foods = [], exames = [], calorAgua = false, treinoHoje = false, eqMapa = null, base = null } = {},
+  { sexo = 'M', idade = 30, peso = 0, foods = [], exames = [], calorAgua = false, climaAgua = null, treinoHoje = false, eqMapa = null, base = null } = {},
 ) {
   const comItens = diarios.map((d) => ({ data: d.data, refeicoes: d.refeicoes || {}, itens: somaItensDia(d) })).filter((d) => d.itens.length > 0);
   const nDias = comItens.length;
-  const aguaMeta = metaAguaEFSA({ sexo, pesoKg: peso, treino: treinoHoje, calor: calorAgua });
+  const aguaMeta = metaAguaEFSA({ sexo, pesoKg: peso, treino: treinoHoje, calor: calorAgua, clima: climaAgua });
   const exUltimos = ultimosValoresExames(exames, sexo);
   const exAlertas = alertasExames(exames, sexo);
   if (!nDias) {

@@ -1731,7 +1731,7 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
       throw new Error('graficoExercicioSVG sem pontos/tooltip interativos');
     }
     const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-    if (!sw.includes("const VERSAO = 'v65'")) throw new Error('sw.js não está em v65');
+    if (!sw.includes("const VERSAO = 'v66'")) throw new Error('sw.js não está em v66');
     if (/caches\.open\([^)]*midia/.test(sw) || sw.includes("resp.type === 'opaque'")) {
       throw new Error('sw.js ainda faz cache opaco pesado!');
     }
@@ -4047,6 +4047,65 @@ t('Ponte: com agy pausado o app pede ao Claude; sem pausa mantém a escolha', ()
     const sandMaio = { id: 'c-sm', nome: 'Sanduíche pão integral com maionese', kcal: 290, prot: 9, carb: 35, gord: 14, fibra: 4 };
     if (IN65.saudeAlimento(pao100Trigo).nota >= 0.45) throw new Error('Pão 100% trigo passou como saudável');
     if (IN65.saudeAlimento(sandMaio).nota >= 0.45) throw new Error('Sanduíche com maionese passou como saudável');
+  });
+}
+
+// ---------- v66: clima (temperatura + umidade) na meta de hidratação ----------
+{
+  const CL66 = await import('../js/clima.js');
+  const NP66 = await import('../js/nutri-plus.js');
+
+  t('v66: índice de calor e ajuste de água por temperatura, umidade e treino', () => {
+    // Inverno/ameno: sem acréscimo climático
+    const hiFrio = CL66.calcularIndiceCalor(17, 82);
+    eq(hiFrio, 17);
+    const ajFrio = CL66.calcularAjusteAguaClima({ tempMaxC: 18, umidadePct: 80, cidade: 'Curitiba' }, { treino: false });
+    eq(ajFrio.ajusteMl, 0);
+
+    // Null / vazio não vira 0 °C
+    eq(CL66.calcularIndiceCalor(null, 50), null);
+    eq(CL66.calcularAjusteAguaClima({ tempMaxC: null, tempAtualC: null }), null);
+    const ajUrNull = CL66.calcularAjusteAguaClima({ tempMaxC: 31, umidadePct: null });
+    eq(ajUrNull.umidadePct, 60);
+
+    // Pareamento horário evita cruzar Tmax da tarde com UR da madrugada
+    const pico = CL66.extrairPicoTermicoHorario([22, 31, 29], [92, 62, 70]);
+    eq(pico.tempC, 31);
+    eq(pico.umidadePct, 62);
+
+    // Monotonicidade na transição 26–27 °C com umidade alta
+    const m26 = CL66.calcularAjusteAguaClima({ tempMaxC: 26.2, umidadePct: 75 });
+    const m27 = CL66.calcularAjusteAguaClima({ tempMaxC: 26.6, umidadePct: 75 });
+    if (m27.ajusteMl < m26.ajusteMl) throw new Error(`Não monotônico: ${m26.ajusteMl} -> ${m27.ajusteMl}`);
+
+    // Verão quente e úmido (ex.: 32 °C / 78% UR -> Heat Index ~41 °C)
+    const hiVerao = CL66.calcularIndiceCalor(32, 78);
+    if (!(hiVerao >= 38)) throw new Error(`Heat Index de verão úmido muito baixo: ${hiVerao}`);
+    const ajVerao = CL66.calcularAjusteAguaClima({ tempMaxC: 32, umidadePct: 78, cidade: 'Recife' }, { treino: false });
+    if (!(ajVerao.ajusteMl >= 800 && ajVerao.ajusteMl <= 1000)) {
+      throw new Error(`Ajuste de verão úmido fora da faixa esperada: ${ajVerao.ajusteMl}`);
+    }
+    const ajVeraoTreino = CL66.calcularAjusteAguaClima({ tempMaxC: 32, umidadePct: 78, cidade: 'Recife' }, { treino: true });
+    if (!(ajVeraoTreino.ajusteMl > ajVerao.ajusteMl && ajVeraoTreino.extraTreinoCalorMl === 300)) {
+      throw new Error(`Treino no calor extremo deveria somar +300 mL extras: ${JSON.stringify(ajVeraoTreino)}`);
+    }
+
+    // Mesma temperatura (31 °C), umidade alta (80%) pede mais água que umidade baixa (35%)
+    const seco = CL66.calcularAjusteAguaClima({ tempMaxC: 31, umidadePct: 35 });
+    const umido = CL66.calcularAjusteAguaClima({ tempMaxC: 31, umidadePct: 80 });
+    if (!(umido.ajusteMl > seco.ajusteMl)) {
+      throw new Error(`Umidade alta (${umido.ajusteMl} ml) deveria superar baixa (${seco.ajusteMl} ml)`);
+    }
+
+    // Integração com metaAguaEFSA: usa clima quando disponível, e volta ao fallback manual quando clima=null
+    const metaClima = NP66.metaAguaEFSA({ sexo: 'M', pesoKg: 85, treino: true, calor: false, clima: { tempMaxC: 32, umidadePct: 78, cidade: 'Recife' } });
+    const metaAmeno = NP66.metaAguaEFSA({ sexo: 'M', pesoKg: 85, treino: true, calor: false, clima: { tempMaxC: 19, umidadePct: 65, cidade: 'Porto Alegre' } });
+    const metaManual = NP66.metaAguaEFSA({ sexo: 'M', pesoKg: 85, treino: false, calor: true, clima: null });
+    if (!(metaClima.metaBebidaMl >= metaAmeno.metaBebidaMl + 1000)) {
+      throw new Error(`metaAguaEFSA com verão+treino (${metaClima.metaBebidaMl}) não subiu sobre ameno (${metaAmeno.metaBebidaMl})`);
+    }
+    if (!metaClima.explicacao.includes('Recife')) throw new Error(`explicação sem cidade: ${metaClima.explicacao}`);
+    eq(metaManual.ajusteCalorMl, 400);
   });
 }
 

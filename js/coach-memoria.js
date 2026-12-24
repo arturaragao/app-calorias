@@ -6,6 +6,7 @@ import { calcular1RM, volumeSessao, calcularFadigaAoVivo, analisarConsistenciaEx
 import { totalDia, distribuicaoRefeicoes, REFEICOES_PADRAO, diaTeveTreino } from './diary.js';
 import { metaDoDia } from './goals.js';
 import { metaAguaEFSA, ultimosValoresExames, alertasExames } from './nutri-plus.js';
+import { lerClimaCacheHoje } from './clima.js';
 
 const r0 = (v) => (v == null || !Number.isFinite(v) ? null : Math.round(v));
 const r1 = (v) => (v == null || !Number.isFinite(v) ? null : Math.round(v * 10) / 10);
@@ -249,7 +250,8 @@ export function montarDossieIntegrado({
   const proj = config?.projeto || null;
   const refs = Array.isArray(config?.refeicoes) && config.refeicoes.length ? config.refeicoes : REFEICOES_PADRAO;
   const distRef = distribuicaoRefeicoes(refs, config?.distRef || {});
-  const aguaMeta = metaAguaEFSA({ sexo: perfil?.sexo || 'M', pesoKg, calor: !!config?.agua?.calor });
+  const climaAguaHoje = config?.agua?.climaAuto !== false ? lerClimaCacheHoje() : null;
+  const aguaMeta = metaAguaEFSA({ sexo: perfil?.sexo || 'M', pesoKg, calor: !!config?.agua?.calor, clima: climaAguaHoje });
   const exUltimos = ultimosValoresExames(exames, perfil?.sexo || 'M');
   const exAlertas = alertasExames(exames, perfil?.sexo || 'M');
   const exCompacto = Object.fromEntries(

@@ -193,6 +193,7 @@ export function mesclarBackup(localObj, remotoObj) {
         porcoesAprendidas: { ...(cfgOutro.porcoesAprendidas || {}), ...(cfgBase.porcoesAprendidas || {}) },
         favoritos: mesclarListaIds(cfgBase.favoritos, cfgOutro.favoritos, 60),
         recentes: mesclarListaIds(cfgBase.recentes, cfgOutro.recentes, 40),
+        agua: { ...(cfgOutro.agua || {}), ...(cfgBase.agua || {}) },
         treino: {
           ...(cfgOutro.treino || {}),
           ...(cfgBase.treino || {}),

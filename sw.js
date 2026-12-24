@@ -1,5 +1,5 @@
 // sw.js — cache versionado leve (offline). Ao mudar arquivos, incremente VERSAO.
-const VERSAO = 'v65';   // manter igual a js/versao.js
+const VERSAO = 'v66';   // manter igual a js/versao.js
 const CACHE = `calorias-${VERSAO}`;
 const CACHE_DADOS = 'calorias-dados-v1';
 const ARQUIVOS_DADOS = new Set(['foods.json', 'porcoes.json']);
@@ -12,7 +12,7 @@ const ARQUIVOS = [
   'js/app.js', 'js/auth.js', 'js/worker-cli.js', 'js/db.js', 'js/diary.js', 'js/foods.js', 'js/goals.js', 'js/state.js', 'js/ui.js', 'js/rascunhos.js', 'js/utils.js',
   'js/exercicios.js', 'js/exercicios-midia.js', 'exercicios-repcount.json', 'js/treino.js', 'js/treino-pro.js', 'js/treino-hoje.js', 'js/arrastar.js', 'js/mapa-muscular.js', 'js/views/treino.js', 'js/views/corpo.js',
   'icons/corpo-anatomia.png',
-  'js/nutri-plus.js', 'js/projetos.js', 'js/views/nutri.js', 'js/views/projeto-ui.js',
+  'js/nutri-plus.js', 'js/clima.js', 'js/projetos.js', 'js/views/nutri.js', 'js/views/projeto-ui.js',
   'js/custom.js', 'js/csv.js', 'js/photos.js', 'js/off.js', 'js/views/scanner.js',
   'js/body.js', 'js/chart.js', 'js/views/registros.js', 'js/views/reg-peso.js', 'js/views/reg-agua.js',
   'js/views/reg-medidas.js', 'js/views/reg-dobras.js', 'js/views/importar-medidas.js', 'js/armazenamento.js',

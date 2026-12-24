@@ -8,6 +8,7 @@ import { topo, esc, $, aviso, abrirFolha, fecharFolha, confirmar, vibrar } from 
 import { chaveData, somarDias, fmtKcal, fmtMacro, fmtNum, fmtData, idadeEm, normalizar, uid } from '../utils.js';
 import { carregarBase, buscar } from '../foods.js';
 import { lerEquivalentesKv } from '../micros.js';
+import { lerClimaCacheHoje } from '../clima.js';
 import { autoLigarEquivalentesFaltantes } from './micros-ui.js';
 import { registrarRecente } from '../custom.js';
 import { totalDia, ehTreino, ehPlantao, diaTeveTreino, criarItem, criarItemRapido, adicionarItem, distribuicaoRefeicoes, proximaRefeicao, alvoRefeicao } from '../diary.js';
@@ -116,6 +117,7 @@ async function calcularSaude(dias = periodoSaude, { lerExames = false } = {}) {
     foods: [...customList, ...baseAlim],
     exames: examesCache,
     calorAgua: !!estado.config.agua?.calor,
+    climaAgua: estado.config.agua?.climaAuto !== false ? lerClimaCacheHoje() : null,
     treinoHoje,
     eqMapa,
     base: baseObjCache,
@@ -570,7 +572,7 @@ function renderSaude() {
       <div class="nt-kpi">
         <b>${a.aguaMediaMl ? `${fmtNum(Math.round(a.aguaMediaMl / 100) / 10)} L` : '—'}</b>
         <span>Água / meta ${fmtNum(Math.round(a.aguaMetaMl / 100) / 10)} L</span>
-        <small class="${a.aguaMediaMl && a.aguaMediaMl < a.aguaMetaMl * 0.85 ? 'atencao' : ''}">${a.aguaMediaMl ? 'Base EFSA (líquidos)' : 'Sem registro de água'}</small>
+        <small class="${a.aguaMediaMl && a.aguaMediaMl < a.aguaMetaMl * 0.85 ? 'atencao' : ''}">${a.aguaMediaMl ? (a.aguaMeta?.clima ? esc(a.aguaMeta.clima.resumo) : 'Base EFSA (líquidos)') : 'Sem registro de água'}</small>
       </div>
     </div>
 

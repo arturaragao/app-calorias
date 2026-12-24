@@ -75,7 +75,12 @@ export async function folhaQuantidade(food, opcoes) {
 
   let limparRascAoFechar = true;
   let gravarRascQtd = () => {};
+  let onKeyQtd = null;
   const onHideQtd = () => gravarRascQtd();
+  const desligarQtd = () => {
+    if (typeof window !== 'undefined') window.removeEventListener('pagehide', onHideQtd);
+    if (typeof document !== 'undefined' && onKeyQtd) document.removeEventListener('keydown', onKeyQtd);
+  };
   if (typeof window !== 'undefined') window.addEventListener('pagehide', onHideQtd);
 
   const painel = abrirFolha(opcoes.titulo || food.nome, `
@@ -135,10 +140,14 @@ export async function folhaQuantidade(food, opcoes) {
     id: ID_FOLHA_QUANTIDADE,
     foco: false,
     fechar: () => {
-      if (typeof window !== 'undefined') window.removeEventListener('pagehide', onHideQtd);
+      desligarQtd();
       if (limparRascAoFechar) apagarRascunho(CHAVE_RASC_QTD);
     },
   });
+
+  if (typeof document !== 'undefined' && document.activeElement && !painel.contains(document.activeElement)) {
+    try { document.activeElement.blur(); } catch {}
+  }
 
   const $p = (s) => painel.querySelector(s);
   const campoAtivo = () => $p(modo === 'porcao' ? '[name=qtd]' : '[name=g]');
@@ -244,6 +253,74 @@ export async function folhaQuantidade(food, opcoes) {
     inp.value = v || '0';
     vibrar(5);
   };
+  const selecionarModo = (novoModo) => {
+    modo = novoModo;
+    substituir = true;
+    painel.querySelectorAll('[data-modo]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.modo === novoModo));
+  };
+  onKeyQtd = (e) => {
+    if (!painel.isConnected) { desligarQtd(); return; }
+    if (e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+    const folhaEl = document.getElementById('folha');
+    if (folhaEl?.hidden || document.querySelector('dialog[open]')) return;
+    const ativo = document.activeElement;
+    if (ativo && painel.contains(ativo)) {
+      if (ativo.tagName === 'TEXTAREA' || ativo.isContentEditable) return;
+      if (ativo.tagName === 'INPUT' && ativo.type !== 'checkbox' && ativo.type !== 'hidden') return;
+      if (ativo.tagName === 'SELECT') return;
+    }
+    const soltarBotao = () => {
+      if (ativo && painel.contains(ativo) && ativo.tagName === 'BUTTON') {
+        try { ativo.blur(); } catch {}
+      }
+    };
+    const k = e.key;
+    if (k >= '0' && k <= '9') {
+      e.preventDefault();
+      soltarBotao();
+      tecla(k);
+      atualizar();
+    } else if (k === ',' || k === '.') {
+      e.preventDefault();
+      soltarBotao();
+      tecla(',');
+      atualizar();
+    } else if (k === 'Backspace') {
+      e.preventDefault();
+      soltarBotao();
+      tecla('apagar');
+      atualizar();
+    } else if (k === 'Delete') {
+      e.preventDefault();
+      soltarBotao();
+      campoAtivo().value = '0';
+      substituir = true;
+      atualizar();
+    } else if (k === 'Enter') {
+      if (ativo && painel.contains(ativo)) {
+        if (ativo.tagName === 'SUMMARY' || ativo.tagName === 'A') return;
+        if (ativo.tagName === 'BUTTON' && !('ok' in ativo.dataset)) return;
+      }
+      e.preventDefault();
+      $p('[data-ok]')?.click();
+    } else if (k === 'g' || k === 'G') {
+      e.preventDefault();
+      soltarBotao();
+      selecionarModo('g');
+      atualizar();
+    } else if (k === 'm' || k === 'M') {
+      e.preventDefault();
+      soltarBotao();
+      selecionarModo('ml');
+      atualizar();
+    } else if (k === 'p' || k === 'P') {
+      e.preventDefault();
+      soltarBotao();
+      selecionarModo('porcao');
+      atualizar();
+    }
+  };
+  if (typeof document !== 'undefined') document.addEventListener('keydown', onKeyQtd);
   painel.addEventListener('click', async (e) => {
     const t = e.target.closest('button');
     if (!t) return;
@@ -267,6 +344,7 @@ export async function folhaQuantidade(food, opcoes) {
       t.setAttribute('aria-pressed', fav);
       return;
     } else if ('editarAlim' in t.dataset || 'duplicar' in t.dataset) {
+      desligarQtd();
       const c = await catalogo();
       const atual = c.porId.get(food.id) || food;
       const reabrir = (novo) => folhaQuantidade(novo, { ...opcoes, g: undefined, porcao: null });
@@ -274,6 +352,7 @@ export async function folhaQuantidade(food, opcoes) {
         ? folhaAlimento(null, { duplicarDe: atual, aoSalvar: reabrir })
         : folhaAlimento(atual, { aoSalvar: reabrir, aoApagar: opcoes.aoMudarCatalogo });
     } else if ('ligarEq' in t.dataset) {
+      desligarQtd();
       limparRascAoFechar = false;
       return folhaLigarEquivalente(food, {
         aoSalvar: async (reg) => {
@@ -285,6 +364,7 @@ export async function folhaQuantidade(food, opcoes) {
         },
       });
     } else if ('criarRotulo' in t.dataset) {
+      desligarQtd();
       // só o nome vem da base; os valores são digitados do rótulo (nada é inventado)
       return folhaAlimento(null, { prefill: { nome: food.nome, fonte: 'rótulo' },
         aoSalvar: (novo) => folhaQuantidade(novo, { ...opcoes, g: undefined, porcao: null }) });
@@ -293,6 +373,7 @@ export async function folhaQuantidade(food, opcoes) {
       location.hash = '#receita?id=' + encodeURIComponent(food.id);
       return;
     } else if ('editarPorcoes' in t.dataset) {
+      desligarQtd();
       limparRascAoFechar = false;
       return editarPorcoes(food, porcoes, () => folhaQuantidade(food, opcoes));
     } else if ('apagar' in t.dataset) {
@@ -321,13 +402,6 @@ export async function folhaQuantidade(food, opcoes) {
     atualizar();
   });
   painel.addEventListener('change', (e) => { if (e.target.name === 'porcao') substituir = true; atualizar(); });
-  // teclado físico (computador): números, vírgula/ponto e apagar
-  painel.addEventListener('keydown', (e) => {
-    if (e.target.matches('select, textarea, input[type=checkbox]')) return;
-    const k = /^[0-9]$/.test(e.key) ? e.key : e.key === ',' || e.key === '.' ? ',' : e.key === 'Backspace' ? 'apagar' : null;
-    if (!k) return;
-    e.preventDefault(); tecla(k); atualizar();
-  });
   atualizar();
 }
 

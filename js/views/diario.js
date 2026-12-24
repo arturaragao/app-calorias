@@ -4,6 +4,7 @@ import { estado, lerDia, gravarDia, pesoAtual, datasComRegistro } from '../state
 import { ic } from '../icones.js';
 import { db } from '../db.js';
 import { totalAgua, AGUA_PADRAO, metaAguaAtual } from './reg-agua.js';
+import { atualizarClimaHoje } from '../clima.js';
 import { aplicarLayout, botaoOrganizar, ligarArrastarBlocos } from '../layout.js';
 import { metaDoDia } from '../goals.js';
 import { totalDia, totalRefeicao, refeicoesDoDia, removerItem, moverItem, alterarQuantidade, substituirItem,
@@ -323,7 +324,7 @@ async function desenhar() {
   const refs = refeicoesDoDia(dia, estado.config.refeicoes);
   const diaSemItens = !Object.values(dia.refeicoes).some((l) => l.length);
   if (anelAntes && anelAntes.data !== estado.dataAtual) anelAntes = null;
-  const ag = metaAguaAtual(estado.config, estado.perfil, peso, { treino: treinouNoDia }), mlAgua = totalAgua(agua);
+  const ag = metaAguaAtual(estado.config, estado.perfil, peso, { treino: treinouNoDia, data: estado.dataAtual }), mlAgua = totalAgua(agua);
   const restMacros = { kcal: restante, prot: meta.prot - tot.prot, carb: meta.carb - tot.carb, gord: meta.gord - tot.gord };
   agoraRestante = restMacros;
   // itens novos desde o último desenho do mesmo dia entram deslizando
@@ -482,6 +483,23 @@ async function completarDiario(vivo, { ativos, peso, ehHoje, restMacros, workout
   if (ehHoje && restMacros.kcal >= 50) {
     const ocioso = window.requestIdleCallback || ((f) => setTimeout(f, 400));
     ocioso(() => { if (vivo() && tela.querySelector('.agora-card')) desenharAgora(restMacros); }, { timeout: 1500 });
+  }
+  if (ehHoje && estado.config.agua?.climaAuto !== false) {
+    atualizarClimaHoje(estado.config.agua, { interativo: false }).then(async (climaNovo) => {
+      if (!climaNovo || !vivo() || estado.dataAtual !== data) return;
+      const card = tela.querySelector('.agua-card');
+      if (!card) return;
+      const agNovo = metaAguaAtual(estado.config, estado.perfil, peso, { treino: treinouNoDia, clima: climaNovo, data });
+      const aguaAtual = await db.get('water', data).catch(() => null);
+      const mlAgora = totalAgua(aguaAtual);
+      if (!vivo() || !card.isConnected) return;
+      const bEl = card.querySelector('.info b');
+      const encheEl = card.querySelector('.enche');
+      const expEl = card.querySelector('.agua-meta-info');
+      if (bEl) bEl.innerHTML = `${fmtNum(mlAgora)} <span class="mudo">/ ${fmtNum(agNovo.metaMl)} ml</span>`;
+      if (encheEl) encheEl.style.width = `${Math.min(100, (mlAgora / Math.max(1, agNovo.metaMl)) * 100)}%`;
+      if (expEl) expEl.textContent = agNovo.explicacao;
+    }).catch(() => {});
   }
 }
 
