@@ -21,7 +21,7 @@ import { catalogo, registrarRecente, salvarReceita, salvarAlimento, avisoKcalMac
 import { correspondencias, carregarBase } from '../foods.js';
 import { MICROS } from '../micros.js';
 import { classificarUltraprocessado } from '../nutricao.js';
-import { aplicarEquivalenteNoAlimento, salvarEquivalenteKv } from '../micros.js';
+import { aplicarEquivalenteNoAlimento, salvarEquivalenteKv, escolherEquivalenteAuto } from '../micros.js';
 import { montarSeletorEquivalente } from './micros-ui.js';
 import { folhaAlimento } from './alimento-form.js';
 import { abrirFolha, fecharFolha, aviso, confirmar, esc, $, $$, ICONES, vibrar, registrarReabridor } from '../ui.js';
@@ -560,6 +560,7 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
   let jsonExternoTxt = '';
   let ctrlEq = null;
   let eqSelecionado = null;
+  let eqIgnoradoManual = false;
   let ponteEstado = { ok: false, checando: !!lerPonte().url, motores: [] };
   let motorEscolha = (() => {
     const pt = lerPonte();
@@ -869,9 +870,12 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
           ctrlEq = montarSeletorEquivalente(slot, {
             produto: prod,
             base,
-            eqInicial: eqSelecionado,
-            preselecionar: !eqSelecionado,
-            aoMudar: (reg) => { eqSelecionado = reg; },
+            eqInicial: eqIgnoradoManual ? { ignorado: true } : eqSelecionado,
+            preselecionar: !eqSelecionado && !eqIgnoradoManual,
+            aoMudar: (reg) => {
+              eqSelecionado = reg;
+              eqIgnoradoManual = !reg;
+            },
           });
           eqSelecionado = ctrlEq.getRegistro();
         }).catch(() => {});
@@ -1138,7 +1142,7 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
     const microsEst = rascunho.incluirMicrosEst && res.microsEstimados && Object.keys(res.microsEstimados).length
       ? res.microsEstimados : undefined;
 
-    const eqReg = ctrlEq ? ctrlEq.getRegistro() : eqSelecionado;
+    let eqReg = ctrlEq ? ctrlEq.getRegistro() : eqSelecionado;
     const baseAlim = {
       nome,
       marca: c.marca.trim().slice(0, 50) || undefined,
@@ -1155,8 +1159,14 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
       avaliacao: res.avaliacao || undefined,
       microsEstimados: microsEst,
     };
+    const ignoradoManual = !!ctrlEq?.foiIgnoradoManual?.();
+    if (!eqReg && !ignoradoManual) {
+      const baseEq = await carregarBase().catch(() => null);
+      if (baseEq) eqReg = escolherEquivalenteAuto(baseAlim, baseEq);
+    }
     const novo = await salvarAlimento(eqReg ? aplicarEquivalenteNoAlimento(baseAlim, eqReg) : baseAlim);
-    if (eqReg) await salvarEquivalenteKv(db, novo.id, eqReg).catch(() => {});
+    const regKv = eqReg || (ignoradoManual ? { ignorado: true, atualizadoEm: Date.now() } : null);
+    if (regKv) await salvarEquivalenteKv(db, novo.id, regKv).catch(() => {});
     clearTimeout(timerSave);
     timerSave = null;
     await limparRascunhoRotulo(db).catch(() => {});

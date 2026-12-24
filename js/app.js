@@ -11,6 +11,7 @@ import { abrirDetalhesSync } from './views/sync-ui.js';
 import { corDaBolinha, precisaSessaoWorker } from './sync-estado.js';
 import { lerWorkerUrl, lerSessaoWorker, autenticarWorker } from './worker-cli.js';
 import { carregarBase } from './foods.js';
+import { limparEquivalentesCache } from './micros.js';
 import { exigeLogin, lerSessaoAuth, renderTelaLogin } from './auth.js';
 import { aplicarCores } from './cores.js';
 import { folhaOrganizar } from './layout.js';
@@ -268,6 +269,7 @@ document.addEventListener('focusout', () => setTimeout(() => {
 }, 300));
 
 async function aoAtualizarRemoto() {
+  limparEquivalentesCache();
   await carregarEstado();
   if (modoNovo) { try { localStorage.setItem('alteradoEm', String(Date.now())); } catch {} }   // o backup diário do Drive enxerga a novidade
   const temTreino = (() => { try { return !!localStorage.getItem('treinoAtivo'); } catch { return false; } })();
@@ -479,6 +481,36 @@ async function reabrirFolhaAposRecarga() {
   } catch (e) { console.warn('reabrir folha', e); }
 }
 
+function ligarAtalhoAbasDesktop() {
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab' || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+    if (!window.matchMedia('(min-width: 960px)').matches) return;
+    const nav = $('.nav');
+    if (!nav || nav.hidden) return;
+    if ($('#folha') && !$('#folha').hidden) return;
+    if (document.querySelector('dialog[open]')) return;
+    const ativo = document.activeElement;
+    if (ativo) {
+      const editavel = /^(INPUT|TEXTAREA|SELECT)$/.test(ativo.tagName) || ativo.isContentEditable;
+      const buscaVazia = ativo.id === 'q' && !ativo.value;
+      const emFormulario = !!ativo.closest?.('form');
+      if ((editavel || emFormulario) && !buscaVazia) return;
+    }
+    const links = $$('.nav a[data-rota]').filter((a) => !a.hidden && a.offsetParent !== null);
+    if (links.length < 2) return;
+    const rotaAtual = location.hash.slice(1).split('?')[0] || 'diario';
+    const abaAtual = ABA_DA_ROTA[rotaAtual] || rotaAtual;
+    const idx = links.findIndex((a) => a.dataset.rota === abaAtual);
+    const passo = e.shiftKey ? -1 : 1;
+    const prox = idx < 0 ? 0 : (idx + passo + links.length) % links.length;
+    const proxRota = links[prox]?.dataset.rota;
+    if (!proxRota) return;
+    e.preventDefault();
+    if (ativo?.id === 'q') ativo.blur();
+    location.hash = '#' + proxRota;
+  });
+}
+
 async function iniciarAppPosAuth() {
   window.removeEventListener('hashchange', navegar);
   window.addEventListener('hashchange', navegar);
@@ -510,6 +542,7 @@ async function iniciarAppPosAuth() {
       }
     });
     for (const btnSync of $$('#btn-sync-nav, #btn-sync-dot')) ligarToqueSync(btnSync);
+    ligarAtalhoAbasDesktop();
   }
   // Checa novidades do outro aparelho logo após abrir (sem disputar CPU com a primeira pintura)
   if (syncNovoDisponivel()) ligarSyncNovo();

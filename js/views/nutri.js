@@ -7,6 +7,8 @@ import { ic } from '../icones.js';
 import { topo, esc, $, aviso, abrirFolha, fecharFolha, confirmar, vibrar } from '../ui.js';
 import { chaveData, somarDias, fmtKcal, fmtMacro, fmtNum, fmtData, idadeEm, normalizar, uid } from '../utils.js';
 import { carregarBase, buscar } from '../foods.js';
+import { lerEquivalentesKv } from '../micros.js';
+import { autoLigarEquivalentesFaltantes } from './micros-ui.js';
 import { registrarRecente } from '../custom.js';
 import { totalDia, ehTreino, ehPlantao, diaTeveTreino, criarItem, criarItemRapido, adicionarItem, distribuicaoRefeicoes, proximaRefeicao, alvoRefeicao } from '../diary.js';
 import { metaDoDia, registrarHistorico } from '../goals.js';
@@ -34,6 +36,7 @@ let abaAtual = null;
 let periodoSaude = 7;
 let itensDespensa = [];
 let baseAlim = [];
+let baseObjCache = null;
 let indiceAlim = [];
 let analiseAtual = null;
 let iaChefCache = null;
@@ -80,13 +83,14 @@ async function carregarDespensa() {
 async function calcularSaude(dias = periodoSaude, { lerExames = false } = {}) {
   const hoje = chaveData();
   const ini = somarDias(hoje, -(dias - 1));
-  const [dRows, wRows, peso, ws, ex, customRows] = await Promise.all([
+  const [dRows, wRows, peso, ws, ex, customRows, eqMapaIni] = await Promise.all([
     db.getAll('diary'),
     db.getAll('water'),
     pesoAtual(),
     db.getAll('workouts').catch(() => []),
     lerExames || !examesCarregados ? db.get('kv', 'exames').catch(() => []) : Promise.resolve(examesCache),
     db.getAll('customFoods').catch(() => []),
+    lerEquivalentesKv(db).catch(() => ({})),
   ]);
   if (lerExames || !examesCarregados) {
     examesCache = Array.isArray(ex) ? ex : [];
@@ -94,6 +98,15 @@ async function calcularSaude(dias = periodoSaude, { lerExames = false } = {}) {
   }
   const customList = (customRows || []).map(([, v]) => v).filter(Boolean);
   const diarios = dRows.map(([, d]) => d).filter((d) => d?.data >= ini && d?.data <= hoje);
+  let eqMapa = eqMapaIni;
+  if (baseObjCache?.foods?.length) {
+    const itensPeriodo = diarios.flatMap((d) => Object.values(d?.refeicoes || {}).flat());
+    const resAuto = await autoLigarEquivalentesFaltantes(baseObjCache, {
+      itens: itensPeriodo,
+      customFoods: customList,
+    }).catch(() => ({ adicionados: 0, eqMapa: eqMapaIni }));
+    eqMapa = resAuto.eqMapa;
+  }
   const metaFn = (dt) => metaDoDia(estado.metas, dt, peso, { treino: diaTeveTreino(diarios.find((x) => x.data === dt), dt, ws) });
   const treinoHoje = diaTeveTreino(diarios.find((x) => x.data === hoje), hoje, ws);
   analiseAtual = analisarSaudePeriodo(diarios, wRows, metaFn, {
@@ -104,6 +117,8 @@ async function calcularSaude(dias = periodoSaude, { lerExames = false } = {}) {
     exames: examesCache,
     calorAgua: !!estado.config.agua?.calor,
     treinoHoje,
+    eqMapa,
+    base: baseObjCache,
   });
   return analiseAtual;
 }
@@ -130,25 +145,29 @@ export async function render(tela) {
   if (abaAtual === 'despensa') {
     await desenhar();
     if (rascMidiaQ) retomarMidiaNutri(rascMidiaQ);
-    Promise.all([
-      baseAlim.length ? null : carregarBase().catch(() => ({ foods: [], indice: [] })),
-      calcularSaude(periodoSaude).catch(() => null),
-    ]).then(([base]) => {
-      if (base && Array.isArray(base.foods) && base.foods.length) {
-        baseAlim = base.foods;
-        indiceAlim = base.indice || [];
-      }
-      if (telaEl === tela && abaAtual !== 'despensa' && tela.isConnected) desenhar().catch(() => {});
-    });
+    (baseObjCache?.foods?.length ? Promise.resolve(baseObjCache) : carregarBase().catch(() => ({ foods: [], indice: [] })))
+      .then((base) => {
+        if (base && Array.isArray(base.foods) && base.foods.length) {
+          baseObjCache = base;
+          baseAlim = base.foods;
+          indiceAlim = base.indice || [];
+        }
+        return calcularSaude(periodoSaude).catch(() => null);
+      })
+      .then(() => {
+        if (telaEl === tela && abaAtual !== 'despensa' && tela.isConnected) desenhar().catch(() => {});
+      });
     return;
   }
-  const [base] = await Promise.all([
-    baseAlim.length ? { foods: baseAlim, indice: indiceAlim } : carregarBase().catch(() => ({ foods: [], indice: [] })),
-    calcularSaude(periodoSaude),
-  ]);
+  const base = baseObjCache?.foods?.length ? baseObjCache : await carregarBase().catch(() => ({ foods: [], indice: [] }));
   if (seqNav && tela.dataset.navSeq !== seqNav) return;
-  baseAlim = Array.isArray(base?.foods) ? base.foods : [];
-  indiceAlim = base?.indice || [];
+  if (Array.isArray(base?.foods) && base.foods.length) {
+    baseObjCache = base;
+    baseAlim = base.foods;
+    indiceAlim = base.indice || [];
+  }
+  await calcularSaude(periodoSaude);
+  if (seqNav && tela.dataset.navSeq !== seqNav) return;
   await desenhar();
   if (rascMidiaQ) retomarMidiaNutri(rascMidiaQ);
 }

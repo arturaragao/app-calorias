@@ -117,18 +117,27 @@ function combinaCulinariamente(atuais, novoFood) {
   return true;
 }
 
+/** Junta nomes em português natural sem repetir "com" (ex.: "A com B", "A, B e C"). */
+function juntarPt(nomes) {
+  if (nomes.length <= 1) return nomes[0] || '';
+  if (nomes.length === 2) return `${nomes[0]} com ${nomes[1]}`;
+  return `${nomes.slice(0, -1).join(', ')} e ${nomes[nomes.length - 1]}`;
+}
+
 /** Título natural para uma combinação local de alimentos. */
 export function tituloCombo(itens = [], refId = '') {
   if (!itens.length) return 'Sugestão equilibrada';
   const nomes = itens.map((it) => {
     const raw = String(it.food?.nome || it.nome || '').split(',')[0].trim();
-    return raw.length > 26 ? raw.slice(0, 26).trim() : raw;
+    if (raw.length <= 28) return raw;
+    const corte = raw.slice(0, 28).replace(/\s+\S*$/, '').trim() || raw.slice(0, 28).trim();
+    return corte.replace(/\s+(?:de|da|do|das|dos|com|em|e|para|a|o)$/i, '').trim();
   });
   const perfis = itens.map((it) => perfilCulinario(it.food));
   if (perfis.includes('lacteo_doce') && perfis.includes('cereal_lanche')) return `Bowl de ${nomes.join(' + ')}`;
-  if (perfis.includes('proteina_prato') && perfis.includes('carbo_prato')) return `Prato com ${nomes.slice(0, 3).join(', ')}`;
-  if (perfis.includes('ovo') && perfis.includes('salgado_lanche')) return `${nomes.join(' com ')}`;
-  if (['almoco', 'jantar'].includes(refId)) return `Prato equilibrado: ${nomes.join(', ')}`;
+  if (perfis.includes('proteina_prato') && perfis.includes('carbo_prato')) return `Prato com ${juntarPt(nomes.slice(0, 3))}`;
+  if (perfis.includes('ovo') && perfis.includes('salgado_lanche')) return juntarPt(nomes);
+  if (['almoco', 'jantar'].includes(refId)) return `Prato equilibrado: ${juntarPt(nomes)}`;
   return nomes.join(' + ');
 }
 
@@ -299,11 +308,22 @@ const BASE_GRUPO = {
 };
 const GULOSEIMA = /\b(chocolate|bombom|brigadeiro|recheado|wafer|bolo|sorvete|pudim|(?<!batata )doce|goiabada|marmelada|pe de moleque|pacoca|refrigerante|achocolatado|chantilly|condensado|chips|salgadinho|pizza|coxinha|pastel|quindim|mousse|torta|sonho|rosquinha|maria mole|cocada|bala|gelatina|cerveja|vinho|cachaca|aguardente|batida|caipirinha|mel|melado|acucar|geleia)\b/;
 const EMBUTIDO = /\b(linguica|salsicha|mortadela|presunto|salame|bacon|toucinho|apresuntado|hamburguer|nuggets)\b/;
+const PAO_INTEGRAL_BOM = /\b(integral|sementes?|graos?|centeio|aveia|fermentacao natural|levain|100\s*%\s*integral)\b/;
+const PAO_REFINADO_ULTRA = /\b(hot\s*dog|cachorro\s*quente|bisnaguinha|brioche|pao\s+de\s+leite|pao\s+doce|pao\s+sovado|panetone|bolinho|croissant|folhado|pao\s+frances)\b/;
+const CONDIMENTO_ULTRA = /\b(biscoito|bolacha|macarrao\s+instantaneo|miojo|margarina|maionese)\b/;
+const PAO_FORMA_GENERICO = /\bpao\b.*\bforma\b|\bpao\s+de\s+forma\b/;
 const sem = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ');
 
 export function saudeAlimento(food) {
   const nome = sem(food.nome), grupo = food.grupo || '';
   const guloseima = grupo === 'Produtos açucarados' || GULOSEIMA.test(nome);
+  const paoIntegral = /\bpao\b/.test(nome) && PAO_INTEGRAL_BOM.test(nome);
+  const condimentoUltra = CONDIMENTO_ULTRA.test(nome);
+  const paoRefinado = !paoIntegral && (
+    PAO_REFINADO_ULTRA.test(nome)
+    || (PAO_FORMA_GENERICO.test(nome) && !PAO_INTEGRAL_BOM.test(nome))
+    || (/\bpao\b/.test(nome) && (food.kcal || 0) >= 240 && (food.fibra || 0) < 4)
+  );
   let s = BASE_GRUPO[grupo] ?? 0.5;
   const kcal = food.kcal || 0;
   if (kcal > 0) {
@@ -313,12 +333,15 @@ export function saudeAlimento(food) {
     if (((food.gord || 0) * 9) / kcal > 0.6 && !/Nozes|Gorduras/.test(grupo)) s -= 0.1;
   }
   if (/\b(frito|frita|fritos|fritas|milanesa)\b/.test(nome)) s -= 0.15;
-  if (EMBUTIDO.test(nome)) s -= 0.25;
-  if (/\bintegral\b/.test(nome)) s += 0.05;
+  const embutido = EMBUTIDO.test(nome);
+  if (embutido) s -= 0.25;
+  if (paoIntegral) s += 0.1;
+  else if (/\bintegral\b/.test(nome)) s += 0.05;
+  if (paoRefinado || condimentoUltra) s = Math.min(s, 0.35);
   const clUltra = classificarUltraprocessado(food, food);
   if (clUltra?.nivel === 'ruim') s = Math.min(s, 0.3);
   else if (clUltra?.nivel === 'moderado') s -= 0.12;
-  else if (clUltra?.nivel === 'bom') s = Math.max(s, 0.65);
+  else if (clUltra?.nivel === 'bom' && !paoRefinado && !condimentoUltra && !embutido) s = Math.max(s, 0.65);
   s = Math.max(0, Math.min(1, s));
   return { nota: guloseima ? Math.min(s, 0.25) : s, guloseima };
 }

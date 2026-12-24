@@ -6,6 +6,10 @@ import { criarSync } from './sync.js';
 
 const ID_LS = 'dietaAparelho';
 let instancia = null;
+let primeiroPullFeito = false;
+
+/** Verdadeiro quando não há sync em tempo real ativo ou o primeiro pull inicial já concluiu. */
+export const syncInicialPronto = () => !syncNovoDisponivel() || primeiroPullFeito;
 
 /** Id aleatório fixo deste aparelho (usado no desempate e para não receber o próprio aviso). */
 export function aparelhoId() {
@@ -65,8 +69,14 @@ export function iniciarSyncReal({ db, aoAtualizar, aoEstado, mesclarDrive, aoInd
     ['online', () => sync.aoFicarOnline()], ['offline', () => sync.aoFicarOffline()],
   ];
   for (const [ev, fn] of ouvintes) window.addEventListener(ev, fn);
+  primeiroPullFeito = false;
   instancia = { sync, transporte, desligar() { for (const [ev, fn] of ouvintes) window.removeEventListener(ev, fn); sync.parar(); } };
-  sync.iniciar().catch((e) => console.warn('sync:', e?.message || e));
+  sync.iniciar()
+    .catch((e) => console.warn('sync:', e?.message || e))
+    .finally(() => {
+      primeiroPullFeito = true;
+      window.dispatchEvent(new CustomEvent('dieta-sync-inicial'));
+    });
   return sync;
 }
 

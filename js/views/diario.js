@@ -18,7 +18,7 @@ import { topo, esc, ICONES, iconeRef, $, aviso, abrirFolha, fecharFolha, confirm
 import { situacaoDia, saldoSemanal } from '../progress.js';
 import { microsMaisDistantes } from '../micros.js';
 import { lerEquivalentesKv, obterRegistroEquivalente } from '../micros.js';
-import { textoTagOrigensMicros } from './micros-ui.js';
+import { textoTagOrigensMicros, autoLigarEquivalentesFaltantes } from './micros-ui.js';
 import { qualidadeDia } from '../nutricao.js';
 import { plantasDaSemana } from '../nutri-plus.js';
 import { carregarBase } from '../foods.js';
@@ -399,9 +399,39 @@ async function completarDiario(vivo, { ativos, peso, ehHoje, restMacros, workout
     db.getAll('customFoods').catch(() => []),
   ]);
   const baseJaEstava = !!baseCache;
+  const eqAntesStr = JSON.stringify(eqMapaCache || {});
   if (baseLida && !baseCache) baseCache = baseLida;
   customPorIdCache = new Map((customRows || []).map(([k, v]) => [k, v]).filter(([, v]) => v));
   eqMapaCache = eqLido;
+  let novosEqAuto = 0;
+  if (baseCache?.foods?.length) {
+    const itensRecent = [dia, ...(recentes || [])].flatMap((d) => Object.values(d?.refeicoes || {}).flat());
+    const customList = [...customPorIdCache.values()];
+    const resAuto = await autoLigarEquivalentesFaltantes(baseCache, {
+      itens: itensRecent,
+      customFoods: customList,
+    }).catch(() => ({ adicionados: 0, eqMapa: eqLido }));
+    if (resAuto.adicionados > 0) {
+      novosEqAuto = resAuto.adicionados;
+      eqMapaCache = resAuto.eqMapa;
+    } else if (resAuto.adiadoSync && typeof window !== 'undefined') {
+      window.addEventListener('dieta-sync-inicial', () => {
+        if (!baseCache?.foods?.length) return;
+        autoLigarEquivalentesFaltantes(baseCache, { itens: itensRecent, customFoods: customList })
+          .then((r) => {
+            if (r.adicionados > 0 && vivo() && estado.dataAtual === data) {
+              eqMapaCache = r.eqMapa;
+              const totNow = totalDia(dia);
+              const restNow = meta.kcal - totNow.kcal;
+              const fracNow = meta.kcal > 0 ? Math.min(totNow.kcal / meta.kcal, 1) : 0;
+              const p3 = tela.querySelector('.heroi-pag[data-pag="2"]');
+              if (p3) p3.innerHTML = paginasHeroi({ tot: totNow, restante: restNow, frac: fracNow, C: 2 * Math.PI * 64 })[2];
+            }
+          }).catch(() => {});
+      }, { once: true });
+    }
+  }
+  const eqMudou = eqAntesStr !== JSON.stringify(eqMapaCache || {});
   if (!vivo() || estado.dataAtual !== data) return;
   if (ehHoje && estado.config.jejum?.ativo) desenharJejum(recentes);
   const refs = refeicoesDoDia(dia, estado.config.refeicoes);
@@ -423,7 +453,7 @@ async function completarDiario(vivo, { ativos, peso, ehHoje, restMacros, workout
     const extEl = tela.querySelector('[data-resumo-extras]');
     if (extEl) extEl.replaceWith(molde(htmlResumoExtras(totalDia(dia))).firstElementChild);
   }
-  if (mudou('plantasSem') || (!baseJaEstava && !!baseLida)) {
+  if (mudou('plantasSem') || (!baseJaEstava && !!baseLida) || novosEqAuto > 0 || eqMudou) {
     const totNow = totalDia(dia);
     const restNow = meta.kcal - totNow.kcal;
     const fracNow = meta.kcal > 0 ? Math.min(totNow.kcal / meta.kcal, 1) : 0;

@@ -2,7 +2,7 @@
 
 import { salvarAlimento, apagarAlimento, paraPor100, avisoKcalMacros, nomesExistentes } from '../custom.js';
 import { carregarBase } from '../foods.js';
-import { aplicarEquivalenteNoAlimento, salvarEquivalenteKv, lerEquivalentesKv } from '../micros.js';
+import { aplicarEquivalenteNoAlimento, salvarEquivalenteKv, lerEquivalentesKv, escolherEquivalenteAuto } from '../micros.js';
 import { montarSeletorEquivalente } from './micros-ui.js';
 import { db } from '../db.js';
 import { abrirFolha, fecharFolha, esc, aviso, confirmar } from '../ui.js';
@@ -138,7 +138,7 @@ export function folhaAlimento(food, opcoes = {}) {
     if (d.pG > 0) porcoes.push({ nome: d.pNome || 'porção', g: d.pG });
     else if (d.baseG !== 100) porcoes.push({ nome: 'porção', g: d.baseG });
     const falta = Object.keys(por100).filter((k) => por100[k] == null);
-    const eqReg = ctrlEq ? ctrlEq.getRegistro() : eqEscolhido;
+    let eqReg = ctrlEq ? ctrlEq.getRegistro() : eqEscolhido;
     const payload = {
       ...(editando ? food : {}), nome: d.nome, fonte: d.fonte, origem: food?.origem || opcoes.prefill?.origem || 'manual',
       ...por100, porcoes, codigo: d.codigo || undefined, falta: falta.length ? falta : undefined,
@@ -150,8 +150,16 @@ export function folhaAlimento(food, opcoes = {}) {
       ...(origem.avaliacao ? { avaliacao: origem.avaliacao } : {}),
       ...(origem.microsEstimados && Object.keys(origem.microsEstimados).length ? { microsEstimados: origem.microsEstimados } : {}),
     };
+    const ignoradoManual = !!ctrlEq?.foiIgnoradoManual?.();
+    if (eqSlot && !eqReg && !ignoradoManual) {
+      const baseEq = await carregarBase().catch(() => null);
+      if (baseEq) eqReg = escolherEquivalenteAuto(payload, baseEq);
+    }
     const novo = await salvarAlimento(eqSlot ? aplicarEquivalenteNoAlimento(payload, eqReg) : payload);
-    if (eqSlot) await salvarEquivalenteKv(db, novo.id, eqReg).catch(() => {});
+    if (eqSlot) {
+      const regKv = eqReg || (ignoradoManual ? { ignorado: true, atualizadoEm: Date.now() } : null);
+      if (regKv) await salvarEquivalenteKv(db, novo.id, regKv).catch(() => {});
+    }
     fecharFolha();
     aviso(editando ? 'Alimento atualizado' : 'Alimento salvo em Meus alimentos');
     opcoes.aoSalvar?.(novo);

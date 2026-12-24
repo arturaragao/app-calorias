@@ -166,7 +166,7 @@ const QUALIFICADORES_CHAVE = [
 
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
 
-const temMicros = (f) => !!(f?.mic && Object.values(f.mic).some((v) => v != null));
+export const temMicros = (f) => !!(f?.mic && Object.values(f.mic).some((v) => v != null));
 
 /** Remove a marca e tokens de ruído ("Marca X", "300g", preposições) para focar no alimento base. */
 export function limparNomeParaBusca(nome = '', marca = '', sinonimos = null) {
@@ -488,9 +488,17 @@ export function chaveEquivalenteItem(obj) {
 /**
  * Busca o registro de equivalente aplicável a um alimento ou item do diário.
  * Ordem: snapshot/campo do próprio objeto → mapa `kv/equivalentesMicros` (por id/foodId ou `rapido:<nome>`).
+ * Respeita opt-out explícito (`{ ignorado: true }`) no mapa para não reativar equivalente removido manualmente.
  */
 export function obterRegistroEquivalente(obj, eqMapa = null, base = null) {
   if (!obj) return null;
+  const k1 = obj.foodId ? String(obj.foodId) : '';
+  const k2 = obj.id ? String(obj.id) : '';
+  const k3 = obj.rapido && obj.nome ? `rapido:${normalizar(obj.nome)}` : '';
+  const regMapa = eqMapa && typeof eqMapa === 'object'
+    ? ((k1 && eqMapa[k1]) || (k2 && eqMapa[k2]) || (k3 && eqMapa[k3]) || null)
+    : null;
+  if (regMapa?.ignorado) return null;
   // 1) Snapshot do item do diário
   if (obj.por100?.micEq && obj.por100?.equivalenteRef) {
     return { ...obj.por100.equivalenteRef, micEq: obj.por100.micEq };
@@ -507,19 +515,13 @@ export function obterRegistroEquivalente(obj, eqMapa = null, base = null) {
     }
   }
   // 3) Mapa no store kv
-  if (eqMapa && typeof eqMapa === 'object') {
-    const k1 = obj.foodId ? String(obj.foodId) : '';
-    const k2 = obj.id ? String(obj.id) : '';
-    const k3 = obj.rapido && obj.nome ? `rapido:${normalizar(obj.nome)}` : '';
-    const reg = (k1 && eqMapa[k1]) || (k2 && eqMapa[k2]) || (k3 && eqMapa[k3]) || null;
-    if (reg) {
-      if (reg.micEq && Object.keys(reg.micEq).length) return reg;
-      const eqFood = reg.id ? base?.porId?.get(reg.id) : null;
-      if (eqFood) {
-        const prod = obj.por100 || obj;
-        const esc = escalarMicrosPorMacros(eqFood, prod);
-        return { ...reg, nome: eqFood.nome, fonte: eqFood.fonte || reg.fonte || 'TBCA', micEq: esc.mic, resumoEscala: esc.resumoEscala };
-      }
+  if (regMapa && regMapa.id) {
+    if (regMapa.micEq && Object.keys(regMapa.micEq).length) return regMapa;
+    const eqFood = base?.porId?.get(regMapa.id) || null;
+    if (eqFood) {
+      const prod = obj.por100 || obj;
+      const esc = escalarMicrosPorMacros(eqFood, prod);
+      return { ...regMapa, nome: eqFood.nome, fonte: eqFood.fonte || regMapa.fonte || 'TBCA', micEq: esc.mic, resumoEscala: esc.resumoEscala };
     }
   }
   return null;
@@ -581,8 +583,56 @@ export function precisaEquivalente(food, eqMapa = null) {
   if (!food) return false;
   if (temMicros(food)) return false;
   if (food.equivalenteRef?.id) return false;
-  if (eqMapa && (eqMapa[food.id]?.id)) return false;
+  const chave = chaveEquivalenteItem(food);
+  if (chave && eqMapa && (eqMapa[chave]?.id || eqMapa[chave]?.ignorado)) return false;
+  if (eqMapa && (eqMapa[food.id]?.id || eqMapa[food.id]?.ignorado)) return false;
   return true;
+}
+
+export const SCORE_MIN_AUTO = 62;
+
+const SUPLEMENTO_AUTO_RX = /\b(whey|creatina|bcaa|glutamina|pre\s*treino|hipercalorico|albumina|caseina|colageno|termogenico|cafeina|barra\s+de\s+proteina|protein\s+bar|isotonic[oa]|maltodextrina|dextrose|palatinose)\b/;
+const REFEICAO_GENERICA_RX = /\b(marmita|prato\s+feito|self\s*service|rodizio|buffet|refeicao|lanche\s+da\s+tarde|cafe\s+da\s+manha|almoco|jantar|ceia|dia\s+do\s+lixo|livre)\b/;
+
+/**
+ * Escolhe automaticamente o melhor equivalente TBCA/TACO para um alimento/produto sem tabela de micros,
+ * desde que a pontuação de correspondência atinja `scoreMin`, não seja suplemento/refeição genérica
+ * e os macros sejam compatíveis com o alimento de referência.
+ */
+export function escolherEquivalenteAuto(produto, base, { scoreMin = SCORE_MIN_AUTO } = {}) {
+  if (!produto || !base?.foods?.length) return null;
+  if (temMicros(produto)) return null;
+  const nome = String(produto.nome || '').trim();
+  if (nome.length < 3) return null;
+  const norm = normalizar(nome);
+  if (SUPLEMENTO_AUTO_RX.test(norm) || REFEICAO_GENERICA_RX.test(norm)) return null;
+  const hits = sugerirEquivalentes(produto, base, { limite: 1 });
+  if (!hits.length || hits[0].score < scoreMin) return null;
+  const cand = hits[0].food;
+  const temMacrosProd = (produto.kcal != null && Number(produto.kcal) > 0) || (produto.prot != null && Number(produto.prot) > 0);
+  if (temMacrosProd && distanciaMacros(produto, cand) > 0.45) return null;
+  return montarRegistroEquivalente(cand, produto, { escolhidoPor: 'auto' });
+}
+
+/** Mescla dois mapas de equivalentes (por chave), privilegiando escolhas manuais/opt-outs e timestamps mais recentes. */
+export function mesclarMapasEquivalentes(local = {}, remoto = {}) {
+  const a = local && typeof local === 'object' ? local : {};
+  const b = remoto && typeof remoto === 'object' ? remoto : {};
+  const ehHumano = (r) => !!(r && (r.ignorado || r.escolhidoPor === 'manual' || r.escolhidoPor === 'ia'));
+  const out = {};
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    const la = a[k];
+    const rb = b[k];
+    if (!la) { out[k] = rb; continue; }
+    if (!rb) { out[k] = la; continue; }
+    const ha = ehHumano(la);
+    const hb = ehHumano(rb);
+    if (ha !== hb) { out[k] = ha ? la : rb; continue; }
+    const ta = Number(la.atualizadoEm) || 0;
+    const tb = Number(rb.atualizadoEm) || 0;
+    out[k] = tb > ta ? rb : la;
+  }
+  return out;
 }
 
 /** Aplica o registro de equivalente ao objeto de alimento (mantendo `mic` impresso intacto). */
@@ -609,40 +659,69 @@ export function aplicarEquivalenteNoAlimento(food, eqReg) {
 // ---------- Persistência no store kv (sem alterar o esquema do IndexedDB) ----------
 
 let cacheMapa = null;
+let filaEqKv = Promise.resolve();
 
 export function limparEquivalentesCache() { cacheMapa = null; }
 
-export async function lerEquivalentesKv(store) {
-  if (cacheMapa) return cacheMapa;
+const ehEscolhaHumanaEq = (r) => !!(r && (r.ignorado || r.escolhidoPor === 'manual' || r.escolhidoPor === 'ia'));
+
+async function lerMapaCru(store) {
   try {
     const raw = await store.get('kv', CHAVE_KV_EQUIVALENTES);
-    cacheMapa = raw && typeof raw === 'object' ? { ...raw } : {};
+    return raw && typeof raw === 'object' ? { ...raw } : {};
   } catch {
-    cacheMapa = {};
+    return {};
   }
+}
+
+export async function lerEquivalentesKv(store) {
+  if (cacheMapa) return cacheMapa;
+  cacheMapa = await lerMapaCru(store);
   return cacheMapa;
+}
+
+function enfileirarEscritaEq(fn) {
+  const proxima = filaEqKv.then(fn, fn);
+  filaEqKv = proxima.catch(() => {});
+  return proxima;
 }
 
 export async function salvarEquivalenteKv(store, chave, registro) {
   if (!chave) return null;
-  const atual = await lerEquivalentesKv(store);
-  const proximo = { ...atual };
-  if (!registro) delete proximo[chave];
-  else proximo[chave] = registro;
-  await store.put('kv', CHAVE_KV_EQUIVALENTES, proximo);
-  cacheMapa = proximo;
-  return registro || null;
+  return enfileirarEscritaEq(async () => {
+    const atual = await lerMapaCru(store);
+    const proximo = { ...atual };
+    const existente = proximo[chave];
+    if (registro && !ehEscolhaHumanaEq(registro) && ehEscolhaHumanaEq(existente)) {
+      cacheMapa = proximo;
+      return existente;
+    }
+    if (!registro) delete proximo[chave];
+    else proximo[chave] = registro;
+    await store.put('kv', CHAVE_KV_EQUIVALENTES, proximo);
+    cacheMapa = proximo;
+    return registro || null;
+  });
 }
 
 export async function salvarEquivalentesEmLoteKv(store, pares) {
-  const atual = await lerEquivalentesKv(store);
-  const proximo = { ...atual };
-  for (const [chave, reg] of Object.entries(pares || {})) {
-    if (!chave) continue;
-    if (!reg) delete proximo[chave];
-    else proximo[chave] = reg;
-  }
-  await store.put('kv', CHAVE_KV_EQUIVALENTES, proximo);
-  cacheMapa = proximo;
-  return proximo;
+  return enfileirarEscritaEq(async () => {
+    const atual = await lerMapaCru(store);
+    const proximo = { ...atual };
+    let alterou = false;
+    for (const [chave, reg] of Object.entries(pares || {})) {
+      if (!chave) continue;
+      const existente = proximo[chave];
+      if (reg && !ehEscolhaHumanaEq(reg) && ehEscolhaHumanaEq(existente)) continue;
+      if (!reg) {
+        if (chave in proximo) { delete proximo[chave]; alterou = true; }
+      } else {
+        proximo[chave] = reg;
+        alterou = true;
+      }
+    }
+    if (alterou) await store.put('kv', CHAVE_KV_EQUIVALENTES, proximo);
+    cacheMapa = proximo;
+    return proximo;
+  });
 }

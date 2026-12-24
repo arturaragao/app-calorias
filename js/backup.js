@@ -2,6 +2,7 @@
 // Formato: { app: 'app-calorias', schemaVersion, exportadoEm, comFotos, stores: { nome: [[chave, valor], …] } }
 
 import { db, STORES, SCHEMA_VERSION, migrar, kvGet, kvSet, pausarEventosAlteracao } from './db.js';
+import { limparEquivalentesCache, mesclarMapasEquivalentes } from './micros.js';
 
 export const APP_ID = 'app-calorias';
 
@@ -219,6 +220,11 @@ export function mesclarBackup(localObj, remotoObj) {
         else m.set(k, tRem >= tLoc ? r : l);
       }
 
+      // Equivalentes TBCA/TACO por alimento: escolhas manuais e opt-outs (ignorado: true) vencem auto.
+      if (mapLoc.has('equivalentesMicros') || mapRem.has('equivalentesMicros')) {
+        m.set('equivalentesMicros', mesclarMapasEquivalentes(mapLoc.get('equivalentesMicros'), mapRem.get('equivalentesMicros')));
+      }
+
       stores.kv = [...m.entries()];
       continue;
     }
@@ -282,6 +288,7 @@ export async function importar(obj, { preservarTreinoAtivo = false } = {}) {
     const meta = (await kvGet('meta', {})) || {};
     await kvSet('meta', { ...meta, schemaVersion: SCHEMA_VERSION, ultimoBackup: Date.now() });
   });
+  limparEquivalentesCache();
   if (!preservarTreinoAtivo) {
     try { localStorage.removeItem('treinoAtivo'); } catch {}
   }
@@ -289,6 +296,7 @@ export async function importar(obj, { preservarTreinoAtivo = false } = {}) {
 
 export async function apagarTudo() {
   for (const s of STORES) for (const [k] of await db.getAll(s)) await db.del(s, k);
+  limparEquivalentesCache();
   try { localStorage.clear(); } catch {}
 }
 

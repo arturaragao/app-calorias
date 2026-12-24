@@ -12,8 +12,8 @@ import { salvarRascunho, lerRascunho, apagarRascunho } from '../rascunhos.js';
 import { ehFavorito, alternarFavorito, catalogo, registrarRecente } from '../custom.js';
 import { folhaAlimento } from './alimento-form.js';
 import { seloNovaHtml, badgeAlertasHtml, blocoRotuloHtml } from './foto-ia.js';
-import { blocoOrigemMicrosHtml, folhaLigarEquivalente } from './micros-ui.js';
-import { lerEquivalentesKv } from '../micros.js';
+import { blocoOrigemMicrosHtml, folhaLigarEquivalente, garantirEquivalenteAuto } from './micros-ui.js';
+import { lerEquivalentesKv, precisaEquivalente } from '../micros.js';
 import { db } from '../db.js';
 import { avaliarSuspeito } from '../inteligencia.js';
 import { contextoSuspeito } from './sugestao.js';
@@ -36,10 +36,15 @@ async function restanteAntes(data, descontar) {
  * opcoes: { titulo, g, porcao, refId, botao, data, planejado, descontar, aoConfirmar({g, porcao, refId, planejado}), aoApagar }
  */
 export async function folhaQuantidade(food, opcoes) {
-  const [baseObj, eqMapa] = await Promise.all([
+  const [baseObj, eqMapaIni] = await Promise.all([
     carregarBase().catch(() => ({ porcoes: {} })),
     lerEquivalentesKv(db).catch(() => ({})),
   ]);
+  let eqMapa = eqMapaIni;
+  if (precisaEquivalente(food, eqMapa) && baseObj?.foods?.length) {
+    const regAuto = await garantirEquivalenteAuto(food, baseObj).catch(() => null);
+    if (regAuto) eqMapa = await lerEquivalentesKv(db).catch(() => eqMapa);
+  }
   const tabela = baseObj?.porcoes || {};
   const porcoes = porcoesDe(food, tabela, estado.config.porcoesUsuario);
   // "1 grama" sempre disponível como porção: quantidade conta gramas, de 1 em 1
@@ -98,8 +103,9 @@ export async function folhaQuantidade(food, opcoes) {
       </div>
       <div class="qtd-col-visor">
         <div class="qtd-visor" aria-live="polite">
-          <input type="text" name="g" value="${fmtNum(Math.round(gIni * 10) / 10)}" inputmode="none" readonly aria-label="Quantidade em gramas ou mL">
-          <input type="text" name="qtd" value="${fmtNum(porcaoIni?.qtd ?? 1)}" inputmode="none" readonly aria-label="Quantidade de porções">
+          <input type="hidden" name="g" value="${fmtNum(Math.round(gIni * 10) / 10)}">
+          <input type="hidden" name="qtd" value="${fmtNum(porcaoIni?.qtd ?? 1)}">
+          <span class="qtd-num num" id="qtd-display" aria-label="Quantidade">${fmtNum(modo === 'porcao' ? (porcaoIni?.qtd ?? 1) : Math.round(gIni * 10) / 10)}</span>
           <span class="qtd-un" id="un"></span>
         </div>
         <span class="mudo qtd-at-rot" id="at-rot"></span>
@@ -169,8 +175,7 @@ export async function folhaQuantidade(food, opcoes) {
   const atualizar = () => {
     if (confirmado) { confirmado = false; $p('#suspeito').hidden = true; $p('[data-ok]').textContent = opcoes.botao || 'Adicionar'; }
     $p('#m-p').hidden = modo !== 'porcao';
-    $p('[name=g]').hidden = modo === 'porcao';
-    $p('[name=qtd]').hidden = modo !== 'porcao';
+    $p('#qtd-display').textContent = campoAtivo().value;
     $p('#nota-ml').hidden = modo !== 'ml';
     $p('#un').textContent = modo === 'ml' ? 'mL' : modo === 'g' ? 'g' : porcaoSel().umG ? 'g' : `× ${porcaoSel().nome}`;
     const pa = porcaoAtalho();

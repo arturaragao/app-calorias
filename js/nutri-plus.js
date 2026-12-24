@@ -2,7 +2,7 @@
 // despensa/geladeira, análise de saúde e micronutrientes (7d/30d), compras inteligentes,
 // gerador offline de refeições com o que há em casa e memória de porções corrigidas na foto.
 
-import { MICROS, refMicro, somarMicros } from './micros.js';
+import { MICROS, refMicro, somarMicros, obterRegistroEquivalente } from './micros.js';
 import { qualidadeDia, alimentosRicos, novaDoItem, classificarUltraprocessado } from './nutricao.js';
 import { normalizar, diaSemana, somarDias } from './utils.js';
 
@@ -405,7 +405,7 @@ export function analisarSaudePeriodo(
   diarios = [],
   waters = [],
   metaFn,
-  { sexo = 'M', idade = 30, peso = 0, foods = [], exames = [], calorAgua = false, treinoHoje = false } = {},
+  { sexo = 'M', idade = 30, peso = 0, foods = [], exames = [], calorAgua = false, treinoHoje = false, eqMapa = null, base = null } = {},
 ) {
   const comItens = diarios.map((d) => ({ data: d.data, refeicoes: d.refeicoes || {}, itens: somaItensDia(d) })).filter((d) => d.itens.length > 0);
   const nDias = comItens.length;
@@ -495,7 +495,12 @@ export function analisarSaudePeriodo(
     }
   }
 
-  const { tot: micTot, cobertura } = somarMicros(todosItens);
+  const baseRef = base || (foodById.size ? { porId: foodById } : null);
+  const micDe = (it) => it.por100?.mic || (it.foodId && foodById.get(it.foodId)?.mic) || null;
+  const micEstDe = (it) => it.por100?.micEstimado || (it.foodId && foodById.get(it.foodId)?.microsEstimados) || null;
+  const eqRegDe = (it) => obterRegistroEquivalente(it, eqMapa, baseRef);
+  const micEqDe = (it) => eqRegDe(it)?.micEq || null;
+  const { tot: micTot, cobertura } = somarMicros(todosItens, micDe, micEstDe, micEqDe, eqRegDe);
   const micros = MICROS.filter((m) => refMicro(m, sexo, idade)).map((m) => {
     const ref = refMicro(m, sexo, idade);
     const media = micTot[m[0]] / nDias;

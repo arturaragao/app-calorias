@@ -1731,7 +1731,7 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
       throw new Error('graficoExercicioSVG sem pontos/tooltip interativos');
     }
     const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-    if (!sw.includes("const VERSAO = 'v64'")) throw new Error('sw.js não está em v64');
+    if (!sw.includes("const VERSAO = 'v65'")) throw new Error('sw.js não está em v65');
     if (/caches\.open\([^)]*midia/.test(sw) || sw.includes("resp.type === 'opaque'")) {
       throw new Error('sw.js ainda faz cache opaco pesado!');
     }
@@ -3942,6 +3942,111 @@ t('Ponte: com agy pausado o app pede ao Claude; sem pausa mantém a escolha', ()
       const av = s.itens.find((x) => x.food.id === 'f-aveia');
       if (av && av.g > 55) throw new Error(`aveia passou do limite culinário: ${av.g} g`);
     }
+  });
+}
+
+// ---------- v65: filtro pães refinados, títulos naturais e equivalentes TBCA/TACO automáticos ----------
+{
+  const IN65 = await import('../js/inteligencia.js');
+  const MC65 = await import('../js/micros.js');
+  const NP65 = await import('../js/nutri-plus.js');
+
+  t('v65: barra pães refinados/hot-dog em O que comer agora e prefere integral/sementes', () => {
+    const paoHotDog = { id: 'c-hd', nome: 'Pão de Hot-Dog Mentus', kcal: 290, prot: 8, carb: 52, gord: 5, fibra: 2 };
+    const paoIntegral = { id: 't-pi', nome: 'Pão de forma integral com sementes', grupo: 'Cereais e derivados', kcal: 250, prot: 11, carb: 42, gord: 4, fibra: 7 };
+    const ovo = { id: 't-ovo', nome: 'Ovo, de galinha, cozido', grupo: 'Ovos e derivados', kcal: 146, prot: 13.3, carb: 0.6, gord: 9.5 };
+    const amend = { id: 't-am', nome: 'Amendoim, grão, cru', grupo: 'Nozes e sementes', kcal: 544, prot: 27, carb: 20, gord: 44, fibra: 8 };
+
+    if (IN65.saudeAlimento(paoHotDog).nota >= 0.45) {
+      throw new Error(`Pão de Hot-Dog não deveria passar como saudável: ${IN65.saudeAlimento(paoHotDog).nota}`);
+    }
+    if (IN65.saudeAlimento(paoIntegral).nota < 0.6) {
+      throw new Error(`Pão integral com sementes deveria ter nota alta: ${IN65.saudeAlimento(paoIntegral).nota}`);
+    }
+    const sugs = IN65.sugerirSaudaveis({ kcal: 530, prot: 25, carb: 55, gord: 18 }, [
+      { food: paoHotDog, gTipico: 100, vezes: 10, habitual: true },
+      { food: paoIntegral, gTipico: 60, vezes: 2 },
+      { food: ovo, gTipico: 100, vezes: 8, habitual: true },
+      { food: amend, gTipico: 25, vezes: 5, habitual: true },
+    ], { n: 3, agrado: false, coerente: true, refId: 'lanche' });
+    if (!sugs.length) throw new Error('nenhuma sugestão saudável retornada');
+    for (const s of sugs) {
+      if (s.itens.some((i) => i.food.id === 'c-hd')) throw new Error('Pão de Hot-Dog vazou para sugestão saudável');
+    }
+
+    const tit3 = IN65.tituloCombo([{ food: paoIntegral }, { food: amend }, { food: ovo }], 'lanche');
+    if (tit3.includes(' com ') && tit3.split(' com ').length > 2) throw new Error(`título repetiu "com": ${tit3}`);
+    eq(tit3, 'Pão de forma integral, Amendoim e Ovo');
+  });
+
+  t('v65: escolherEquivalenteAuto encontra TBCA/TACO, respeita opt-out ignorado e entra na Saúde', () => {
+    const baseFake = {
+      foods: [
+        {
+          id: 'tbca-leite', nome: 'Leite, de vaca, semidesnatado, UHT', fonte: 'TBCA', grupo: 'Leite e derivados',
+          kcal: 45, prot: 3.2, carb: 4.8, gord: 1.5,
+          mic: { calcio_mg: 120, potassio_mg: 150, riboflavina_mg: 0.18, fosforo_mg: 90 },
+        },
+        {
+          id: 'taco-pao-int', nome: 'Pão, trigo, forma, integral', fonte: 'TACO', grupo: 'Cereais e derivados',
+          kcal: 253, prot: 9.4, carb: 49.9, gord: 3.7,
+          mic: { ferro_mg: 3.0, magnesio_mg: 55, calcio_mg: 132, zinco_mg: 1.6 },
+        },
+      ],
+    };
+    baseFake.porId = new Map(baseFake.foods.map((f) => [f.id, f]));
+
+    const leiteCustom = { id: 'c-leite', nome: 'Leite UHT Semidesnatado Parmalat', kcal: 42, prot: 3.1, carb: 4.7, gord: 1.2 };
+    const reg = MC65.escolherEquivalenteAuto(leiteCustom, baseFake);
+    if (!reg || reg.id !== 'tbca-leite') throw new Error(`equivalente inesperado: ${JSON.stringify(reg)}`);
+    eq(reg.escolhidoPor, 'auto');
+    if (!(reg.micEq?.calcio_mg > 100)) throw new Error('micEq sem cálcio');
+
+    // Respeita opt-out manual (ignorado: true)
+    const mapaIgn = { 'c-leite': { ignorado: true, atualizadoEm: 1 } };
+    eq(MC65.precisaEquivalente(leiteCustom, mapaIgn), false);
+    eq(MC65.obterRegistroEquivalente(leiteCustom, mapaIgn, baseFake), null);
+
+    // analisarSaudePeriodo usa eqMapa nos micronutrientes do período
+    const dia = {
+      data: '2026-12-24',
+      refeicoes: {
+        cafe: [{
+          id: 'i1', foodId: 'c-leite', nome: leiteCustom.nome, g: 300,
+          n: { kcal: 126, prot: 9.3, carb: 14.1, gord: 3.6, fibra: 0, sodio_mg: 150 },
+          por100: leiteCustom,
+        }],
+      },
+    };
+    const analise = NP65.analisarSaudePeriodo([dia], [], { kcal: 2000, prot: 150, fibra: 28, sodio: 2000 }, {
+      sexo: 'M', idade: 30, peso: 85, foods: [leiteCustom, ...baseFake.foods],
+      eqMapa: { 'c-leite': reg }, base: baseFake,
+    });
+    const ca = analise.micros.find((m) => m.campo === 'calcio_mg');
+    if (!ca || !(ca.media > 300)) throw new Error(`analisarSaudePeriodo não usou eqMapa para cálcio: ${JSON.stringify(ca)}`);
+
+    // Bloqueia suplementos e nomes genéricos de refeição no auto-match
+    const whey = { id: 'c-whey', nome: 'Whey Protein Concentrado Growth Chocolate', kcal: 400, prot: 80, carb: 10, gord: 5 };
+    const marmita = { id: 'c-marm', nome: 'Marmita fitness frango', kcal: 140, prot: 16, carb: 14, gord: 3 };
+    const lanche = { id: 'c-lan', nome: 'Lanche da tarde', kcal: 300, prot: 12, carb: 40, gord: 10 };
+    eq(MC65.escolherEquivalenteAuto(whey, baseFake), null);
+    eq(MC65.escolherEquivalenteAuto(marmita, baseFake), null);
+    eq(MC65.escolherEquivalenteAuto(lanche, baseFake), null);
+
+    // mesclarMapasEquivalentes preserva escolha manual e ignorado sobre auto
+    const mergedEq = MC65.mesclarMapasEquivalentes(
+      { 'c-leite': { id: 'tbca-leite', escolhidoPor: 'auto', atualizadoEm: 200 }, 'c-x': { id: 'a', escolhidoPor: 'auto', atualizadoEm: 100 } },
+      { 'c-leite': { ignorado: true, atualizadoEm: 100 }, 'c-y': { id: 'b', escolhidoPor: 'manual', atualizadoEm: 50 } },
+    );
+    eq(mergedEq['c-leite'].ignorado, true);
+    eq(mergedEq['c-x'].id, 'a');
+    eq(mergedEq['c-y'].id, 'b');
+
+    // Pão 100% trigo (sem integral) e sanduíche com maionese não passam como saudáveis
+    const pao100Trigo = { id: 'c-pt', nome: 'Pão de forma 100% trigo', kcal: 270, prot: 8, carb: 50, gord: 4, fibra: 2 };
+    const sandMaio = { id: 'c-sm', nome: 'Sanduíche pão integral com maionese', kcal: 290, prot: 9, carb: 35, gord: 14, fibra: 4 };
+    if (IN65.saudeAlimento(pao100Trigo).nota >= 0.45) throw new Error('Pão 100% trigo passou como saudável');
+    if (IN65.saudeAlimento(sandMaio).nota >= 0.45) throw new Error('Sanduíche com maionese passou como saudável');
   });
 }
 

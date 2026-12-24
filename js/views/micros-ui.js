@@ -4,6 +4,8 @@
 import { MICROS, refMicro, somarMicros } from '../micros.js';
 import {
   sugerirEquivalentes,
+  escolherEquivalenteAuto,
+  SCORE_MIN_AUTO,
   montarRegistroEquivalente,
   escalarMicrosPorMacros,
   rotuloOrigemEq,
@@ -15,7 +17,9 @@ import {
   salvarEquivalentesEmLoteKv,
   chaveEquivalenteItem,
   obterRegistroEquivalente,
+  temMicros,
 } from '../micros.js';
+import { syncInicialPronto } from '../sync-rede.js';
 import { buscar, carregarBase } from '../foods.js';
 import { escolherEquivalenteIA, motorIA } from '../ia.js';
 import { salvarAlimento, catalogo } from '../custom.js';
@@ -161,13 +165,16 @@ export function montarSeletorEquivalente(container, {
   let carregandoIA = false;
   let erroIA = '';
 
-  if (eqInicial?.id) {
+  if (eqInicial?.ignorado) {
+    selecionado = null;
+    escolhidoPor = 'manual';
+  } else if (eqInicial?.id) {
     const f = base?.porId?.get(eqInicial.id);
     if (f) {
       selecionado = f;
       escolhidoPor = eqInicial.escolhidoPor || 'manual';
     }
-  } else if (preselecionar && candidatos.length) {
+  } else if (preselecionar && candidatos.length && candidatos[0].score >= SCORE_MIN_AUTO) {
     selecionado = candidatos[0].food;
     escolhidoPor = 'auto';
   }
@@ -317,13 +324,16 @@ export function montarSeletorEquivalente(container, {
   render();
   return {
     getRegistro,
+    foiIgnoradoManual: () => !selecionado && escolhidoPor === 'manual',
     getCandidatos: () => candidatos,
     atualizarProduto(novoProd) {
       const mudouNome = novoProd.nome !== prodAtual.nome;
       prodAtual = { ...prodAtual, ...novoProd };
       if (mudouNome) {
         candidatos = sugerirEquivalentes(prodAtual, base, { limite: 3 });
-        if (escolhidoPor === 'auto' && candidatos.length) selecionado = candidatos[0].food;
+        if (escolhidoPor === 'auto') {
+          selecionado = candidatos[0]?.score >= SCORE_MIN_AUTO ? candidatos[0].food : null;
+        }
       }
       render();
     },
@@ -352,7 +362,9 @@ export async function folhaLigarEquivalente(obj, { aoSalvar } = {}) {
 
   p.querySelector('[data-eq-salvar]').onclick = async () => {
     const reg = ctrl.getRegistro();
-    if (chave) await salvarEquivalenteKv(db, chave, reg);
+    if (chave) {
+      await salvarEquivalenteKv(db, chave, reg || { ignorado: true, atualizadoEm: Date.now() });
+    }
     if (String(obj.id || '').startsWith('c-')) {
       const c = await catalogo();
       const real = c.porId.get(obj.id);
@@ -363,6 +375,94 @@ export async function folhaLigarEquivalente(obj, { aoSalvar } = {}) {
     aviso(reg ? `Vinculado: ${rotuloOrigemEq(reg)}` : 'Equivalente removido');
     await aoSalvar?.(reg);
   };
+}
+
+// ---------- Auto-vinculação TBCA/TACO em segundo plano ----------
+
+const autoEqVerificados = new Set();
+
+/**
+ * Garante automaticamente o melhor equivalente TBCA/TACO para um único alimento sem micros impressos.
+ * Respeita remoção manual (`ignorado: true`) e nunca sobrescreve tabela impressa nem escolha anterior.
+ */
+export async function garantirEquivalenteAuto(food, base = null) {
+  if (!food) return null;
+  const chave = chaveEquivalenteItem(food);
+  if (!chave) return null;
+  const [b, eqMapa] = await Promise.all([
+    base?.foods?.length ? Promise.resolve(base) : carregarBase().catch(() => null),
+    lerEquivalentesKv(db).catch(() => ({})),
+  ]);
+  if (!b?.foods?.length) return null;
+  if (b.porId?.get(chave)?.mic && Object.values(b.porId.get(chave).mic).some((v) => v != null)) return null;
+  if (!precisaEquivalente(food, eqMapa)) return obterRegistroEquivalente(food, eqMapa, b);
+  if (autoEqVerificados.has(chave)) return null;
+  autoEqVerificados.add(chave);
+  const prod = food.por100 ? { ...food.por100, nome: food.nome, marca: food.marca, ingredientes: food.ingredientes } : food;
+  const reg = escolherEquivalenteAuto(prod, b);
+  if (!reg) return null;
+  await salvarEquivalenteKv(db, chave, reg).catch(() => {});
+  return reg;
+}
+
+/**
+ * Vincula automaticamente equivalentes TBCA/TACO para alimentos de Meus alimentos e itens recentes do diário
+ * que ainda não têm tabela de micronutrientes nem escolha manual/opt-out. Grava tudo em lote único no kv.
+ */
+export async function autoLigarEquivalentesFaltantes(base = null, { itens = [], customFoods = null } = {}) {
+  const eqMapa = await lerEquivalentesKv(db).catch(() => ({}));
+  // Se o sync em tempo real está ativo e online, aguarda o pull inicial para não vencer por LWW sobre escolhas do outro aparelho.
+  if (typeof navigator !== 'undefined' && navigator.onLine !== false && !syncInicialPronto()) {
+    return { adicionados: 0, eqMapa, adiadoSync: true };
+  }
+  const b = base?.foods?.length ? base : await carregarBase().catch(() => null);
+  if (!b?.foods?.length) return { adicionados: 0, eqMapa };
+
+  const listaCustom = Array.isArray(customFoods)
+    ? customFoods
+    : (await db.getAll('customFoods').catch(() => [])).map(([, v]) => v).filter(Boolean);
+
+  const candidatos = [];
+  const vistos = new Set();
+
+  const enfileirar = (obj) => {
+    if (!obj) return;
+    const chave = chaveEquivalenteItem(obj);
+    if (!chave || vistos.has(chave) || autoEqVerificados.has(chave)) return;
+    vistos.add(chave);
+    const nativo = b.porId?.get(chave);
+    if (nativo && temMicros(nativo)) return;
+    if (eqMapa[chave]?.id || eqMapa[chave]?.ignorado) return;
+    if (obj.equivalenteRef?.id || obj.por100?.equivalenteRef?.id) return;
+    if (temMicros(obj) || temMicros(obj.por100)) return;
+    candidatos.push({ chave, obj });
+  };
+
+  for (const f of listaCustom) enfileirar(f);
+  for (const it of itens || []) {
+    if (!it || it.planejado) continue;
+    // Itens rápidos genéricos (ex.: "Almoço") não devem receber equivalente automático vago
+    if (it.rapido && String(it.nome || '').trim().split(/\s+/).length < 2) continue;
+    enfileirar(it);
+  }
+
+  if (!candidatos.length) return { adicionados: 0, eqMapa };
+
+  const novos = {};
+  let adicionados = 0;
+  for (const { chave, obj } of candidatos) {
+    autoEqVerificados.add(chave);
+    const prod = obj.por100 ? { ...obj.por100, nome: obj.nome, marca: obj.marca, ingredientes: obj.ingredientes } : obj;
+    const reg = escolherEquivalenteAuto(prod, b);
+    if (reg) {
+      novos[chave] = reg;
+      adicionados += 1;
+    }
+  }
+
+  if (!adicionados) return { adicionados: 0, eqMapa };
+  const atualizado = await salvarEquivalentesEmLoteKv(db, novos).catch(() => eqMapa);
+  return { adicionados, eqMapa: atualizado };
 }
 
 /**
