@@ -80,17 +80,19 @@ async function carregarDespensa() {
 async function calcularSaude(dias = periodoSaude, { lerExames = false } = {}) {
   const hoje = chaveData();
   const ini = somarDias(hoje, -(dias - 1));
-  const [dRows, wRows, peso, ws, ex] = await Promise.all([
+  const [dRows, wRows, peso, ws, ex, customRows] = await Promise.all([
     db.getAll('diary'),
     db.getAll('water'),
     pesoAtual(),
     db.getAll('workouts').catch(() => []),
     lerExames || !examesCarregados ? db.get('kv', 'exames').catch(() => []) : Promise.resolve(examesCache),
+    db.getAll('customFoods').catch(() => []),
   ]);
   if (lerExames || !examesCarregados) {
     examesCache = Array.isArray(ex) ? ex : [];
     examesCarregados = true;
   }
+  const customList = (customRows || []).map(([, v]) => v).filter(Boolean);
   const diarios = dRows.map(([, d]) => d).filter((d) => d?.data >= ini && d?.data <= hoje);
   const metaFn = (dt) => metaDoDia(estado.metas, dt, peso, { treino: diaTeveTreino(diarios.find((x) => x.data === dt), dt, ws) });
   const treinoHoje = diaTeveTreino(diarios.find((x) => x.data === hoje), hoje, ws);
@@ -98,7 +100,7 @@ async function calcularSaude(dias = periodoSaude, { lerExames = false } = {}) {
     sexo: estado.perfil?.sexo || 'M',
     idade: idadePerfil(estado.perfil),
     peso,
-    foods: baseAlim,
+    foods: [...customList, ...baseAlim],
     exames: examesCache,
     calorAgua: !!estado.config.agua?.calor,
     treinoHoje,
@@ -468,7 +470,8 @@ function renderSaude() {
   const sodOk = a.sodioMedio < 2000;
   const satOk = a.pctKcalGordSat == null ? null : a.pctKcalGordSat < 10;
   const transOk = a.gordTransMediaG == null ? null : a.gordTransMediaG <= 0.2;
-  const novaOk = a.novaPctKcal == null ? null : a.novaPctKcal < 15;
+  const novaRuins = a.novaRuinsPctKcal ?? a.novaPctKcal;
+  const novaOk = novaRuins == null ? null : novaRuins < 15;
   const fibOk = a.fibraMedia >= 25;
   const plOk = a.plantasSemanaEst >= 30;
   const vistosTroca = new Set();
@@ -526,9 +529,9 @@ function renderSaude() {
         <small class="${transOk === false ? 'atencao' : ''}">${transOk == null ? 'Sem dados nos itens' : transOk ? 'OK (≈ 0 g)' : 'Evitar (alvo ≈ 0)'}</small>
       </div>
       <div class="nt-kpi">
-        <b>${a.novaPctKcal != null ? `${fmtNum(a.novaPctKcal)}%` : '—'}</b>
-        <span>Ultraprocessados (NOVA 4)</span>
-        <small class="${novaOk === false ? 'atencao' : ''}">${novaOk == null ? 'Disponível nos rótulos lidos' : novaOk ? 'Baixo (< 15% kcal)' : 'Reduzir (Guia Alimentar)'}</small>
+        <b>${novaRuins != null ? `${fmtNum(novaRuins)}%` : '—'}</b>
+        <span>Ultraprocessados ruins</span>
+        <small class="${novaOk === false ? 'atencao' : ''}">${novaOk == null ? 'Disponível nos rótulos lidos' : a.novaBonsPctKcal > 0 ? `${novaOk ? 'Baixo' : 'Reduzir'} · +${fmtNum(a.novaBonsPctKcal)}% boa comp.` : novaOk ? 'Baixo (< 15% kcal)' : 'Reduzir (evidência forte)'}</small>
       </div>
       <div class="nt-kpi">
         <b>${fmtNum(a.fibraMedia)} g</b>

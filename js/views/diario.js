@@ -6,7 +6,7 @@ import { db } from '../db.js';
 import { totalAgua, AGUA_PADRAO, metaAguaAtual } from './reg-agua.js';
 import { aplicarLayout, botaoOrganizar, ligarArrastarBlocos } from '../layout.js';
 import { metaDoDia } from '../goals.js';
-import { totalDia, totalRefeicao, refeicoesDoDia, removerItem, alterarQuantidade, substituirItem,
+import { totalDia, totalRefeicao, refeicoesDoDia, removerItem, moverItem, alterarQuantidade, substituirItem,
   criarItemRapido, adicionarItem, copiarPara, criarItem, lancarSalva, ETIQUETAS, ehTreino, ehPlantao,
   DORES_ARTICULARES, FASES_CICLO, normalizarProntidao, calcularPulsosProteicos, recorrentesDoDia, criarItemDeRecorrente,
   diaTeveTreino, alvoProteinaRefeicao, linhaDoTempo, confirmarPlanejado,
@@ -23,11 +23,11 @@ import { qualidadeDia } from '../nutricao.js';
 import { plantasDaSemana } from '../nutri-plus.js';
 import { carregarBase } from '../foods.js';
 import { estadoVazio } from '../vazio.js';
-import { chaveData, somarDias, fmtData, fmtKcal, fmtG, fmtNum, lerNumero, DIAS_SEMANA, DIAS_CURTOS, diaSemana, idadeEm } from '../utils.js';
+import { chaveData, somarDias, fmtData, fmtKcal, fmtG, fmtNum, lerNumero, uid, DIAS_SEMANA, DIAS_CURTOS, diaSemana, idadeEm } from '../utils.js';
 import { pendenteToque } from '../drive.js';
-import { folhaOQueComer, diariosRecentes, contextoSuspeito, primeiraSugestao, lancarCombo, refeicaoPeloHorario } from './sugestao.js';
+import { syncNovoDisponivel } from '../sync-rede.js';
+import { folhaOQueComer, diariosRecentes, contextoSuspeito, primeiraSugestao, lancarCombo, lancarOpcaoIA, consultarComerAgoraIA, refeicaoPeloHorario } from './sugestao.js';
 import { refeicaoDeSempre, avaliarSuspeito } from '../inteligencia.js';
-import { htmlFaixaProjeto, folhaProjeto } from './projeto-ui.js';
 import { CHAVE_RASCUNHO_ROTULO, limparRascunhoRotulo, removerRascunhoMidia, lerRascunhosMidia } from '../ia.js';
 import { bannersRascunhosIAHtml, retomarRascunhoMidia } from './foto-ia.js';
 import { folhaNovoRecorrente, folhaGerenciarRecorrentes } from './recorrentes-ui.js';
@@ -194,15 +194,19 @@ function paginasHeroi({ tot, restante, frac, C }, so1 = false) {
   const tagMicros = micros.length ? textoTagOrigensMicros(micros[0].temEquivalente, micros[0].temEstimativa) : '';
   const pag2 = `<div class="macros-grandes">${anelMacro('prot', 'Proteína', tot.prot, meta.prot, 112)}
       <div class="macros-dir">${anelMacro('carb', 'Carboidrato', tot.carb, meta.carb, 76)}${anelMacro('gord', 'Gordura', tot.gord, meta.gord, 76)}</div></div>`;
-  const foodById = baseCache?.porId || null;
+  const foodById = customPorIdCache && baseCache?.porId
+    ? new Map([...baseCache.porId, ...customPorIdCache])
+    : (customPorIdCache || baseCache?.porId || null);
   const q = qualidadeDia(tot, meta, Object.values(dia.refeicoes).flat().filter((i) => !i.planejado), { sexo: p.sexo, idade: idadePerfil(p) || 30, foodById });
   const pl = usado?.plantasSem || null;
-  const ultraTxt = q?.ultra?.pct != null ? `${fmtNum(q.ultra.pct)}%` : '—';
-  const ultraCls = q?.ultra?.pct != null ? (q.ultra.pct >= 20 ? ' alerta' : q.ultra.pct < 15 ? ' ok' : '') : '';
+  const ultraRuins = q?.ultra?.pctRuins ?? q?.ultra?.pct;
+  const ultraBons = q?.ultra?.pctBons || 0;
+  const ultraTxt = ultraRuins != null ? `${fmtNum(ultraRuins)}%` : '—';
+  const ultraCls = ultraRuins != null ? (ultraRuins >= 15 ? ' alerta' : ultraRuins < 10 ? ' ok' : '') : '';
   const plCls = pl ? (pl.plantasUnicas >= 30 ? ' ok' : '') : '';
   const pag3 = `${q ? `<div class="q-linha"><span>Qualidade do dia <span class="mudo">(heurística)</span></span><b class="q-${q.faixa.replace('ó', 'o').replace('é', 'e')}">${q.faixa} · ${q.nota}</b></div>` : ''}
     ${q || pl ? `<div class="q-extras num">
-      ${q ? `<span class="q-chip${ultraCls}">Ultraprocessados: <b>${ultraTxt}</b>${q.ultra?.pct != null ? ' kcal' : ''}</span>` : ''}
+      ${q ? `<span class="q-chip${ultraCls}">Ultraprocessados ruins: <b>${ultraTxt}</b>${ultraBons > 0 ? ` <small>(+${fmtNum(ultraBons)}% boa comp.)</small>` : ''}</span>` : ''}
       ${pl ? `<span class="q-chip${plCls}">Plantas na semana: <b>${pl.plantasUnicas} / 30</b></span>` : ''}
     </div>` : ''}${barra('fibra', 'Fibra', tot.fibra, meta.fibra)}${barra('sodio', 'Sódio (limite)', tot.sodio_mg, meta.sodio, 'mg', fmtKcal)}
     ${micros.length ? `<p class="secao" style="margin:12px 0 6px">Mais longe da referência hoje${tagMicros ? ` <span class="${micros[0].temEquivalente ? 'micro-eq-tag' : 'micro-est-tag'}">${ic(micros[0].temEquivalente ? 'layers' : 'sparkles', 'p')} ${tagMicros}</span>` : ''}</p>
@@ -255,7 +259,7 @@ async function mudarDia(chave) {
 
 // v47: o que não aparece no 1º quadro (fotos, chips "Ontem/De sempre", pontos de aderência da semana, avisos de backup/dobras,
 // páginas 2 e 3 do resumo) é lido e desenhado depois da pintura; a última leitura do mesmo dia é reaproveitada para não piscar.
-let secundario = null, usado = null, gerDiario = 0, baseCache = null, eqMapaCache = null, pesoDiaCache = 0;
+let secundario = null, usado = null, gerDiario = 0, baseCache = null, customPorIdCache = null, eqMapaCache = null, pesoDiaCache = 0;
 const aposPintar = (f) => requestAnimationFrame(() => setTimeout(f, 0));
 
 function htmlNotas(bk, dias, ehHoje) {
@@ -333,9 +337,8 @@ async function desenhar() {
       <a class="btn prim" href="#adicionar">${ic('plus', 'p')} Registrar alimento</a>
       <button type="button" class="btn suave" data-acoes aria-label="Mais ações rápidas">${ic('zap', 'p')} Ações</button>
     </div>
-    ${ehHoje ? htmlFaixaProjeto(peso) : ''}
     ${ehHoje ? bannersRascunhosIAHtml(rascRotulo, rascMidias) : ''}
-    ${ehHoje && pendenteToque() ? '<button class="nota" data-drive>' + ic('cloud-upload', 'p') + ' Backup diário no Google Drive pendente — tocar para enviar.</button>' : ''}
+    ${ehHoje && !syncNovoDisponivel() && pendenteToque() ? '<button class="nota" data-drive>' + ic('cloud-upload', 'p') + ' Backup diário no Google Drive pendente — tocar para enviar.</button>' : ''}
     ${sec.notas}
     ${cartaoHeroi(ctxHeroi, true)}
     ${ehHoje && restante >= 50 ? `<section class="card agora-card" data-bloco="agora" aria-live="polite">${esqueleto(['', ''])}</section>` : ''}
@@ -384,7 +387,7 @@ async function desenhar() {
 async function completarDiario(vivo, { ativos, peso, ehHoje, restMacros, workouts = [] }) {
   if (!vivo()) return;
   const data = estado.dataAtual;
-  const [fotosLidas, dias, bk, ontem, recentes, sits, baseLida, eqLido] = await Promise.all([
+  const [fotosLidas, dias, bk, ontem, recentes, sits, baseLida, eqLido, customRows] = await Promise.all([
     contagemDoDia(data).catch(() => ({})),
     estado.config.dobras?.lembrete !== false ? diasDesdeUltima().catch(() => null) : null,
     diasSemBackup().catch(() => ({ dias: 0 })),
@@ -393,9 +396,11 @@ async function completarDiario(vivo, { ativos, peso, ehHoje, restMacros, workout
     situacoesSemana(somarDias(data, -diaSemana(data)), ativos, peso, workouts),
     baseCache ? Promise.resolve(baseCache) : carregarBase().catch(() => null),
     lerEquivalentesKv(db).catch(() => ({})),
+    db.getAll('customFoods').catch(() => []),
   ]);
   const baseJaEstava = !!baseCache;
   if (baseLida && !baseCache) baseCache = baseLida;
+  customPorIdCache = new Map((customRows || []).map(([k, v]) => [k, v]).filter(([, v]) => v));
   eqMapaCache = eqLido;
   if (!vivo() || estado.dataAtual !== data) return;
   if (ehHoje && estado.config.jejum?.ativo) desenharJejum(recentes);
@@ -480,20 +485,38 @@ async function desenharJejum(recentesPre = null) {
 // ---------- "O que comer agora": primeira sugestão já visível ----------
 
 let comboAgora = null;
+let carregandoAgoraIA = false;
 async function desenharAgora(restMacros) {
   const el = tela.querySelector('.agora-card');
   const s = await primeiraSugestao(dia, restMacros).catch(() => null);
   if (!el?.isConnected) return;
   comboAgora = s;
   const cab = `<div class="card-tit"><h2>${ic('utensils')} O que comer agora</h2><span class="mudo num">faltam ${fmtKcal(restMacros.kcal)} kcal</span></div>`;
-  if (!s) { el.innerHTML = `${cab}<button class="btn bloco suave" data-agora>Ver sugestões</button>`; return; }
-  const c = s.combo;
-  // nome curto do alimento (até a 1ª vírgula) para caber em 1–2 linhas
-  const curto = (n) => n.split(',')[0];
+  if (!s) {
+    el.innerHTML = `${cab}<div class="agora-acoes"><button type="button" class="btn prim" data-agora-ia ${carregandoAgoraIA ? 'disabled' : ''}>${ic('sparkles', 'p')} ${carregandoAgoraIA ? 'Consultando Nutri IA…' : 'Pedir à Nutri IA'}</button><button type="button" class="btn suave" data-agora>Ver opções</button></div>`;
+    return;
+  }
+  const curto = (n) => String(n || '').split(',')[0].trim();
+  const ehIA = s.origem === 'ia' && s.opcaoIA;
+  const titulo = ehIA ? s.opcaoIA.titulo : (s.combo.titulo || 'Combinação equilibrada');
+  const itens = ehIA ? s.opcaoIA.itens : s.combo.itens;
+  const tot = ehIA ? s.tot : s.combo.tot;
+  const selo = ehIA
+    ? `${ic('sparkles', 'p')} Nutri IA · ${s.opcaoIA.soDespensa ? 'Em casa' : 'Com extras'}`
+    : `${ic('leaf', 'p')} ${s.combo.usaDespensa ? 'Em casa' : s.combo.usaHabitos ? 'Seu hábito' : 'Equilibrado'}`;
   el.innerHTML = `${cab}
-    <p class="agora-itens">${c.itens.map((it) => `${esc(curto(it.food.nome))} <b class="num">${fmtG(it.g)} g</b>`).join(' · ')}
-      <br><span class="num mudo">${esc(s.nomeRef)}: ${fmtKcal(c.tot.kcal)} kcal · P ${fmtG(c.tot.prot)} · C ${fmtG(c.tot.carb)} · G ${fmtG(c.tot.gord)} g</span></p>
-    <div class="linha"><button class="btn prim" data-agora-lancar>Lançar no ${esc(s.nomeRef.toLowerCase())}</button><button class="btn texto" data-agora>Ver mais</button></div>`;
+    <div class="agora-head-sug">
+      <b class="agora-tit">${esc(titulo)}</b>
+      <span class="chip">${selo}</span>
+    </div>
+    <ul class="agora-lista">${itens.map((it) => `<li><span>${esc(curto(it.food ? it.food.nome : it.nome))}</span><b class="num">${fmtG(it.g)} g</b></li>`).join('')}</ul>
+    ${ehIA && s.opcaoIA.preparo ? `<p class="agora-prep mudo">${esc(s.opcaoIA.preparo)}</p>` : ''}
+    <p class="agora-macros num mudo">${esc(s.nomeRef)}: <b>${fmtKcal(tot.kcal)} kcal</b> · P ${fmtG(tot.prot)} · C ${fmtG(tot.carb)} · G ${fmtG(tot.gord)} g</p>
+    <div class="agora-acoes">
+      <button type="button" class="btn prim" data-agora-lancar>Lançar no ${esc(s.nomeRef.toLowerCase())}</button>
+      <button type="button" class="btn suave" data-agora-ia ${carregandoAgoraIA ? 'disabled' : ''} aria-label="Sugestão da Nutricionista IA">${ic('sparkles', 'p')} ${carregandoAgoraIA ? '…' : 'Nutri IA'}</button>
+      <button type="button" class="btn texto" data-agora>Mais</button>
+    </div>`;
 }
 
 // ---------- Refeições: por refeição (compactas) ou linha do tempo ----------
@@ -548,42 +571,171 @@ function linhaDoTempoHtml(refs) {
 }
 
 /** Deslizar item para a esquerda apaga (com desfazer); deslizar fora dos itens troca o dia. */
+let desligarDeslizar = null;
+
 function ligarDeslizar() {
+  desligarDeslizar?.();
   let alvo = null, x0 = 0, y0 = 0, dx = 0, horizontal = null, trocaDia = false;
-  tela.style.touchAction = 'pan-y';                     // gesto horizontal fica com o app; rolagem vertical normal
-  tela.onpointerdown = (e) => {
-    if (e.pointerType === 'mouse') return;
-    const li = e.target.closest('.item');
-    if (!li && e.target.closest('input, select, textarea, .semana, .heroi-pags, .rv-chips, .seg')) return;
-    alvo = li || tela; trocaDia = !li; x0 = e.clientX; y0 = e.clientY; dx = 0; horizontal = null;
+  let timerMover = null, movendo = null, fantasma = null, destinoAtual = null, pointerIdAtivo = null;
+  const raizTela = tela;
+  raizTela.style.touchAction = 'pan-y';                     // gesto horizontal fica com o app; rolagem vertical normal
+
+  const bloquearScrollTouch = (ev) => {
+    if (movendo && ev.cancelable) ev.preventDefault();
   };
-  tela.onpointermove = (e) => {
-    if (!alvo || tela.classList.contains('arrastar-ativo')) return;
+  const bloquearContexto = (ev) => {
+    if (timerMover || movendo) ev.preventDefault();
+  };
+
+  const limparMover = () => {
+    clearTimeout(timerMover); timerMover = null;
+    if (fantasma) { fantasma.remove(); fantasma = null; }
+    document.querySelectorAll('.item-ghost').forEach((g) => g.remove());
+    raizTela.querySelectorAll('.drop-alvo, .drop-hover').forEach((el) => el.classList.remove('drop-alvo', 'drop-hover'));
+    raizTela.querySelectorAll('.item-origem-mover').forEach((el) => el.classList.remove('item-origem-mover'));
+    raizTela.classList.remove('movendo-item');
+    if (pointerIdAtivo != null) {
+      try { raizTela.releasePointerCapture(pointerIdAtivo); } catch {}
+    }
+    movendo = null; destinoAtual = null; pointerIdAtivo = null;
+    window.removeEventListener('touchmove', bloquearScrollTouch, { passive: false });
+    window.removeEventListener('blur', cancelarTudo);
+  };
+
+  const cancelarTudo = () => {
+    limparMover();
+    if (alvo && alvo !== raizTela) { alvo.classList.remove('arrastando'); alvo.style.transform = ''; }
+    else if (alvo === raizTela) raizTela.style.transform = '';
+    alvo = null; horizontal = null; trocaDia = false; dx = 0;
+  };
+
+  const acharDestinoRef = (cx, cy) => {
+    const zonas = [...raizTela.querySelectorAll('section.ref[data-ref], .ref-vazia[data-ref]')];
+    for (const z of zonas) {
+      if (z.dataset.ref === movendo?.origRef) continue;
+      const r = z.getBoundingClientRect();
+      if (cx >= r.left - 8 && cx <= r.right + 8 && cy >= r.top - 6 && cy <= r.bottom + 6) return z;
+    }
+    return null;
+  };
+
+  raizTela.oncontextmenu = bloquearContexto;
+  raizTela.onlostpointercapture = () => { if (movendo) limparMover(); };
+
+  raizTela.onpointerdown = (e) => {
+    if (e.button && e.button !== 0) return;
+    if (pointerIdAtivo != null && pointerIdAtivo !== e.pointerId) return;
+    horizontal = null; dx = 0;
+    const li = e.target.closest('.item');
+    if (li && modoVista() === 'ref' && !e.target.closest('[data-apagar], [data-confirmar]')) {
+      const wrap = li.closest('.item-wrap[data-ref]');
+      const origRef = wrap?.dataset.ref;
+      const itemId = li.dataset.item;
+      if (origRef && itemId) {
+        const px = e.clientX, py = e.clientY, pid = e.pointerId;
+        pointerIdAtivo = pid;
+        clearTimeout(timerMover);
+        timerMover = setTimeout(() => {
+          if (!li.isConnected || !raizTela.isConnected || raizTela.classList.contains('arrastar-ativo') || horizontal) return;
+          alvo = null;
+          movendo = { origRef, itemId, li, nome: li.querySelector('.nome')?.textContent || 'Item', kcal: li.querySelector('.kcal')?.textContent || '' };
+          vibrar(18);
+          raizTela.classList.add('movendo-item');
+          li.classList.add('item-origem-mover');
+          raizTela.querySelectorAll('section.ref[data-ref], .ref-vazia[data-ref]').forEach((z) => {
+            if (z.dataset.ref !== origRef) z.classList.add('drop-alvo');
+          });
+          fantasma = document.createElement('div');
+          fantasma.className = 'item-ghost';
+          fantasma.innerHTML = `<span>${esc(movendo.nome)}</span><b class="num">${esc(movendo.kcal)} kcal</b>`;
+          fantasma.style.left = `${px}px`;
+          fantasma.style.top = `${py}px`;
+          document.body.appendChild(fantasma);
+          window.addEventListener('touchmove', bloquearScrollTouch, { passive: false });
+          window.addEventListener('blur', cancelarTudo);
+          try { raizTela.setPointerCapture(pid); } catch {}
+        }, 380);
+      }
+    }
+    if (e.pointerType === 'mouse') { x0 = e.clientX; y0 = e.clientY; return; }
+    if (!li && e.target.closest('input, select, textarea, .semana, .heroi-pags, .rv-chips, .seg')) return;
+    alvo = li || raizTela; trocaDia = !li; x0 = e.clientX; y0 = e.clientY; pointerIdAtivo = e.pointerId;
+  };
+  raizTela.onpointermove = (e) => {
+    if (pointerIdAtivo != null && e.pointerId !== pointerIdAtivo) return;
+    if (movendo) {
+      if (fantasma) { fantasma.style.left = `${e.clientX}px`; fantasma.style.top = `${e.clientY}px`; }
+      const z = acharDestinoRef(e.clientX, e.clientY);
+      if (z !== destinoAtual) {
+        destinoAtual?.classList.remove('drop-hover');
+        destinoAtual = z;
+        destinoAtual?.classList.add('drop-hover');
+      }
+      if (e.clientY < 80) window.scrollBy(0, -10);
+      else if (e.clientY > window.innerHeight - 90) window.scrollBy(0, 10);
+      return;
+    }
     const mx = e.clientX - x0, my = e.clientY - y0;
+    if (timerMover && Math.hypot(mx, my) > 10) { clearTimeout(timerMover); timerMover = null; }
+    if (!alvo || raizTela.classList.contains('arrastar-ativo')) return;
     if (horizontal == null && Math.abs(mx) + Math.abs(my) > 8) horizontal = Math.abs(mx) > Math.abs(my) * 1.3;
     if (!horizontal) return;
-    if (trocaDia) { dx = mx; tela.style.transform = `translateX(${mx * 0.25}px)`; return; }
+    if (trocaDia) { dx = mx; raizTela.style.transform = `translateX(${mx * 0.25}px)`; return; }
     dx = Math.min(0, mx);
     alvo.classList.add('arrastando');
     alvo.style.transform = `translateX(${dx}px)`;
   };
-  const soltar = () => {
-    if (!alvo) return;
+  const soltar = async (e) => {
+    if (e && pointerIdAtivo != null && e.pointerId !== pointerIdAtivo) return;
+    clearTimeout(timerMover); timerMover = null;
+    if (movendo) {
+      const m = movendo;
+      const destEl = destinoAtual || (e ? acharDestinoRef(e.clientX, e.clientY) : null);
+      const destRef = destEl?.dataset.ref;
+      limparMover();
+      horizontal = null;
+      ignorarClique = true; setTimeout(() => { ignorarClique = false; }, 450);
+      if (destRef && destRef !== m.origRef) {
+        const refsAtuais = refeicoesDoDia(dia, estado.config.refeicoes);
+        const nomeDest = refsAtuais.find((r) => r.id === destRef)?.nome || 'Refeição';
+        const nomeOrig = refsAtuais.find((r) => r.id === m.origRef)?.nome || 'Refeição';
+        const atual = await lerDia(estado.dataAtual);
+        const { dia: d, movido } = moverItem(atual, m.origRef, destRef, nomeDest, m.itemId);
+        if (movido) {
+          await gravarDia(d);
+          vibrar(12);
+          await desenhar();
+          aviso(`${movido.nome} → ${nomeDest}`, {
+            acao: async () => {
+              const cur = await lerDia(estado.dataAtual);
+              const { dia: dVolta } = moverItem(cur, destRef, m.origRef, nomeOrig, movido.id);
+              await gravarDia(dVolta);
+              desenhar();
+            },
+          });
+        }
+      }
+      return;
+    }
+    pointerIdAtivo = null;
+    if (!alvo) { horizontal = null; return; }
     if (trocaDia) {
-      alvo = null; tela.style.transform = '';
-      if (horizontal && Math.abs(dx) > 70) {
+      alvo = null; raizTela.style.transform = '';
+      const eraH = horizontal; horizontal = null;
+      if (eraH && Math.abs(dx) > 70) {
         ignorarClique = true; setTimeout(() => { ignorarClique = false; }, 400);
         vibrar(8);
         const passo = dx < 0 ? 1 : -1;
-        tela.classList.remove('dia-esq', 'dia-dir'); void tela.offsetWidth;
-        tela.classList.add(passo > 0 ? 'dia-esq' : 'dia-dir');
+        raizTela.classList.remove('dia-esq', 'dia-dir'); void raizTela.offsetWidth;
+        raizTela.classList.add(passo > 0 ? 'dia-esq' : 'dia-dir');
         mudarDia(somarDias(estado.dataAtual, passo));
       }
       return;
     }
     const li = alvo; alvo = null;
+    const eraH = horizontal; horizontal = null;
     li.classList.remove('arrastando');
-    if (horizontal && dx < -8) {                        // o "click" que segue o arraste não abre a edição
+    if (eraH && dx < -8) {                        // o "click" que segue o arraste não abre a edição
       ignorarClique = true;
       setTimeout(() => { ignorarClique = false; }, 400);
     }
@@ -594,8 +746,18 @@ function ligarDeslizar() {
       setTimeout(() => apagar(refId, li.dataset.item), 160);
     } else li.style.transform = '';
   };
-  tela.onpointerup = soltar;
-  tela.onpointercancel = soltar;
+  raizTela.onpointerup = soltar;
+  raizTela.onpointercancel = cancelarTudo;
+
+  const antDesl = raizTela._desligarArrastar;
+  desligarDeslizar = () => {
+    cancelarTudo();
+    raizTela.onlostpointercapture = null;
+  };
+  raizTela._desligarArrastar = () => {
+    desligarDeslizar?.();
+    antDesl?.();
+  };
 }
 
 /** Refeição com itens: cabeçalho (nome, kcal que recolhe/expande, +, ⋯), mini-barra P/C/G e itens. */
@@ -658,7 +820,6 @@ async function clique(e) {
   const ir = e.target.closest('[data-ir]');
   if (ir) return mudarDia(ir.dataset.ir);
   if (e.target.closest('[data-agua]')) return adicionarAgua();
-  if (e.target.closest('[data-abrir-projeto]')) return folhaProjeto(desenhar);
   if (e.target.closest('[data-continuar-rotulo]')) return folhaRotulo({ continuar: true, aoSalvar: () => desenhar() });
   if (e.target.closest('[data-descartar-rotulo]')) {
     if (!(await confirmar('Descartar todas as fotos e campos deste rascunho de rótulo?', { titulo: 'Descartar rascunho', ok: 'Descartar', perigo: true }))) return;
@@ -689,7 +850,27 @@ async function clique(e) {
     try { localStorage.setItem('refsRecolhidas', JSON.stringify([...s])); } catch {}
     return;
   }
-  if (e.target.closest('[data-agora-lancar]') && comboAgora) return lancarCombo(estado.dataAtual, comboAgora.refId, comboAgora.combo, desenhar);
+  if (e.target.closest('[data-agora-lancar]') && comboAgora) {
+    return comboAgora.origem === 'ia' && comboAgora.opcaoIA
+      ? lancarOpcaoIA(estado.dataAtual, comboAgora.refId, comboAgora.opcaoIA, desenhar)
+      : lancarCombo(estado.dataAtual, comboAgora.refId, comboAgora.combo, desenhar);
+  }
+  if (e.target.closest('[data-agora-ia]')) {
+    if (carregandoAgoraIA) return;
+    const refIdAlvo = comboAgora?.refId || refeicaoPeloHorario();
+    carregandoAgoraIA = true;
+    desenharAgora(agoraRestante);
+    try {
+      const ops = await consultarComerAgoraIA({ dia, restante: agoraRestante, refId: refIdAlvo });
+      if (!ops?.length) aviso('A Nutri IA não retornou receitas agora.');
+    } catch (err) {
+      aviso(err?.message || 'Não foi possível consultar a Nutri IA agora.');
+    } finally {
+      carregandoAgoraIA = false;
+      desenharAgora(agoraRestante);
+    }
+    return;
+  }
   if (e.target.closest('[data-detalhe]')) return abrirDetalhe();
   if (e.target.closest('[data-nota]')) return folhaNota();
   if (e.target.closest('[data-toggle-plantao]')) return alternarPlantao();
@@ -757,12 +938,11 @@ async function clique(e) {
       aoConfirmar: async ({ g, porcao, refId: novaRef, planejado }) => {
         const novo = alterarQuantidade(item, g, porcao);
         if (planejado) novo.planejado = true; else delete novo.planejado;
-        let d = dia;
-        if (novaRef !== refId) {
-          d = removerItem(d, refId, item.id).dia;
-          (d.refeicoes[novaRef] ||= []).push(novo);
-          d.nomes[novaRef] = estado.config.refeicoes.find((r) => r.id === novaRef)?.nome;
-        } else d = substituirItem(d, refId, novo);
+        const atual = await lerDia(estado.dataAtual);
+        const nomeDest = estado.config.refeicoes.find((r) => r.id === novaRef)?.nome;
+        const d = novaRef !== refId
+          ? moverItem(atual, refId, novaRef, nomeDest, item.id, novo).dia
+          : substituirItem(atual, refId, novo);
         await gravarDia(d);
         desenhar();
       },
@@ -884,8 +1064,12 @@ function folhaRapida(item, refId) {
     }
     const novo = { ...criarItemRapido({ nome: f.nome.value.trim(), ...v }), ...(item ? { id: item.id } : {}) };
     const novaRef = f.ref.value;
-    let d = item ? removerItem(dia, refId, item.id).dia : dia;
-    d = adicionarItem(d, novaRef, estado.config.refeicoes.find((r) => r.id === novaRef).nome, novo);
+    const nomeDest = estado.config.refeicoes.find((r) => r.id === novaRef)?.nome || 'Refeição';
+    const atual = await lerDia(estado.dataAtual);
+    let d;
+    if (item && novaRef !== refId) d = moverItem(atual, refId, novaRef, nomeDest, item.id, novo).dia;
+    else if (item) d = substituirItem(atual, refId, novo);
+    else d = adicionarItem(atual, novaRef, nomeDest, novo);
     await gravarDia(d);
     fecharFolha();
     desenhar();
@@ -893,11 +1077,22 @@ function folhaRapida(item, refId) {
 }
 
 async function apagar(refId, itemId) {
-  const antes = dia;
-  const { dia: d, removido } = removerItem(dia, refId, itemId);
+  const antes = await lerDia(estado.dataAtual);
+  const nomeRef = refeicoesDoDia(antes, estado.config.refeicoes).find((r) => r.id === refId)?.nome || 'Refeição';
+  const { dia: d, removido } = removerItem(antes, refId, itemId);
+  if (!removido) return;
+  dia = d;
   await gravarDia(d);
   await desenhar();
-  aviso(`${removido.nome} apagado`, { acao: async () => { await gravarDia(antes); desenhar(); } });
+  // Desfazer com novo id evita colisão com tombstone já sincronizado no servidor
+  aviso(`${removido.nome} apagado`, {
+    acao: async () => {
+      const cur = await lerDia(estado.dataAtual);
+      const restaurado = { ...structuredClone(removido), id: uid() };
+      await gravarDia(adicionarItem(cur, refId, nomeRef, restaurado));
+      desenhar();
+    },
+  });
 }
 
 function abrirDetalhe() {

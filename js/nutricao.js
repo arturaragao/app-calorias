@@ -43,12 +43,137 @@ export function novaDoItem(item, food = null) {
   return null;
 }
 
+const RX_EMBUTIDO = /\b(embutid\w*|presunto|salsicha|linguica|mortadela|salame|bacon|nugget\w*|apresuntado|peito de peru|salsichao|nitrito\w*|nitrato\w*|ins\s*25[012]|e\s*25[012])\b/;
+const RX_GORD_TRANS = /\b(gordura\s+(vegetal\s+)?(parcialmente\s+)?hidrogenad\w*|interesterificad\w*|margarina)\b/;
+const RX_ACUCAR_ING = /\b(acucar\w*|sacarose|xarope de (milho|glicose|frutose|malte)|maltodextrina|dextrose|acucar invertido)\b/;
+const RX_BEBIDA_ACUC = /\b(refrigerante|nectar|refresco em po|suco em po|achocolatado|energetico)\b/;
+const RX_DOCE_SNACK = /\b(biscoito recheado|bolacha recheada|wafer|salgadinho|chips|miojo|macarrao instantaneo|bala\b|pirulito|chocolate ao leite|bombom|sorvete|pudim|sobremesa lactea)\b/;
+const RX_EMULS_CRIT = /\b(carboximetilcelulose|ins\s*466|e\s*466|polissorbato\s*80|ins\s*433|e\s*433|carragena|ins\s*407|e\s*407)\b/;
+const RX_MATRIZ_BOA = /\b(leite|soro do leite|soro de leite|whey|proteina do leite|proteina do soro|caseina|albumina|iogurte|kefir|soja|ervilha|arroz integral|aveia|trigo integral|centeio integral|chia|linhaca|cacau|polpa de|morango|banana|fruta)\b/;
+const RX_SUPLEMENTO_PURO = /\b(whey|proteina isolada|proteina concentrada|proteina hidrolisada|albumina|caseina)\b/;
+
+function listaDe(...fontes) {
+  for (const src of fontes) {
+    if (Array.isArray(src) && src.length) return src;
+    if (typeof src === 'string' && src.trim()) return src.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean);
+  }
+  return [];
+}
+
+function numValido(...valores) {
+  for (const v of valores) {
+    if (v === undefined || v === null || v === '') continue;
+    const n = Number(v);
+    if (Number.isFinite(n)) return n;
+  }
+  return null;
+}
+
+/**
+ * Distinção científica entre ultraprocessados (NOVA 4) prejudiciais vs. de boa composição nutricional.
+ * Baseada em coortes grandes (Chen et al. Lancet Reg Health 2023; Fang et al. BMJ 2024; Cordova et al. 2023; IARC; OMS):
+ * o maior risco metabólico/cardiovascular concentra-se em bebidas açucaradas, carnes processadas, gordura trans,
+ * snacks/biscoitos refinados com açúcar/sódio altos e baixa proteína/fibra; já laticínios/bebidas proteicas
+ * sem açúcar adicionado elevado, whey e cereais 100% integrais tendem a perfil neutro ou favorável.
+ * Devolve null se o item não for NOVA 4; caso contrário { nivel: 'bom'|'moderado'|'ruim', rotulo, resumo }.
+ */
+export function classificarUltraprocessado(item, food = null) {
+  const novaG = novaDoItem(item, food);
+  if (novaG !== 4) return null;
+
+  const p100 = item?.por100 || null;
+  const novaObj = (typeof item?.nova === 'object' && item.nova)
+    || (typeof p100?.nova === 'object' && p100.nova)
+    || (typeof food?.nova === 'object' && food.nova)
+    || {};
+  const nome = normalizar(item?.nome || food?.nome || '');
+  const ingredientes = listaDe(item?.ingredientes, p100?.ingredientes, food?.ingredientes);
+  const aditivos = listaDe(item?.aditivos, p100?.aditivos, food?.aditivos);
+  const alertas = listaDe(item?.alertas, p100?.alertas, food?.alertas);
+
+  const ingNorm = ingredientes.map((x) => normalizar(x)).filter(Boolean);
+  const ingTexto = ingNorm.join(' , ');
+  const aditTexto = aditivos.map((a) => normalizar(typeof a === 'string' ? a : `${a?.nome || ''} ${a?.codigo || ''}`)).join(' ');
+  const tudoTexto = `${nome} ${ingTexto} ${aditTexto}`;
+
+  const kcal = numValido(p100?.kcal, food?.kcal, item?.kcal, item?.n?.kcal) ?? 0;
+  const prot = numValido(p100?.prot, food?.prot, item?.prot, item?.n?.prot) ?? 0;
+  const fibra = numValido(p100?.fibra, food?.fibra, item?.fibra, item?.n?.fibra) ?? 0;
+  const sodio = numValido(p100?.sodio_mg, food?.sodio_mg, item?.sodio_mg);
+  const acucarAd = numValido(p100?.acucares_adicionados_g, food?.acucares_adicionados_g, item?.acucares_adicionados_g);
+  const gordTrans = numValido(p100?.gord_trans_g, food?.gord_trans_g, item?.gord_trans_g);
+  const gordSat = numValido(p100?.gord_sat_g, food?.gord_sat_g, item?.gord_sat_g);
+
+  const protPor100kcal = kcal > 0 ? (prot / kcal) * 100 : 0;
+  const fibraPor100kcal = kcal > 0 ? (fibra / kcal) * 100 : 0;
+  const sodioPor100kcal = kcal > 0 && sodio != null ? (sodio / kcal) * 100 : 0;
+
+  const motivosRuins = [];
+  if (RX_EMBUTIDO.test(tudoTexto)) motivosRuins.push('carne processada/embutido ou nitritos (IARC grupo 1)');
+  if ((gordTrans != null && gordTrans > 0.2) || RX_GORD_TRANS.test(tudoTexto)) motivosRuins.push('gordura trans ou hidrogenada');
+  if (RX_BEBIDA_ACUC.test(nome)) motivosRuins.push('bebida açucarada');
+  if (acucarAd != null && acucarAd >= 10) motivosRuins.push(`açúcar adicionado elevado (${Math.round(acucarAd)} g/100 g)`);
+  if (ingNorm.slice(0, 2).some((i) => RX_ACUCAR_ING.test(i))) motivosRuins.push('açúcar ou xarope entre os primeiros ingredientes');
+  if (sodio != null && sodio >= 600 && (sodioPor100kcal > 250 || protPor100kcal < 12)) motivosRuins.push(`sódio alto (${Math.round(sodio)} mg/100 g)`);
+  if (RX_DOCE_SNACK.test(nome) && protPor100kcal < 6 && fibraPor100kcal < 2) motivosRuins.push('snack/doce refinado com baixa proteína e fibra');
+
+  const temAlertaForte = alertas.some((a) => a?.nivel === 'alto' && a?.evidencia === 'forte' && !/sodio/i.test(a.titulo || ''));
+  if (motivosRuins.length || temAlertaForte || novaObj.qualidade === 'ruim') {
+    const det = motivosRuins.length ? motivosRuins.slice(0, 2).join('; ') : 'ingredientes ou perfil nutricional desfavorável';
+    return {
+      nivel: 'ruim',
+      rotulo: 'Ultraprocessado ruim',
+      resumo: `Evidência de prejuízo à saúde: ${det}. Vale limitar ou trocar por comida de verdade.`,
+    };
+  }
+
+  const motivosAtencao = [];
+  if (acucarAd != null && acucarAd > 4) motivosAtencao.push(`açúcar adicionado moderado (${Math.round(acucarAd * 10) / 10} g/100 g)`);
+  if (ingNorm.slice(2, 5).some((i) => RX_ACUCAR_ING.test(i)) && !(acucarAd != null && acucarAd <= 3)) {
+    motivosAtencao.push('contém açúcar/maltodextrina na lista de ingredientes');
+  }
+  if (gordSat != null && gordSat >= 6 && protPor100kcal < 10) motivosAtencao.push(`gordura saturada moderada/alta (${Math.round(gordSat * 10) / 10} g/100 g)`);
+  if (RX_EMULS_CRIT.test(tudoTexto)) motivosAtencao.push('emulsificante/espessante sob estudo em microbiota (ex.: CMC, polissorbato 80 ou carragena)');
+
+  const boaDensidade = protPor100kcal >= 7.5 || fibraPor100kcal >= 2.2;
+  // Sem lista de ingredientes: só aceita 'bom' se a IA já auditou e marcou 'bom' ou for suplemento proteico puro de altíssima proteína
+  const matrizComprovada = ingNorm.length
+    ? ingNorm.slice(0, 3).some((i) => RX_MATRIZ_BOA.test(i))
+    : (novaObj.qualidade === 'bom' || (RX_SUPLEMENTO_PURO.test(nome) && protPor100kcal >= 14));
+
+  if (!motivosAtencao.length && novaObj.qualidade !== 'moderado' && boaDensidade && matrizComprovada) {
+    const destaque = protPor100kcal >= 7.5
+      ? `alta densidade proteica (${Math.round(protPor100kcal * 10) / 10} g/100 kcal)`
+      : `boa densidade de fibras (${Math.round(fibraPor100kcal * 10) / 10} g/100 kcal)`;
+    return {
+      nivel: 'bom',
+      rotulo: 'NOVA 4 · Boa composição',
+      resumo: `Tecnicamente NOVA 4 pelo processamento industrial (ex.: proteína concentrada, aromatizante ou edulcorante), mas com ${destaque}, matriz real e sem ingredientes críticos (sem gordura trans, embutidos ou açúcar adicionado alto).`,
+    };
+  }
+
+  const detMod = motivosAtencao.length
+    ? motivosAtencao.slice(0, 2).join('; ')
+    : (!boaDensidade
+        ? 'baixa densidade de proteína e fibra para o valor calórico'
+        : !ingNorm.length
+          ? 'sem lista de ingredientes cadastrada para confirmar ausência de aditivos/açúcar'
+          : 'composição mista — confira a lista de ingredientes');
+  return {
+    nivel: 'moderado',
+    rotulo: 'NOVA 4 · Atenção',
+    resumo: `Ultraprocessado intermediário: ${detMod}. Melhor consumir com moderação.`,
+  };
+}
+
 /**
  * Percentual das calorias vindas de ultraprocessados (NOVA 4) entre os itens com NOVA conhecida.
- * Itens sem dado não entram na conta. Devolve { pct, kcalUltra, kcalClassificada, kcalTotal, cobertura, nUltra }.
+ * Separa ultraprocessados ruins/atenção (`pctRuins`) dos de boa composição (`pctBons`).
+ * Itens sem dado não entram na conta.
  */
 export function pctUltraprocessados(itens = [], foodById = null) {
   let kcalTotal = 0, kcalClassificada = 0, kcalUltra = 0, nUltra = 0;
+  let kcalRuins = 0, nRuins = 0, kcalBons = 0, nBons = 0;
   for (const it of itens || []) {
     if (!it || it.planejado) continue;
     const k = Number(it.n?.kcal) || 0;
@@ -58,12 +183,19 @@ export function pctUltraprocessados(itens = [], foodById = null) {
     const nova = novaDoItem(it, f);
     if (nova >= 1 && nova <= 4) {
       kcalClassificada += k;
-      if (nova === 4) { kcalUltra += k; nUltra += 1; }
+      if (nova === 4) {
+        kcalUltra += k; nUltra += 1;
+        const cl = classificarUltraprocessado(it, f);
+        if (cl?.nivel === 'bom') { kcalBons += k; nBons += 1; }
+        else { kcalRuins += k; nRuins += 1; }
+      }
     }
   }
   const cobertura = kcalTotal > 0 ? Math.round((kcalClassificada / kcalTotal) * 100) / 100 : 0;
   const pct = kcalClassificada > 0 ? Math.round((kcalUltra / kcalClassificada) * 1000) / 10 : null;
-  return { pct, kcalUltra, kcalClassificada, kcalTotal, cobertura, nUltra };
+  const pctRuins = kcalClassificada > 0 ? Math.round((kcalRuins / kcalClassificada) * 1000) / 10 : null;
+  const pctBons = kcalClassificada > 0 ? Math.round((kcalBons / kcalClassificada) * 1000) / 10 : null;
+  return { pct, kcalUltra, pctRuins, kcalRuins, nRuins, pctBons, kcalBons, nBons, kcalClassificada, kcalTotal, cobertura, nUltra };
 }
 
 /**

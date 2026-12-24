@@ -66,7 +66,7 @@ export async function folhaQuantidade(food, opcoes) {
   const antes = await restanteAntes(data, opcoes.descontar).catch(() => null);
   const detRotulo = blocoRotuloHtml(food, { mostrarMicrosEst: false });
   const detMicrosOrigem = blocoOrigemMicrosHtml(food, { eqMapa, base: baseObj, podeLigar: true });
-  const selosRot = `${seloNovaHtml(food.nova, { compacto: true })}${badgeAlertasHtml(food.alertas)}`;
+  const selosRot = `${seloNovaHtml(food.nova, { compacto: true, food })}${badgeAlertasHtml(food.alertas)}`;
 
   let limparRascAoFechar = true;
   let gravarRascQtd = () => {};
@@ -90,23 +90,31 @@ export async function folhaQuantidade(food, opcoes) {
     ${falta.includes('kcal') ? `<div class="nota alerta" style="margin:4px 0"><p style="margin:0 0 6px"><b>Sem dados na ${esc(food.fonte || 'fonte')}</b>: use o rótulo ou busque no Open Food Facts.</p>
       <button type="button" class="btn peq" data-criar-rotulo>Criar pelo rótulo</button></div>`
       : falta.length ? '<p class="nota alerta" style="margin:4px 0;padding:6px 10px;font-size:var(--fs-12)">Alguns nutrientes não constam na fonte (contam como 0).</p>' : ''}
-    <div class="seg qtd-seg" role="group"><button type="button" data-modo="g" aria-pressed="${modo === 'g'}">Gramas</button>
-      <button type="button" data-modo="ml" aria-pressed="${modo === 'ml'}">mL</button>
-      <button type="button" data-modo="porcao" aria-pressed="${modo === 'porcao'}">Porção</button></div>
+    <div class="qtd-controle-grid">
+      <div class="qtd-col-un" role="group" aria-label="Unidade">
+        <button type="button" data-modo="g" aria-pressed="${modo === 'g'}">Gramas</button>
+        <button type="button" data-modo="ml" aria-pressed="${modo === 'ml'}">mL</button>
+        <button type="button" data-modo="porcao" aria-pressed="${modo === 'porcao'}">Porção</button>
+      </div>
+      <div class="qtd-col-visor">
+        <div class="qtd-visor" aria-live="polite">
+          <input type="text" name="g" value="${fmtNum(Math.round(gIni * 10) / 10)}" inputmode="none" readonly aria-label="Quantidade em gramas ou mL">
+          <input type="text" name="qtd" value="${fmtNum(porcaoIni?.qtd ?? 1)}" inputmode="none" readonly aria-label="Quantidade de porções">
+          <span class="qtd-un" id="un"></span>
+        </div>
+        <span class="mudo qtd-at-rot" id="at-rot"></span>
+      </div>
+      <div class="qtd-col-at" role="group" aria-label="Atalhos de porção">${ATALHOS.map(([k, r]) =>
+        `<button type="button" class="chip-tog" data-atalho="${k}">${r}</button>`).join('')}</div>
+    </div>
     <div id="m-p" class="qtd-porcao-row"><select name="porcao" aria-label="Porção">${lista.map((p, i) =>
       `<option value="${i}" ${i === iSel ? 'selected' : ''}>${p.umG ? '1 grama (1 em 1 g)' : `${esc(p.nome)} (${fmtNum(p.g)} g)`}</option>`).join('')}</select>
       <button type="button" class="btn texto peq" data-editar-porcoes>Editar</button></div>
-    <div class="qtd-visor" aria-live="polite">
-      <input type="text" name="g" value="${fmtNum(Math.round(gIni * 10) / 10)}" inputmode="none" readonly aria-label="Quantidade em gramas ou mL">
-      <input type="text" name="qtd" value="${fmtNum(porcaoIni?.qtd ?? 1)}" inputmode="none" readonly aria-label="Quantidade de porções">
-      <span class="qtd-un" id="un"></span></div>
-    <div class="qtd-atalhos" role="group" aria-label="Atalhos de porção">${ATALHOS.map(([k, r]) =>
-      `<button type="button" class="chip-tog" data-atalho="${k}">${r}</button>`).join('')}<span class="mudo" id="at-rot"></span></div>
     <div class="teclado" role="group" aria-label="Teclado numérico">${['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0', 'apagar'].map((k) =>
       k === 'apagar' ? `<button type="button" data-tecla="apagar" aria-label="Apagar">${ic('delete', 'p')}</button>`
         : `<button type="button" data-tecla="${k}">${k}</button>`).join('')}</div>
     <p class="mudo" id="nota-ml" style="margin:2px 0;font-size:var(--fs-12)">${dens === 1 ? 'mL convertido como 1 mL ≈ 1 g.' : `1 mL ≈ ${fmtNum(dens)} g (FAO/INFOODS).`}</p>
-    <div class="qtd-calc num" id="calc"></div>
+    <div class="qtd-macros-card num" id="calc"></div>
     ${antes ? '<p class="previa num" id="previa"></p>' : ''}
     <p class="erro" id="erro" style="min-height:0;margin:2px 0"></p>
     <p class="nota alerta alerta-suspeito" id="suspeito" hidden></p>
@@ -171,8 +179,45 @@ export async function folhaQuantidade(food, opcoes) {
     $p('#erro').textContent = erro;
     if (erro) { $p('#calc').innerHTML = ''; if ($p('#previa')) $p('#previa').textContent = ''; return; }
     const { n } = nutrientesPorGramas(food, q.g);
-    const qtdTxt = modo === 'ml' ? `${fmtNum(Math.round(q.porcao.qtd))} mL${dens !== 1 ? ` (${fmtNum(Math.round(q.g))} g)` : ''}` : `${fmtNum(Math.round(q.g))} g`;
-    $p('#calc').innerHTML = `<span>${qtdTxt}</span><b>${fmtKcal(n.kcal)} kcal</b><span>P ${fmtMacro(n.prot)}</span><span>C ${fmtMacro(n.carb)}</span><span>G ${fmtMacro(n.gord)}</span>`;
+    const kCarb = Math.max(0, (n.carb || 0) * 4);
+    const kGord = Math.max(0, (n.gord || 0) * 9);
+    const kProt = Math.max(0, (n.prot || 0) * 4);
+    const kSoma = kCarb + kGord + kProt;
+    let pctC = 0, pctG = 0, pctP = 0;
+    if (kSoma > 0) {
+      const brutos = [(kCarb / kSoma) * 100, (kGord / kSoma) * 100, (kProt / kSoma) * 100];
+      const pisos = brutos.map((x) => Math.floor(x));
+      let faltaPct = 100 - (pisos[0] + pisos[1] + pisos[2]);
+      const ordResto = [0, 1, 2].sort((a, b) => (brutos[b] - pisos[b]) - (brutos[a] - pisos[a]));
+      for (let i = 0; i < faltaPct; i += 1) pisos[ordResto[i % 3]] += 1;
+      [pctC, pctG, pctP] = pisos;
+    }
+    const R = 30, C = 2 * Math.PI * R;
+    const fC = kSoma > 0 ? kCarb / kSoma : 0;
+    const fG = kSoma > 0 ? kGord / kSoma : 0;
+    const fP = kSoma > 0 ? kProt / kSoma : 0;
+    const lC = fC * C, lG = fG * C, lP = fP * C;
+    const nSegs = [lC, lG, lP].filter((v) => v > 0.2).length;
+    const gap = (v) => (nSegs > 1 && v > 2.5 ? v - 1.5 : v);
+    const offC = 0, offG = -lC, offP = -(lC + lG);
+    const qtdSub = modo === 'ml' ? `${fmtNum(Math.round(q.porcao.qtd))} mL` : `${fmtNum(Math.round(q.g))} g`;
+    $p('#calc').innerHTML = `
+      <div class="qtd-donut-wrap" aria-label="${fmtKcal(n.kcal)} kcal em ${qtdSub}">
+        <svg class="qtd-donut" viewBox="0 0 74 74" width="74" height="74" aria-hidden="true">
+          <circle class="qtd-donut-trilha" cx="37" cy="37" r="${R}"/>
+          ${kSoma > 0 ? `
+            ${lC > 0.2 ? `<circle class="qtd-donut-seg carb" cx="37" cy="37" r="${R}" stroke-dasharray="${gap(lC).toFixed(2)} ${C.toFixed(2)}" stroke-dashoffset="${offC.toFixed(2)}"/>` : ''}
+            ${lG > 0.2 ? `<circle class="qtd-donut-seg gord" cx="37" cy="37" r="${R}" stroke-dasharray="${gap(lG).toFixed(2)} ${C.toFixed(2)}" stroke-dashoffset="${offG.toFixed(2)}"/>` : ''}
+            ${lP > 0.2 ? `<circle class="qtd-donut-seg prot" cx="37" cy="37" r="${R}" stroke-dasharray="${gap(lP).toFixed(2)} ${C.toFixed(2)}" stroke-dashoffset="${offP.toFixed(2)}"/>` : ''}
+          ` : ''}
+        </svg>
+        <div class="qtd-donut-centro"><b>${fmtKcal(n.kcal)}</b><span>kcal</span></div>
+      </div>
+      <div class="qtd-macros-cols">
+        <div class="qtd-m-col"><span class="qtd-m-pct carb">${pctC}%</span><b class="qtd-m-g">${fmtMacro(n.carb)} g</b><small>Carb</small></div>
+        <div class="qtd-m-col"><span class="qtd-m-pct gord">${pctG}%</span><b class="qtd-m-g">${fmtMacro(n.gord)} g</b><small>Gorduras</small></div>
+        <div class="qtd-m-col"><span class="qtd-m-pct prot">${pctP}%</span><b class="qtd-m-g">${fmtMacro(n.prot)} g</b><small>Proteínas</small></div>
+      </div>`;
     const pv = $p('#previa');
     if (pv) {
       const plan = $p('[name=planejado]').checked;

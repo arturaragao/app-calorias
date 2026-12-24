@@ -223,7 +223,7 @@ export async function render(tela) {
     const pu = porcaoPadrao(f);
     const marcado = lote.has(f.id);
     const n = f.kcal == null ? null : nutrientesPorGramas(f, pu.g).n;
-    const selos = `${seloNovaHtml(f.nova, { compacto: true })}${badgeAlertasHtml(f.alertas)}`;
+    const selos = `${seloNovaHtml(f.nova, { compacto: true, food: f })}${badgeAlertasHtml(f.alertas)}`;
     const marcaRot = f.marca && !String(f.nome || '').toLowerCase().includes(String(f.marca).toLowerCase()) ? ` · ${f.marca}` : '';
     const fonteRot = f.fonte && f.fonte !== 'TACO' ? ` · ${f.fonte}` : '';
     return `<li class="add-row${marcado ? ' sel' : ''}">

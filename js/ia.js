@@ -140,7 +140,11 @@ Responda APENAS um JSON válido com:
 - "por_100g": SOMENTE valores REALMENTE IMPRESSOS na tabela nutricional, já por 100 g (se a tabela só mostrar porção, converta exatamente para 100 g usando porcao_g). Campos: kcal, prot, carb, gord, fibra, sodio_mg, acucares_adicionados_g, gord_trans_g, gord_sat_g. SE UM CAMPO NÃO ESTIVER IMPRESSO, OMITA-O — nunca invente nem estime nutrientes da tabela.
 - "ingredientes": lista de strings na ordem exata impressa no rótulo. Se não houver foto dos ingredientes, devolva [].
 - "aditivos": lista de objetos {"nome": "...", "codigo": "INS ..."} (ou código E...) dos aditivos encontrados na lista de ingredientes.
-- "nova": {"grupo": 1|2|3|4, "motivo": "explicação curta"} segundo classificação NOVA (Guia Alimentar para a População Brasileira: 1 in natura/minimamente processado, 2 ingrediente culinário, 3 processado, 4 ultraprocessado).
+- "nova": {"grupo": 1|2|3|4, "qualidade": "bom"|"moderado"|"ruim", "motivo": "explicação curta e honesta"} segundo classificação NOVA. IMPORTANTE: quando grupo=4 (ultraprocessado), avalie criticamente com base na literatura científica (Fang et al. BMJ 2024; Chen/Cordova Lancet 2023):
+  * "bom": tecnicamente NOVA 4 (ex.: whey protein, bebida láctea/iogurte proteico sem açúcar adicionado alto, pão 100% integral com alta fibra) MAS com matriz alimentar real, alta proteína ou fibra e SEM ingredientes críticos (sem embutido/nitritos, sem gordura trans/hidrogenada, sem açúcar adicionado alto, sem excesso de sódio, sem emulsificantes problemáticos como CMC/polissorbato 80/carragena);
+  * "moderado": NOVA 4 intermediário (ex.: açúcar adicionado moderado, emulsificante em estudo ou baixa densidade nutricional sem risco extremo);
+  * "ruim": ultraprocessado prejudicial (bebida açucarada, embutido/nitritos, gordura trans/hidrogenada, açúcar/xarope entre primeiros ingredientes, snack/biscoito refinado hiperpalatável, sódio elevado com baixa proteína/fibra).
+  Seja 100% honesto pelos ingredientes reais: se um produto "proteico" tiver açúcar adicionado alto ou ingredientes ruins, marque "moderado" ou "ruim" e explique por quê.
 - "alertas": lista de alertas baseados em evidência encontrados no produto ({"titulo", "nivel": "alto"|"moderado"|"info", "evidencia": "forte"|"moderada"|"fraca", "motivo"}):
   * carne processada / nitrito / nitrato (IARC grupo 1 — evidência forte);
   * gordura trans / parcialmente hidrogenada (risco cardiovascular — evidência forte);
@@ -164,7 +168,7 @@ Se não houver receita legível, devolva itens vazio e explique em "observacao".
 // ---------- Princípios únicos para todas as IAs de saúde (Nutri, Chef, Compras, Saúde, Personal) ----------
 export const PRINCIPIOS_SAUDE_IA = `PRINCÍPIOS FIXOS (baseados em evidência — siga em todas as respostas):
 - Prioridade: saúde e longevidade primeiro; depois hipertrofia e massa muscular.
-- Guia Alimentar para a População Brasileira: priorize comida de verdade (in natura e minimamente processados, NOVA 1); evite ultraprocessados (NOVA 4).
+- Guia Alimentar e evidência científica atual sobre ultraprocessados (BMJ 2024 / Lancet 2023): priorize comida de verdade (NOVA 1) e corte ultraprocessados prejudiciais (bebidas açucaradas, embutidos/nitritos, gordura trans, snacks/doces refinados), mas distinga com honestidade produtos NOVA 4 de boa composição nutricional (ex.: whey puro, laticínios/iogurtes proteicos sem açúcar adicionado alto, pães 100% integrais) cujo risco epidemiológico é neutro ou favorável.
 - Sódio: < 2 g/dia (2.000 mg/dia, OMS).
 - Gordura saturada: < 10% das kcal; gordura trans: ≈ 0 g.
 - Fibra: 25–38 g/dia (ou ≥ 14 g/1.000 kcal).
@@ -236,7 +240,7 @@ const ESQUEMA_ROTULO_MULTI = {
     },
     nova: {
       type: 'OBJECT',
-      properties: { grupo: N, motivo: S },
+      properties: { grupo: N, qualidade: { type: 'STRING', enum: ['bom', 'moderado', 'ruim'] }, motivo: S },
       required: ['grupo', 'motivo'],
     },
     alertas: {
@@ -493,10 +497,15 @@ export function normalizarRotuloMulti(entrada) {
     .filter((a) => a.nome)
     .slice(0, 30);
 
-  // NOVA 1–4
+  // NOVA 1–4 (+ qualidade científica quando grupo = 4)
   const novaNum = Math.round(Number(o.nova?.grupo ?? o.nova));
+  const qualIA = ['bom', 'moderado', 'ruim'].includes(o.nova?.qualidade) ? o.nova.qualidade : null;
   const nova = novaNum >= 1 && novaNum <= 4
-    ? { grupo: novaNum, motivo: String(o.nova?.motivo || '').trim().slice(0, 220) }
+    ? {
+        grupo: novaNum,
+        ...(novaNum === 4 && qualIA ? { qualidade: qualIA } : {}),
+        motivo: String(o.nova?.motivo || '').trim().slice(0, 220),
+      }
     : null;
 
   // Alertas
@@ -1560,16 +1569,27 @@ export async function sugerirChefIA(params = {}) {
   })).filter((s) => s.itens.length > 0);
 }
 
-/** Nutri IA em Diário › "O que comer agora": 2–3 opções concretas com gramas e por quê. */
-export function montarPromptComerAgora({ dossie = {}, despensa = [], restante = {}, refeicao = 'próxima refeição', distribuicao = null } = {}) {
+/** Nutri IA em Diário › "O que comer agora": 3 opções culinariamente reais, saudáveis e alinhadas a hábitos, macros, micros e despensa. */
+export function montarPromptComerAgora({ dossie = {}, despensa = [], restante = {}, metaRefeicao = null, refeicao = 'próxima refeição', distribuicao = null, habitos = [], lacunasMicros = [] } = {}) {
   const emCasa = (despensa || []).filter((i) => i.status === 'tem').map((i) => i.nome).slice(0, 40);
   const distTxt = distribuicao ? Object.entries(distribuicao).map(([k, v]) => `${k} ${Math.round(v * 100)}%`).join(', ') : '';
-  return montarPromptComPrincipios(`Você é a Nutri IA do app Dieta. Sugira de 2 a 3 opções concretas para comer AGORA em "${refeicao}".
+  const habTxt = (habitos || []).slice(0, 12).join(', ');
+  const lacTxt = (lacunasMicros || []).slice(0, 4).join(', ');
+  const alvoRef = metaRefeicao && metaRefeicao.kcal >= 50
+    ? `${Math.round(metaRefeicao.kcal)} kcal, P ${Math.round(metaRefeicao.prot || 0)} g, C ${Math.round(metaRefeicao.carb || 0)} g, G ${Math.round(metaRefeicao.gord || 0)} g`
+    : 'proporcional ao saldo restante do dia';
+  return montarPromptComPrincipios(`Você é a Nutricionista IA do app Dieta. Sugira 3 opções de refeição/receita REALMENTE saborosas, culinariamente coerentes, práticas e saudáveis para comer AGORA em "${refeicao}".
+REGRAS IMPORTANTES:
+- Nunca faça combinações estranhas/robóticas (ex.: não misture queijo salgado com iogurte e aveia, nem quantidades irreais como 100 g de aveia crua num lanche).
+- Adapte-se aos hábitos saudáveis do usuário quando fizer sentido (ex.: alimentos que ele costuma comer nessa refeição: ${habTxt || 'não informados ainda'}).
+- Priorize comida de verdade (NOVA 1) ou ultraprocessados de boa composição proteica/integral quando encaixarem bem; evite ultraprocessados ruins.
+- Feche bem proteína por refeição (≥ 0,3 g/kg), fibras e micronutrientes em lacuna (${lacTxt || 'ver dossiê'}).
+- Despensa em casa: ${emCasa.join(', ') || 'não cadastrada'}. Use itens da despensa quando tiver em casa ("so_despensa": true), mas NÃO precisa se limitar só a ela — inclua opções interessantes com ingredientes fora da despensa se forem melhores ("so_despensa": false).
+Alvo estimado para "${refeicao}": ${alvoRef}.
 Saldo restante do dia: ${Math.round(restante?.kcal || 0)} kcal, P ${Math.round(restante?.prot || 0)} g, C ${Math.round(restante?.carb || 0)} g, G ${Math.round(restante?.gord || 0)} g.
 ${distTxt ? `Distribuição do dia: ${distTxt}.` : ''}
-Despensa em casa: ${emCasa.join(', ') || 'não informada'}.
-Dossiê (treino, dieta 14d, exames, memória): ${JSON.stringify(dossie)}.
-Para cada opção: "titulo" curto, "preparo" (1 frase prática), "justificativa" direta explicando POR QUE esta opção fecha a refeição/dia (e respeita saúde/exames/proteína por refeição/crononutrição), "so_despensa" (boolean) e "itens" com gramas EXATAS, kcal, prot, carb, gord, fibra e nome_taco. Responda só o JSON.`);
+Dossiê integrado (treino, dieta 14d, exames, memória): ${JSON.stringify(dossie)}.
+Para cada opção: "titulo" curto e apetitoso, "preparo" (1–2 frases práticas de como montar/preparar), "justificativa" direta explicando POR QUE esta opção faz sentido para os macros, micronutrientes e exames do usuário, "so_despensa" (boolean) e "itens" com gramas EXATAS e realistas, kcal, prot, carb, gord, fibra e nome_taco. Responda só o JSON.`);
 }
 
 export async function sugerirComerAgoraIA(params = {}) {

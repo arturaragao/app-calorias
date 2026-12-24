@@ -1731,7 +1731,7 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
       throw new Error('graficoExercicioSVG sem pontos/tooltip interativos');
     }
     const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-    if (!sw.includes("const VERSAO = 'v63'")) throw new Error('sw.js não está em v63');
+    if (!sw.includes("const VERSAO = 'v64'")) throw new Error('sw.js não está em v64');
     if (/caches\.open\([^)]*midia/.test(sw) || sw.includes("resp.type === 'opaque'")) {
       throw new Error('sw.js ainda faz cache opaco pesado!');
     }
@@ -2744,7 +2744,7 @@ await Promise.all(pendentes);
     eq(pl.plantasUnicas, 6, 'banana deduplicada + aveia + brocolis + feijao + castanha + oregano; exclui arroz branco, frango, chia fora/planejada');
     eq(pl.metaSemana, 30);
     const dSrc = readFileSync(new URL('../js/views/diario.js', import.meta.url), 'utf8');
-    if (!dSrc.includes('plantasDaSemana') || !dSrc.includes('Ultraprocessados:')) throw new Error('diario.js sem plantasDaSemana ou Ultraprocessados');
+    if (!dSrc.includes('plantasDaSemana') || !dSrc.includes('Ultraprocessados')) throw new Error('diario.js sem plantasDaSemana ou Ultraprocessados');
   });
 
   t('v48-agy (4): quantidade e Ler rótulo registram reabridor com registrarReabridor', async () => {
@@ -3810,6 +3810,138 @@ t('Ponte: com agy pausado o app pede ao Claude; sem pausa mantém a escolha', ()
     eq(resM.kcalAlvo, 1500);
     const resF = PJ63.resumoIntegradoProjeto('cutting', 55, 1450, [], 'F');
     eq(resF.kcalAlvo, 1200);
+  });
+}
+
+// ---------- v64: exclusão/movimentação sem ressuscitar, NOVA 4 científico e O que comer agora coerente ----------
+{
+  const DR64 = await import('../js/diary.js');
+  const MS64 = await import('../js/mesclar.js');
+  const BK64 = await import('../js/backup.js');
+  const NU64 = await import('../js/nutricao.js');
+  const NP64 = await import('../js/nutri-plus.js');
+  const IN64 = await import('../js/inteligencia.js');
+
+  t('v64: apagar item duplicado com mesmo id gira sobrevivente, gera tombstone e não ressuscita no sync/backup', () => {
+    const itDup = { id: 'dup-1', nome: 'Protein+ Morango', n: { kcal: 151, prot: 14, carb: 22, gord: 0 }, ts: 1000 };
+    const diaServidor = {
+      data: '2026-12-24',
+      nomes: { cafe: 'Café', almoco: 'Almoço' },
+      refeicoes: { cafe: [{ ...itDup }], almoco: [{ ...itDup }] },
+    };
+    const { dia: aposApagar, removido } = DR64.removerItem(diaServidor, 'almoco', 'dup-1');
+    eq(removido.id, 'dup-1');
+    eq(aposApagar.refeicoes.almoco.length, 0);
+    eq(aposApagar.refeicoes.cafe.length, 1);
+    if (aposApagar.refeicoes.cafe[0].id === 'dup-1') throw new Error('sobrevivente manteve o mesmo id duplicado');
+    const comTomb = MS64.marcarApagados(diaServidor, aposApagar, 2000);
+    if (!comTomb._apagados?.['dup-1']) throw new Error('tombstone de dup-1 não foi criado');
+    const mesclSync = MS64.mesclarValores(comTomb, diaServidor);
+    eq(mesclSync.refeicoes.almoco.length, 0);
+    eq(mesclSync.refeicoes.cafe.length, 1);
+
+    // Backup merge também respeita _apagados
+    const bkLoc = { app: 'calorias', schemaVersion: 4, exportadoEm: '2026-12-24T12:00:00Z', stores: { diary: [['2026-12-24', comTomb]] } };
+    const bkRem = { app: 'calorias', schemaVersion: 4, exportadoEm: '2026-12-24T11:00:00Z', stores: { diary: [['2026-12-24', diaServidor]] } };
+    const bkMescl = BK64.mesclarBackup(bkLoc, bkRem);
+    const diaBk = new Map(bkMescl.stores.diary).get('2026-12-24');
+    eq(diaBk.refeicoes.almoco.length, 0);
+    eq(diaBk.refeicoes.cafe.length, 1);
+  });
+
+  t('v64: moverItem entre refeições gera novo id no destino e não duplica ao sincronizar', () => {
+    const it = { id: 'mv-1', nome: 'Banana', n: { kcal: 98, prot: 1, carb: 26, gord: 0 }, ts: 1000 };
+    const diaAntes = {
+      data: '2026-12-24',
+      nomes: { cafe: 'Café', almoco: 'Almoço' },
+      refeicoes: { cafe: [it], almoco: [] },
+    };
+    const { dia: diaDepois, movido } = DR64.moverItem(diaAntes, 'cafe', 'almoco', 'Almoço', 'mv-1');
+    eq(diaDepois.refeicoes.cafe.length, 0);
+    eq(diaDepois.refeicoes.almoco.length, 1);
+    if (movido.id === 'mv-1') throw new Error('moverItem manteve o mesmo id');
+    const comTomb = MS64.marcarApagados(diaAntes, diaDepois, 2000);
+    const mescl = MS64.mesclarValores(comTomb, diaAntes);
+    eq(mescl.refeicoes.cafe.length, 0);
+    eq(mescl.refeicoes.almoco.length, 1);
+  });
+
+  t('v64: distinção científica de NOVA 4 (boa composição vs atenção vs ruim)', () => {
+    const proteinBom = {
+      nome: 'Protein+ Morango',
+      kcal: 54, prot: 5, carb: 7.8, gord: 0, fibra: 0, sodio_mg: 55, acucares_adicionados_g: 0,
+      nova: { grupo: 4, motivo: 'Bebida láctea proteica com concentrado proteico e aromatizante' },
+      ingredientes: ['Leite desnatado', 'Concentrado proteico do soro de leite', 'Polpa de morango', 'Enzima lactase', 'Aroma natural', 'Sucralose'],
+    };
+    const clBom = NU64.classificarUltraprocessado(proteinBom, proteinBom);
+    eq(clBom.nivel, 'bom');
+
+    const refriRuim = {
+      nome: 'Refrigerante de cola',
+      kcal: 42, prot: 0, carb: 10.6, gord: 0, fibra: 0, sodio_mg: 10, acucares_adicionados_g: 10.6,
+      nova: { grupo: 4, motivo: 'Refrigerante açucarado' },
+      ingredientes: ['Água gaseificada', 'Açúcar', 'Corante caramelo IV'],
+    };
+    const clRuim = NU64.classificarUltraprocessado(refriRuim, refriRuim);
+    eq(clRuim.nivel, 'ruim');
+
+    const embutidoRuim = {
+      nome: 'Salsicha tradicional',
+      kcal: 250, prot: 12, carb: 2, gord: 22, sodio_mg: 980,
+      nova: { grupo: 4, motivo: 'Embutido com nitrito' },
+      ingredientes: ['Carne mecanicamente separada', 'Sal', 'Nitrito de sódio'],
+    };
+    eq(NU64.classificarUltraprocessado(embutidoRuim, embutidoRuim).nivel, 'ruim');
+
+    // Regexes de gordura hidrogenada, nuggets e E-466 funcionam mesmo após normalizar()
+    const comHidrog = {
+      nome: 'Barra Protein X', kcal: 380, prot: 32, carb: 30, gord: 14,
+      nova: { grupo: 4 }, ingredientes: ['Proteína do soro', 'Gordura vegetal parcialmente hidrogenada'],
+    };
+    eq(NU64.classificarUltraprocessado(comHidrog, comHidrog).nivel, 'ruim');
+    const comEmuls = {
+      nome: 'Shake Proteico', kcal: 60, prot: 6, carb: 6, gord: 1,
+      nova: { grupo: 4 }, ingredientes: ['Leite desnatado', 'Proteína do leite', 'Estabilizante E-466'],
+    };
+    eq(NU64.classificarUltraprocessado(comEmuls, comEmuls).nivel, 'moderado');
+
+    // deduplicarRefeicoes não apaga item quando vencedor tinha tombstone posicional do perdedor
+    const vPos = { refeicoes: { cafe: [{ id: 'x1', ts: 100 }], almoco: [] } };
+    const pPos = { refeicoes: { cafe: [], almoco: [{ id: 'x1', ts: 100 }] }, _apagados: { 'cafe:x1': 200 } };
+    const mPos = MS64.mesclarValores(vPos, pPos);
+    eq(mPos.refeicoes.cafe.length, 0);
+    eq(mPos.refeicoes.almoco.length, 1);
+
+    // pctUltraprocessados separa ruins de boa composição
+    const pct = NU64.pctUltraprocessados([
+      { nome: proteinBom.nome, n: { kcal: 150, prot: 14, carb: 22, gord: 0 }, por100: proteinBom, nova: proteinBom.nova, ingredientes: proteinBom.ingredientes },
+      { nome: 'Arroz branco', fonte: 'TACO', grupo: 'Cereais e derivados', n: { kcal: 150, prot: 3, carb: 33, gord: 0 } },
+    ]);
+    eq(pct.pctRuins, 0);
+    eq(pct.pctBons, 50);
+
+    // gerarTrocasLocais não manda trocar NOVA 4 de boa composição
+    const trocas = NP64.gerarTrocasLocais({ fibraMedia: 30, sodioMedio: 1500 }, [
+      { nome: proteinBom.nome, n: { kcal: 150 }, por100: proteinBom, nova: proteinBom.nova, ingredientes: proteinBom.ingredientes },
+    ]);
+    if (trocas.some((x) => x.tirar.includes('Protein+'))) throw new Error('gerarTrocasLocais não deveria condenar NOVA 4 de boa composição');
+  });
+
+  t('v64: O que comer agora evita misturas incoerentes e respeita limites culinários', () => {
+    const cands = [
+      { food: { id: 'f-iog', nome: 'Iogurte, natural', grupo: 'Leite e derivados', kcal: 51, prot: 4.1, carb: 1.9, gord: 3 }, gTipico: 200, vezes: 5, habitual: true },
+      { food: { id: 'f-aveia', nome: 'Aveia, flocos, crua', grupo: 'Cereais e derivados', kcal: 394, prot: 13.9, carb: 66.6, gord: 8.5, fibra: 9.1 }, gTipico: 50, vezes: 5, habitual: true },
+      { food: { id: 'f-queijo', nome: 'Queijo, minas, frescal', grupo: 'Leite e derivados', kcal: 264, prot: 17.4, carb: 3.2, gord: 20.2 }, gTipico: 40, vezes: 4, habitual: true },
+      { food: { id: 'f-ban', nome: 'Banana, prata, crua', grupo: 'Frutas e derivados', kcal: 98, prot: 1.3, carb: 26, gord: 0.1, fibra: 2 }, gTipico: 100, vezes: 5, habitual: true },
+    ];
+    const sugs = IN64.sugerirSaudaveis({ kcal: 640, prot: 35, carb: 75, gord: 20 }, cands, { n: 3, agrado: false, coerente: true, refId: 'lanche' });
+    if (!sugs.length) throw new Error('sem sugestões');
+    for (const s of sugs) {
+      const ids = s.itens.map((x) => x.food.id);
+      if (ids.includes('f-iog') && ids.includes('f-queijo')) throw new Error('misturou iogurte com queijo no mesmo lanche');
+      const av = s.itens.find((x) => x.food.id === 'f-aveia');
+      if (av && av.g > 55) throw new Error(`aveia passou do limite culinário: ${av.g} g`);
+    }
   });
 }
 

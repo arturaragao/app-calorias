@@ -44,10 +44,30 @@ export function marcarApagados(antigo, novo, agora = Date.now()) {
   if (!ehObj(novo)) return novo;
   const idsNovo = idsDeItens(novo);
   const sumiram = ehObj(antigo) ? [...idsDeItens(antigo)].filter((id) => !idsNovo.has(id)) : [];
-  if (!sumiram.length && !ehObj(antigo?._apagados) && !ehObj(novo._apagados)) return novo;
+  const sumiramPos = [];
+  if (ehObj(antigo?.refeicoes) && ehObj(novo.refeicoes)) {
+    for (const r of Object.keys(antigo.refeicoes)) {
+      const antL = Array.isArray(antigo.refeicoes[r]) ? antigo.refeicoes[r] : [];
+      const novIds = new Set((Array.isArray(novo.refeicoes[r]) ? novo.refeicoes[r] : []).filter(ehItem).map((i) => String(i.id)));
+      for (const it of antL) {
+        if (!ehItem(it)) continue;
+        const id = String(it.id);
+        if (!novIds.has(id) && idsNovo.has(id)) sumiramPos.push(`${r}:${id}`);
+      }
+    }
+  }
+  if (!sumiram.length && !sumiramPos.length && !ehObj(antigo?._apagados) && !ehObj(novo._apagados)) return novo;
   const ap = uniaoApagados(antigo?._apagados, novo._apagados);
   for (const id of idsNovo) delete ap[id];                       // voltou a existir neste aparelho (ex.: "desfazer")
+  if (ehObj(novo.refeicoes)) {
+    for (const r of Object.keys(novo.refeicoes)) {
+      for (const it of (Array.isArray(novo.refeicoes[r]) ? novo.refeicoes[r] : [])) {
+        if (ehItem(it)) delete ap[`${r}:${String(it.id)}`];
+      }
+    }
+  }
   for (const id of sumiram) ap[id] = agora;
+  for (const kPos of sumiramPos) ap[kPos] = agora;
   if (!Object.keys(ap).length) { const { _apagados, ...resto } = novo; return resto; }
   return { ...novo, _apagados: podar(ap) };
 }
@@ -71,19 +91,67 @@ function unir(v, p) {
   return v;
 }
 
-function limpar(x, ap) {
+function foiApagado(it, ap, refChave) {
+  const id = String(it.id);
+  const tsIt = typeof it.ts === 'number' ? it.ts : -1;
+  if (id in ap && !(tsIt > ap[id])) return true;
+  if (refChave) {
+    const kPos = `${refChave}:${id}`;
+    if (kPos in ap && !(tsIt > ap[kPos])) return true;
+  }
+  return false;
+}
+
+function limpar(x, ap, refChave = '') {
   if (Array.isArray(x)) {
     const lista = ehListaDeItens(x);
     return x
-      .filter((it) => !(lista && String(it.id) in ap && !(typeof it.ts === 'number' && it.ts > ap[String(it.id)])))
-      .map((it) => limpar(it, ap));
+      .filter((it) => !(lista && foiApagado(it, ap, refChave)))
+      .map((it) => limpar(it, ap, ''));
   }
   if (ehObj(x)) {
     const out = {};
-    for (const k of Object.keys(x)) out[k] = k === '_apagados' ? x[k] : limpar(x[k], ap);
+    for (const k of Object.keys(x)) {
+      if (k === '_apagados') { out[k] = x[k]; continue; }
+      if (k === 'refeicoes' && ehObj(x[k])) {
+        const refs = {};
+        for (const r of Object.keys(x[k])) refs[r] = limpar(x[k][r], ap, r);
+        out[k] = refs;
+      } else {
+        out[k] = limpar(x[k], ap, '');
+      }
+    }
     return out;
   }
   return x;
+}
+
+function deduplicarRefeicoes(obj, vencedor) {
+  if (!ehObj(obj?.refeicoes)) return obj;
+  // Se o mesmo id apareceu em duas refeições (ex.: item movido antes da correção), mantém na refeição do vencedor.
+  const refVenc = new Map();
+  if (ehObj(vencedor?.refeicoes)) {
+    for (const r of Object.keys(vencedor.refeicoes)) {
+      for (const it of (Array.isArray(vencedor.refeicoes[r]) ? vencedor.refeicoes[r] : [])) {
+        if (ehItem(it) && !refVenc.has(String(it.id))) refVenc.set(String(it.id), r);
+      }
+    }
+  }
+  const vistos = new Set();
+  const refs = {};
+  for (const r of Object.keys(obj.refeicoes)) {
+    const lista = obj.refeicoes[r];
+    if (!Array.isArray(lista) || !ehListaDeItens(lista)) { refs[r] = lista; continue; }
+    refs[r] = lista.filter((it) => {
+      const id = String(it.id);
+      const dono = refVenc.get(id);
+      if (dono && dono !== r) return false;
+      if (vistos.has(id)) return false;
+      vistos.add(id);
+      return true;
+    });
+  }
+  return { ...obj, refeicoes: refs };
 }
 
 /** Mescla dois valores: `vencedor` manda nos conflitos; nada que só o perdedor tem se perde (salvo o que foi apagado). */
@@ -93,6 +161,8 @@ export function mesclarValores(vencedor, perdedor) {
   const r = unir(vencedor, perdedor);
   if (!ehObj(r)) return r;
   const ap = uniaoApagados(vencedor?._apagados, perdedor?._apagados);
-  if (!Object.keys(ap).length) return r;
-  return { ...limpar(r, ap), _apagados: podar(ap) };
+  const temAp = Object.keys(ap).length > 0;
+  const limpo = temAp ? { ...limpar(r, ap), _apagados: podar(ap) } : r;
+  const vencLimpo = temAp ? limpar(vencedor, ap) : vencedor;
+  return deduplicarRefeicoes(limpo, vencLimpo);
 }

@@ -294,11 +294,13 @@ async function mesclarComDrive() {
   await Promise.race([trabalho, new Promise((ok) => setTimeout(() => { cancelado = true; ok(); }, 15000))]);
 }
 
-/** No modo novo o Drive guarda só uma cópia por dia (arquivo inteiro). */
+/** No modo novo o Drive guarda cópia automática em segundo plano sempre que houver token válido (sem exigir clique manual). */
 async function backupDiarioDrive() {
   try {
+    const st = estadoDrive();
     const alterado = Number(localStorage.getItem('alteradoEm')) || 0;
-    if (!backupDevido(estadoDrive(), alterado, Date.now())) return;
+    const minMs = tokenValido() ? 60 * 60000 : undefined;   // com token ativo, atualiza a cada 1h antes de vencer
+    if (!backupDevido(st, alterado, Date.now(), minMs)) return;
     const token = await obterToken();
     if (token) await enviarBackup(token);
   } catch (e) { console.warn('Backup diário no Drive:', e?.message || e); }

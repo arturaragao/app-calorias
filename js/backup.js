@@ -77,15 +77,39 @@ function tsRegistro(v) {
   );
 }
 
-function mesclarDia(loc, rem) {
+function mesclarDia(loc, rem, locMaisRecente = true) {
+  const apBruto = {};
+  for (const src of [loc._apagados, rem._apagados]) {
+    if (!src || typeof src !== 'object') continue;
+    for (const [id, ts] of Object.entries(src)) if (typeof ts === 'number' && !(apBruto[id] >= ts)) apBruto[id] = ts;
+  }
+  const apEntries = Object.entries(apBruto);
+  const ap = apEntries.length > 300
+    ? Object.fromEntries(apEntries.sort((a, b) => b[1] - a[1]).slice(0, 300))
+    : apBruto;
+  const apagado = (it, ref) => {
+    const id = String(it.id);
+    const ts = typeof it.ts === 'number' ? it.ts : -1;
+    if (id in ap && !(ts > ap[id])) return true;
+    const kp = `${ref}:${id}`;
+    return kp in ap && !(ts > ap[kp]);
+  };
+  const vencedor = locMaisRecente ? loc : rem;
+  const refVenc = new Map();
+  for (const r of Object.keys(vencedor.refeicoes || {})) {
+    for (const it of vencedor.refeicoes[r] || []) {
+      if (it?.id && !apagado(it, r) && !refVenc.has(String(it.id))) refVenc.set(String(it.id), r);
+    }
+  }
   const refs = {};
   const nomes = { ...(rem.nomes || {}), ...(loc.nomes || {}) };
   const chavesRef = new Set([...Object.keys(loc.refeicoes || {}), ...Object.keys(rem.refeicoes || {})]);
+  const vistosGlobal = new Set();
   for (const r of chavesRef) {
     const mapa = new Map();
-    for (const it of loc.refeicoes?.[r] || []) if (it?.id) mapa.set(it.id, it);
+    for (const it of loc.refeicoes?.[r] || []) if (it?.id && !apagado(it, r)) mapa.set(it.id, it);
     for (const it of rem.refeicoes?.[r] || []) {
-      if (!it?.id) continue;
+      if (!it?.id || apagado(it, r)) continue;
       const cur = mapa.get(it.id);
       if (!cur) { mapa.set(it.id, it); continue; }
       // Se qualquer um dos lados confirmou um item planejado, mantém confirmado.
@@ -93,7 +117,14 @@ function mesclarDia(loc, rem) {
       else if (!cur.planejado && it.planejado) mapa.set(it.id, cur);
       else if ((Number(it.ts) || 0) >= (Number(cur.ts) || 0)) mapa.set(it.id, it);
     }
-    refs[r] = [...mapa.values()];
+    refs[r] = [...mapa.values()].filter((it) => {
+      const id = String(it.id);
+      const dono = refVenc.get(id);
+      if (dono && dono !== r) return false;
+      if (vistosGlobal.has(id)) return false;
+      vistosGlobal.add(id);
+      return true;
+    });
   }
   const tags = [...new Set([...(loc.tags || []), ...(rem.tags || [])])];
   const nota = (rem.nota && (!loc.nota || rem.nota.length >= loc.nota.length)) ? rem.nota : (loc.nota || '');
@@ -102,6 +133,7 @@ function mesclarDia(loc, rem) {
     prontidao = (Number(rem.prontidao.ts) || 0) >= (Number(loc.prontidao.ts) || 0) ? rem.prontidao : loc.prontidao;
   }
   const out = { ...rem, ...loc, data: loc.data || rem.data, nomes, refeicoes: refs, tags, nota };
+  if (Object.keys(ap).length) out._apagados = ap;
   if (prontidao) out.prontidao = prontidao;
   return out;
 }
@@ -195,7 +227,7 @@ export function mesclarBackup(localObj, remotoObj) {
       const m = new Map();
       for (const k of new Set([...mapLoc.keys(), ...mapRem.keys()])) {
         const l = mapLoc.get(k), r = mapRem.get(k);
-        m.set(k, l && r ? mesclarDia(l, r) : (l || r));
+        m.set(k, l && r ? mesclarDia(l, r, tLoc >= tRem) : (l || r));
       }
       stores.diary = [...m.entries()];
       continue;

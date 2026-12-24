@@ -75,6 +75,11 @@ export function criarItem(food, gramas, porcao = null) {
       ...(food.microsEstimados && Object.keys(food.microsEstimados).length ? { micEstimado: food.microsEstimados } : {}),
       ...(food.nova != null ? { nova: food.nova } : {}),
       ...(food.grupo ? { grupo: food.grupo } : {}),
+      ...(food.acucares_adicionados_g != null ? { acucares_adicionados_g: food.acucares_adicionados_g } : {}),
+      ...(food.gord_trans_g != null ? { gord_trans_g: food.gord_trans_g } : {}),
+      ...(food.gord_sat_g != null ? { gord_sat_g: food.gord_sat_g } : {}),
+      ...(Array.isArray(food.ingredientes) && food.ingredientes.length ? { ingredientes: food.ingredientes.slice(0, 40) } : {}),
+      ...(Array.isArray(food.alertas) && food.alertas.length ? { alertas: food.alertas.slice(0, 6).map((a) => ({ titulo: a.titulo, nivel: a.nivel, evidencia: a.evidencia })) } : {}),
     },
   };
 }
@@ -151,7 +156,38 @@ export function removerItem(dia, refId, itemId) {
   const lista = d.refeicoes[refId] || [];
   const idx = lista.findIndex((i) => i.id === itemId);
   const [removido] = idx >= 0 ? lista.splice(idx, 1) : [null];
+  // Se o mesmo id existia duplicado em outra refeição (ex.: bug antigo ao mover de refeição),
+  // gira o id do item sobrevivente (preservando `ts` para Linha do tempo/Jejum) para que o id removido gere tombstone.
+  if (removido) {
+    for (const r of Object.keys(d.refeicoes || {})) {
+      for (const it of d.refeicoes[r] || []) {
+        if (it && it.id === itemId) {
+          it.id = uid();
+        }
+      }
+    }
+  }
   return { dia: d, removido, idx };
+}
+
+/**
+ * Move um item de `deRefId` para `paraRefId` sem duplicar no sync:
+ * gera um novo `id` no destino (preservando `ts` original para não distorcer Linha do tempo/Jejum)
+ * para que o `id` antigo vire tombstone em `_apagados`.
+ */
+export function moverItem(dia, deRefId, paraRefId, paraNome, itemId, itemAtualizado = null) {
+  if (deRefId === paraRefId) {
+    const d = itemAtualizado ? substituirItem(dia, deRefId, itemAtualizado) : structuredClone(dia);
+    const movido = (d.refeicoes[deRefId] || []).find((i) => i.id === (itemAtualizado?.id || itemId)) || null;
+    return { dia: d, movido };
+  }
+  const { dia: semOrig, removido } = removerItem(dia, deRefId, itemId);
+  if (!removido) return { dia: semOrig, movido: null };
+  const base = itemAtualizado ? structuredClone(itemAtualizado) : structuredClone(removido);
+  const movido = { ...base, id: uid(), ts: base.ts ?? Date.now() };
+  (semOrig.refeicoes[paraRefId] ||= []).push(movido);
+  if (paraNome) semOrig.nomes[paraRefId] = paraNome;
+  return { dia: semOrig, movido };
 }
 
 export function substituirItem(dia, refId, item) {

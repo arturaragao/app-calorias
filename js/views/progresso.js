@@ -14,6 +14,7 @@ import { idadePerfil } from './onboarding.js';
 import { compartilharRelatorio } from './relatorio-img.js';
 import { tabelaMicros } from './micros-ui.js';
 import { montarInteligencia } from './inteligencia-ui.js';
+import { htmlFaixaProjeto, folhaProjeto } from './projeto-ui.js';
 import { gerarRelatorioPDF } from './relatorio-pdf.js';
 import { carregarBase } from '../foods.js';
 import { montarCatalogo } from '../exercicios.js';
@@ -120,7 +121,11 @@ export async function render(tela, opts = {}) {
     const dTend = tP.length > 1 ? tP.at(-1).y - tP[0].y : null;
     const comp = (atual, ant, f, un = '') => (atual == null || ant == null ? '<small>&nbsp;</small>' : (f(Math.abs(atual - ant)) === f(0) ? '<small>igual ao anterior</small>' : `<small>${sinal(atual - ant, f)}${un} vs anterior</small>`));
 
-    tela.innerHTML = `${seg('periodo', PERIODOS, estado.periodoProg)}
+    const pesoMaisRecente = pesos.at(-1)?.kg || estado.perfil?.peso || 0;
+    const faixaProj = htmlFaixaProjeto(pesoMaisRecente);
+
+    tela.innerHTML = `${faixaProj ? `<div class="prog-projeto-wrap">${faixaProj}</div>` : ''}
+      ${seg('periodo', PERIODOS, estado.periodoProg)}
       ${!dias.length && !pesos.length ? estadoVazio('grafico', 'Seu progresso aparece aqui', 'Lance refeições e registre o peso por alguns dias para ver tendência, aderência e médias.') : ''}
       <div class="kpis num" data-bloco="kpis">
         <div class="kpi"><b>${mm.n ? fk(mm.consumo.kcal) : '—'}</b><span>kcal/dia</span>${cmp ? comp(cmp.kcal[0], cmp.kcal[1], fk) : ''}</div>
@@ -592,6 +597,7 @@ export async function render(tela, opts = {}) {
       const sem = e.target.closest('[data-sem]');
       if (sem) { semRel = somarDias(semRel, Number(sem.dataset.sem)); return desenharRelatorio(); }
       if (e.target.closest('[data-pdf]')) return gerarRelatorioPDF(Number(estado.periodoProg) || null).catch((err) => { console.error(err); aviso('Não foi possível gerar o relatório: ' + err.message); });
+      if (e.target.closest('[data-abrir-projeto]')) return folhaProjeto(() => render(tela, opts));
       if (e.target.closest('[data-alvo]')) return folhaAlvo();
       const ap = e.target.closest('[data-aplicar]');
       if (ap) return aplicarMeta(Number(ap.dataset.aplicar));

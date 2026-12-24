@@ -1,6 +1,8 @@
 // inteligencia.js — sugestões locais, sem IA e sem rede (lógica pura, testada em tests/run.js).
 // Nada aqui inventa nutrientes: tudo vem dos alimentos (TACO/Meus alimentos) e do histórico do próprio usuário.
 
+import { classificarUltraprocessado } from './nutricao.js';
+
 const MACROS = ['kcal', 'prot', 'carb', 'gord'];
 
 // ---------- Candidatos: o que o usuário costuma comer ----------
@@ -57,9 +59,90 @@ export function erroCombinacao(tot, alvo) {
 const somarN = (a, b) => Object.fromEntries(MACROS.map((k) => [k, a[k] + b[k]]));
 const ZERO = { kcal: 0, prot: 0, carb: 0, gord: 0 };
 
-/** Melhor gramagem de um candidato somado a `base`, entre 0,5× e 2× a porção típica, em passos de 5 g. */
-function melhorGramas(c, base, alvo) {
-  const min = Math.max(5, Math.round((c.gTipico * 0.5) / 5) * 5), max = Math.max(min, Math.round((c.gTipico * 2) / 5) * 5);
+/** Limite culinário realista em gramas para um único alimento em uma refeição. */
+function limiteCulinario(food) {
+  const n = sem(food?.nome || '');
+  if (/\b(barra\b|biscoito|bolacha)\b/.test(n)) return [25, 70];
+  if (/\b(pao|tapioca|cuscuz|torrada)\b/.test(n)) return [40, 120];
+  if (/\b(whey|albumina|caseina|proteina em po|creatina)\b/.test(n)) return [20, 45];
+  if (/\b(aveia|granola|chia|linhaca|farinha|farelo)\b/.test(n)) return [15, 55];
+  if (/\b(castanha|amendoim|nozes|amendoa|pasta de amendoim|semente)\b/.test(n)) return [10, 35];
+  if (/\b(azeite|oleo|manteiga)\b/.test(n)) return [5, 20];
+  if (/\b(queijo|ricota|cottage|requeijao)\b/.test(n)) return /\b(cottage|ricota)\b/.test(n) ? [40, 110] : [20, 55];
+  if (/\b(iogurte|kefir|leite|bebida lactea|shake|protein)\b/.test(n)) return [120, 280];
+  if (/\b(banana|maca|mamao|morango|laranja|manga|uva|pera|melancia|abacate)\b/.test(n)) return [60, 180];
+  if (/\b(ovo|ovos)\b/.test(n)) return [50, 200];
+  if (/\b(frango|carne|patinho|bife|peixe|salmao|tilapia|atum|sardinha)\b/.test(n)) return [90, 240];
+  if (/\b(arroz|feijao|lentilha|grao de bico|batata|mandioca|inhame|abobora|macarrao)\b/.test(n)) return [80, 250];
+  if (/\b(brocolis|cenoura|alface|tomate|couve|espinafre|abobrinha|salada)\b/.test(n)) return [50, 180];
+  return [15, 260];
+}
+
+/** Perfil culinário do alimento para evitar combinações incoerentes (ex.: iogurte + aveia + queijo). */
+function perfilCulinario(food) {
+  const n = sem(food?.nome || '');
+  const g = sem(food?.grupo || '');
+  if (/\b(barra\b|biscoito|bolacha)\b/.test(n)) return 'cereal_lanche';
+  if (/\b(queijo|ricota|cottage|requeijao|pao|tapioca|cuscuz|torrada)\b/.test(n)) return 'salgado_lanche';
+  if (/\b(whey|protein|iogurte|kefir|leite|bebida lactea|shake)\b/.test(n)) return 'lacteo_doce';
+  if (/\b(aveia|granola|chia|linhaca|cereal)\b/.test(n)) return 'cereal_lanche';
+  if (g.includes('frutas') || /\b(banana|maca|mamao|morango|laranja|manga|uva|pera|melancia|abacate)\b/.test(n)) return 'fruta';
+  if (g.includes('nozes') || /\b(castanha|amendoim|nozes|amendoa|pasta de amendoim)\b/.test(n)) return 'oleaginosa';
+  if (g.includes('ovos') || /\b(ovo|ovos)\b/.test(n)) return 'ovo';
+  if (g.includes('carnes') || g.includes('pescados') || /\b(frango|carne|patinho|bife|peixe|salmao|tilapia|atum|sardinha)\b/.test(n)) return 'proteina_prato';
+  if (g.includes('leguminosas') || /\b(arroz|feijao|lentilha|grao de bico|batata|mandioca|inhame|abobora|macarrao)\b/.test(n)) return 'carbo_prato';
+  if (g.includes('verduras') || /\b(brocolis|cenoura|alface|tomate|couve|espinafre|abobrinha)\b/.test(n)) return 'vegetal';
+  return 'neutro';
+}
+
+function combinaCulinariamente(atuais, novoFood) {
+  const pNovo = perfilCulinario(novoFood);
+  const perfis = atuais.map((i) => perfilCulinario(i.c.food));
+  // Não misturar base láctea/aveia de lanche doce com itens de prato principal nem com queijo/pão/cuscuz salgado
+  const ehLancheDoce = (p) => p === 'lacteo_doce' || p === 'cereal_lanche';
+  const ehPrato = (p) => p === 'proteina_prato' || p === 'carbo_prato' || p === 'vegetal';
+  const temDoce = perfis.some(ehLancheDoce);
+  const temSalg = perfis.includes('salgado_lanche') || perfis.includes('ovo');
+  const temPrato = perfis.some(ehPrato);
+
+  if (ehLancheDoce(pNovo) && (temPrato || temSalg)) return false;
+  if ((pNovo === 'salgado_lanche' || pNovo === 'ovo') && temDoce) return false;
+  if (pNovo === 'salgado_lanche' && temPrato) return false;
+  if (pNovo === 'oleaginosa' && temPrato) return false;
+  if (ehPrato(pNovo) && (temDoce || perfis.includes('fruta') || perfis.includes('salgado_lanche') || perfis.includes('oleaginosa'))) return false;
+  if (pNovo === 'fruta' && (temPrato || temSalg)) return false;
+  // Evita 2 lácteos ou 2 frutas ou 2 proteínas principais na mesma sugestão de 3 itens
+  if (['lacteo_doce', 'cereal_lanche', 'oleaginosa', 'proteina_prato'].includes(pNovo) && perfis.includes(pNovo)) return false;
+  if (pNovo === 'fruta' && perfis.filter((p) => p === 'fruta').length >= 1) return false;
+  return true;
+}
+
+/** Título natural para uma combinação local de alimentos. */
+export function tituloCombo(itens = [], refId = '') {
+  if (!itens.length) return 'Sugestão equilibrada';
+  const nomes = itens.map((it) => {
+    const raw = String(it.food?.nome || it.nome || '').split(',')[0].trim();
+    return raw.length > 26 ? raw.slice(0, 26).trim() : raw;
+  });
+  const perfis = itens.map((it) => perfilCulinario(it.food));
+  if (perfis.includes('lacteo_doce') && perfis.includes('cereal_lanche')) return `Bowl de ${nomes.join(' + ')}`;
+  if (perfis.includes('proteina_prato') && perfis.includes('carbo_prato')) return `Prato com ${nomes.slice(0, 3).join(', ')}`;
+  if (perfis.includes('ovo') && perfis.includes('salgado_lanche')) return `${nomes.join(' com ')}`;
+  if (['almoco', 'jantar'].includes(refId)) return `Prato equilibrado: ${nomes.join(', ')}`;
+  return nomes.join(' + ');
+}
+
+/** Melhor gramagem de um candidato somado a `base`, entre 0,5× e 2× a porção típica (respeitando teto culinário se `coerente`). */
+function melhorGramas(c, base, alvo, coerente = false) {
+  let min = Math.max(5, Math.round((c.gTipico * 0.5) / 5) * 5);
+  let max = Math.max(min, Math.round((c.gTipico * (coerente ? 1.5 : 2)) / 5) * 5);
+  if (coerente) {
+    const [cMin, cMax] = limiteCulinario(c.food);
+    min = Math.max(5, Math.min(cMax, Math.max(cMin * 0.6, min)));
+    max = Math.max(min, Math.min(cMax, max));
+    min = Math.max(5, Math.round(min / 5) * 5);
+    max = Math.max(min, Math.round(max / 5) * 5);
+  }
   let melhor = null;
   for (let g = min; g <= max; g += 5) {
     const e = erroCombinacao(somarN(base, nutr(c.food, g)), alvo);
@@ -73,18 +156,19 @@ function melhorGramas(c, base, alvo) {
  * Gulosa: cada candidato serve de "semente"; os próximos itens entram enquanto reduzem o erro.
  * restante = { kcal, prot, carb, gord } (negativos viram 0). Devolve [{ itens:[{food,g,n}], tot, erro }].
  */
-export function sugerirCombinacoes(restante, candidatos, { n = 3, maxItens = 3 } = {}) {
+export function sugerirCombinacoes(restante, candidatos, { n = 3, maxItens = 3, coerente = false } = {}) {
   const alvo = Object.fromEntries(MACROS.map((k) => [k, Math.max(0, restante[k] || 0)]));
   if (alvo.kcal < 50 || !candidatos.length) return [];
   const combos = [];
   for (const semente of candidatos) {
-    const m0 = melhorGramas(semente, ZERO, alvo);
+    const m0 = melhorGramas(semente, ZERO, alvo, coerente);
     let itens = [{ c: semente, g: m0.g }], tot = nutr(semente.food, m0.g), erro = m0.e;
     while (itens.length < maxItens) {
       let melhor = null;
       for (const c of candidatos) {
         if (itens.some((i) => i.c === c)) continue;
-        const m = melhorGramas(c, tot, alvo);
+        if (coerente && !combinaCulinariamente(itens, c.food)) continue;
+        const m = melhorGramas(c, tot, alvo, coerente);
         if (m.e < erro - 1e-9 && (!melhor || m.e < melhor.m.e)) melhor = { c, m };
       }
       if (!melhor) break;
@@ -231,6 +315,10 @@ export function saudeAlimento(food) {
   if (/\b(frito|frita|fritos|fritas|milanesa)\b/.test(nome)) s -= 0.15;
   if (EMBUTIDO.test(nome)) s -= 0.25;
   if (/\bintegral\b/.test(nome)) s += 0.05;
+  const clUltra = classificarUltraprocessado(food, food);
+  if (clUltra?.nivel === 'ruim') s = Math.min(s, 0.3);
+  else if (clUltra?.nivel === 'moderado') s -= 0.12;
+  else if (clUltra?.nivel === 'bom') s = Math.max(s, 0.65);
   s = Math.max(0, Math.min(1, s));
   return { nota: guloseima ? Math.min(s, 0.25) : s, guloseima };
 }
@@ -257,13 +345,38 @@ const saudeCombo = (c) => {
  * erro + 0,6 × (1 − nota de saúde média pelas kcal); depois, no máximo UM "agrado" (combinação com guloseima)
  * se o usuário costuma comer alguma (vem em `candidatos` com `habitual`). Cada combinação ganha { tipo, saude }.
  */
-export function sugerirSaudaveis(alvo, candidatos, { n = 3, agrado = true } = {}) {
+export function sugerirSaudaveis(alvo, candidatos, { n = 3, agrado = true, coerente = true, refId = '' } = {}) {
   const bons = candidatos.filter((c) => !saudeAlimento(c.food).guloseima && saudeAlimento(c.food).nota >= 0.45);
-  const ranq = (l) => l.map((c) => ({ ...c, saude: saudeCombo(c) })).sort((a, b) => (a.erro + 0.6 * (1 - a.saude)) - (b.erro + 0.6 * (1 - b.saude)));
-  const saudaveis = ranq(sugerirCombinacoes(alvo, bons, { n: n + 3 })).slice(0, n).map((c) => ({ ...c, tipo: 'saudavel' }));
+  const candById = new Map(candidatos.map((c) => [c.food.id, c]));
+  const bonusCtx = (cb) => {
+    let b = 0;
+    let nHab = 0, nDesp = 0;
+    for (const it of cb.itens) {
+      const c = candById.get(it.food.id);
+      if (c?.habitual) { b += 0.08; nHab += 1; }
+      if (c?.naDespensa) { b += 0.06; nDesp += 1; }
+    }
+    return { bonus: Math.min(0.28, b), nHab, nDesp };
+  };
+  const ranq = (l) => l.map((c) => {
+    const s = saudeCombo(c);
+    const ctx = bonusCtx(c);
+    return {
+      ...c,
+      saude: s,
+      titulo: tituloCombo(c.itens, refId),
+      usaHabitos: ctx.nHab > 0,
+      usaDespensa: ctx.nDesp > 0,
+      _score: c.erro + 0.6 * (1 - s) - ctx.bonus,
+    };
+  }).sort((a, b) => a._score - b._score).map(({ _score, ...r }) => r);
+
+  let baseCombos = sugerirCombinacoes(alvo, bons, { n: n + 4, coerente });
+  if (!baseCombos.length && coerente) baseCombos = sugerirCombinacoes(alvo, bons, { n: n + 3, coerente: false });
+  const saudaveis = ranq(baseCombos).slice(0, n).map((c) => ({ ...c, tipo: 'saudavel' }));
   const doces = candidatos.filter((c) => c.habitual && saudeAlimento(c.food).guloseima);
   if (!agrado || !doces.length || alvo.kcal < 150) return saudaveis;
-  const comDoce = sugerirCombinacoes(alvo, [...doces, ...bons], { n: 8 }).filter((c) => c.itens.some((i) => saudeAlimento(i.food).guloseima));
+  const comDoce = sugerirCombinacoes(alvo, [...doces, ...bons], { n: 8, coerente }).filter((c) => c.itens.some((i) => saudeAlimento(i.food).guloseima));
   const ag = ranq(comDoce)[0];
   return ag ? [...saudaveis.slice(0, Math.max(1, n - 1)), { ...ag, tipo: 'agrado' }] : saudaveis;
 }

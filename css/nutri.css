@@ -214,3 +214,11 @@
 @media (max-width: 400px) {
   .nt-lote-meta { grid-template-columns: 68px 64px minmax(0, 1fr); }
 }
+
+/* Responsivo para tablet/paisagem e computador (v64) */
+@media (min-width: 720px) {
+  .nt-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+}
+@media (min-width: 960px) {
+  .ex-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+}

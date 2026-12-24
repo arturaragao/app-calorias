@@ -3,7 +3,7 @@
 // gerador offline de refeições com o que há em casa e memória de porções corrigidas na foto.
 
 import { MICROS, refMicro, somarMicros } from './micros.js';
-import { qualidadeDia, alimentosRicos, novaDoItem } from './nutricao.js';
+import { qualidadeDia, alimentosRicos, novaDoItem, classificarUltraprocessado } from './nutricao.js';
 import { normalizar, diaSemana, somarDias } from './utils.js';
 
 export const CATEGORIAS_DESPENSA = [
@@ -190,9 +190,9 @@ export function gerarTrocasLocais(analise, itens = [], foodById = new Map()) {
     const f = it.foodId ? foodById.get(it.foodId) : null;
     const nome = String(it.nome || '').split(',')[0].trim();
     const nm = limparNome(nome);
-    const nova = Number(it.nova?.grupo ?? it.por100?.nova?.grupo ?? f?.nova?.grupo) || null;
-    if (nova === 4) {
-      add(nome, 'Versão minimamente processada (NOVA 1) ou preparo caseiro', 'Ultraprocessado (NOVA 4) — reduzir pelo Guia Alimentar');
+    const clUltra = classificarUltraprocessado(it, f);
+    if (clUltra && clUltra.nivel !== 'bom') {
+      add(nome, 'Versão minimamente processada (NOVA 1) ou preparo caseiro', `${clUltra.rotulo}: ${clUltra.resumo}`);
       continue;
     }
     if (/(presunto|mortadela|salsicha|linguica|salame|bacon|peito de peru)/.test(nm)) {
@@ -428,9 +428,10 @@ export function analisarSaudePeriodo(
   const foodById = new Map((Array.isArray(foods) ? foods : []).map((f) => [f.id, f]));
   let somaNota = 0, nNotas = 0, somaKcal = 0, somaFibra = 0, somaSodio = 0, somaProt = 0;
   let somaGordSat = 0, somaGordTrans = 0, kcalComSat = 0, kcalComTrans = 0;
-  let kcalComNova = 0, kcalNova4 = 0;
+  let kcalComNova = 0, kcalNova4 = 0, kcalNova4Ruins = 0, kcalNova4Bons = 0;
   const novaContagem = { 1: 0, 2: 0, 3: 0, 4: 0 };
   const ultraSet = new Set();
+  const ultraBonsSet = new Set();
   let refsPrincipais = 0, refsNaMetaProt = 0, somaProtRefs = 0;
   const freqMap = new Map();
   const todosItens = [];
@@ -476,7 +477,15 @@ export function analisarSaudePeriodo(
         kcalComNova += kItem;
         if (novaG === 4) {
           kcalNova4 += kItem;
-          ultraSet.add(String(it.nome || '').split(',')[0].trim());
+          const cl = classificarUltraprocessado(it, f);
+          const nomeSimples = String(it.nome || '').split(',')[0].trim();
+          if (cl?.nivel === 'bom') {
+            kcalNova4Bons += kItem;
+            ultraBonsSet.add(nomeSimples);
+          } else {
+            kcalNova4Ruins += kItem;
+            ultraSet.add(nomeSimples);
+          }
         }
       }
       const k = it.foodId || limparNome(it.nome);
@@ -512,6 +521,8 @@ export function analisarSaudePeriodo(
   const gordTransMediaG = kcalComTrans > 0 ? Math.round((somaGordTrans / nDias) * 100) / 100 : null;
   const coberturaNova = somaKcal > 0 ? Math.round((kcalComNova / somaKcal) * 100) / 100 : 0;
   const novaPctKcal = kcalComNova > 0 ? Math.round((kcalNova4 / kcalComNova) * 1000) / 10 : null;
+  const novaRuinsPctKcal = kcalComNova > 0 ? Math.round((kcalNova4Ruins / kcalComNova) * 1000) / 10 : null;
+  const novaBonsPctKcal = kcalComNova > 0 ? Math.round((kcalNova4Bons / kcalComNova) * 1000) / 10 : null;
 
   const plantas = contarDiversidadePlantas(todosItens, foodById, nDias);
 
@@ -538,7 +549,11 @@ export function analisarSaudePeriodo(
   if (sodMedio > 2000) dicas.push(`Sódio médio em ${Math.round(sodMedio)} mg/dia — acima do limite de 2.000 mg/dia (OMS). Corte embutidos, queijos muito salgados e temperos prontos.`);
   if (pctKcalGordSat != null && pctKcalGordSat >= 10) dicas.push(`Gordura saturada em ${pctKcalGordSat.toLocaleString('pt-BR')}% das kcal com dado (meta < 10%). Troque cortes gordos/manteiga por azeite e peixes.`);
   if (gordTransMediaG != null && gordTransMediaG > 0.2) dicas.push(`Gordura trans detectada (~${gordTransMediaG.toLocaleString('pt-BR')} g/dia; alvo ≈ 0 g). Elimine o produto fonte.`);
-  if (novaPctKcal != null && novaPctKcal >= 20) dicas.push(`Ultraprocessados (NOVA 4) somaram ${novaPctKcal.toLocaleString('pt-BR')}% das kcal classificadas. Substitua por comida de verdade (NOVA 1).`);
+  if (novaRuinsPctKcal != null && novaRuinsPctKcal >= 15) {
+    dicas.push(`Ultraprocessados de baixa qualidade somaram ${novaRuinsPctKcal.toLocaleString('pt-BR')}% das kcal classificadas. Substitua por comida de verdade (NOVA 1).`);
+  } else if (novaPctKcal != null && novaPctKcal >= 20 && novaBonsPctKcal > 0) {
+    dicas.push(`NOVA 4 total em ${novaPctKcal.toLocaleString('pt-BR')}% das kcal, mas ${novaBonsPctKcal.toLocaleString('pt-BR')}% veio de itens de boa composição (proteicos/integrais sem ingredientes críticos).`);
+  }
   if (fibraMedia < 25 || fibraPor1000 < 14) dicas.push(`Fibra em ${Math.round(fibraMedia)} g/dia (${fibraPor1000.toLocaleString('pt-BR')} g/1.000 kcal). Alvo: 25–38 g/dia com aveia, feijão, legumes e frutas com casca.`);
   if (plantas.plantasSemanaEst < 20) dicas.push(`Diversidade de plantas em ~${plantas.plantasSemanaEst}/semana (meta ~30). Acrescente vegetais coloridos, ervas, sementes e leguminosas diferentes.`);
   if (razaoKNa != null && razaoKNa < 1.5) dicas.push(`Razão potássio/sódio em ${razaoKNa.toLocaleString('pt-BR')} (ideal ≥ 1,5). Some banana, abacate, batata ou feijão e baixe o sal.`);
@@ -565,8 +580,11 @@ export function analisarSaudePeriodo(
     coberturaGordSat,
     gordTransMediaG,
     novaPctKcal,
+    novaRuinsPctKcal,
+    novaBonsPctKcal,
     novaContagem,
     itensUltraprocessados: [...ultraSet].slice(0, 8),
+    itensUltraprocessadosBons: [...ultraBonsSet].slice(0, 8),
     coberturaNova,
     ...plantas,
     razaoKNa,

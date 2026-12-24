@@ -20,6 +20,7 @@ import { ligarBotaoCamera } from './camera.js';
 import { catalogo, registrarRecente, salvarReceita, salvarAlimento, avisoKcalMacros, nomesExistentes } from '../custom.js';
 import { correspondencias, carregarBase } from '../foods.js';
 import { MICROS } from '../micros.js';
+import { classificarUltraprocessado } from '../nutricao.js';
 import { aplicarEquivalenteNoAlimento, salvarEquivalenteKv } from '../micros.js';
 import { montarSeletorEquivalente } from './micros-ui.js';
 import { folhaAlimento } from './alimento-form.js';
@@ -382,11 +383,20 @@ const NOME_DESCARTE = {
 };
 const fmtMicroEst = (v, un) => fmtNum(v >= 100 ? Math.round(v) : v >= 10 ? Math.round(v * 10) / 10 : Math.round(v * 100) / 100) + ' ' + un;
 
-/** Selo colorido da classificação NOVA 1–4. */
-export function seloNovaHtml(nova, { compacto = false } = {}) {
+/** Selo colorido da classificação NOVA 1–4 (distinguindo NOVA 4 de boa composição vs. atenção vs. ruim). */
+export function seloNovaHtml(nova, { compacto = false, food = null } = {}) {
   const g = typeof nova === 'object' ? Number(nova?.grupo) : Number(nova);
   const m = NOVA_META[g];
   if (!m) return '';
+  if (g === 4) {
+    const cl = classificarUltraprocessado(food || { nova }, food);
+    const nivel = cl?.nivel || (typeof nova === 'object' ? nova?.qualidade : null) || 'ruim';
+    const cls = nivel === 'bom' ? 'nova-4-bom' : nivel === 'moderado' ? 'nova-4-mod' : 'nova-4';
+    const rotComp = nivel === 'bom' ? 'NOVA 4 · Boa comp.' : nivel === 'moderado' ? 'NOVA 4 · Atenção' : 'NOVA 4 · Ruim';
+    const rotFull = cl?.rotulo || (nivel === 'bom' ? 'NOVA 4 · Boa composição' : nivel === 'moderado' ? 'NOVA 4 · Atenção' : 'Ultraprocessado ruim');
+    const title = [rotFull, nova?.motivo || cl?.resumo || ''].filter(Boolean).join(': ');
+    return `<span class="selo-nova ${cls}${compacto ? ' comp' : ''}" title="${esc(title)}">${esc(compacto ? rotComp : rotFull)}</span>`;
+  }
   return `<span class="selo-nova ${m.cls}${compacto ? ' comp' : ''}" title="${esc(m.desc)}${nova?.motivo ? ': ' + esc(nova.motivo) : ''}">${m.rot}${compacto ? '' : ` · ${m.desc}`}</span>`;
 }
 
@@ -408,10 +418,11 @@ export function blocoRotuloHtml(food, { mostrarMicrosEst = true } = {}) {
   const avaliacao = String(food.avaliacao || '').trim();
   const est = mostrarMicrosEst && food.microsEstimados && typeof food.microsEstimados === 'object' ? food.microsEstimados : null;
   const estEntradas = est ? MICROS.filter(([k]) => est[k] != null && est[k] > 0) : [];
+  const clUltra = classificarUltraprocessado(food, food);
   if (!nova && !alertas.length && !ingredientes.length && !aditivos.length && !avaliacao && !estEntradas.length) return '';
   return `<div class="rot-info">
     ${nova || avaliacao ? `<div class="rot-aval">
-      ${nova ? `<div class="rot-nova-row">${seloNovaHtml(nova)}</div>${nova.motivo ? `<p class="mudo rot-nova-motivo">${esc(nova.motivo)}</p>` : ''}` : ''}
+      ${nova ? `<div class="rot-nova-row">${seloNovaHtml(nova, { food })}</div>${nova.motivo ? `<p class="mudo rot-nova-motivo">${esc(nova.motivo)}</p>` : ''}${clUltra ? `<p class="mudo rot-nova-motivo">${esc(clUltra.resumo)}</p>` : ''}` : ''}
       ${avaliacao ? `<p class="rot-critica">${esc(avaliacao)}</p>` : ''}
     </div>` : ''}
     ${alertas.length ? `<div class="rot-sec"><h3 class="rot-sec-tit">Alertas baseados em evidência</h3>
@@ -761,7 +772,10 @@ export async function folhaRotulo({ aoSalvar, arquivo = null, codigo = '', conti
       ${res.obs ? `<p class="mudo rot-rev-obs">${esc(res.obs)}</p>` : ''}
 
       <div class="rot-aval">
-        ${res.nova ? `<div class="rot-nova-row">${seloNovaHtml(res.nova)}</div>${res.nova.motivo ? `<p class="mudo rot-nova-motivo">${esc(res.nova.motivo)}</p>` : ''}`
+        ${res.nova ? (() => {
+          const clU = classificarUltraprocessado(res.food, res.food);
+          return `<div class="rot-nova-row">${seloNovaHtml(res.nova, { food: res.food })}</div>${res.nova.motivo ? `<p class="mudo rot-nova-motivo">${esc(res.nova.motivo)}</p>` : ''}${clU ? `<p class="mudo rot-nova-motivo">${esc(clU.resumo)}</p>` : ''}`;
+        })()
           : '<p class="mudo" style="margin:0">Classificação NOVA indisponível (envie foto dos ingredientes para classificar).</p>'}
         ${res.avaliacao ? `<p class="rot-critica">${esc(res.avaliacao)}</p>` : ''}
       </div>
