@@ -2,13 +2,14 @@
 // Despensa & Geladeira | Chef IA (fechar o dia) | Nutricionista (saúde e micros) | Compras Inteligentes.
 
 import { db } from '../db.js';
-import { estado, lerDia, gravarDia, pesoAtual } from '../state.js';
+import { estado, lerDia, gravarDia, pesoAtual, salvarMetas } from '../state.js';
 import { ic } from '../icones.js';
 import { topo, esc, $, aviso, abrirFolha, fecharFolha, confirmar, vibrar } from '../ui.js';
 import { chaveData, somarDias, fmtKcal, fmtMacro, fmtNum, fmtData, idadeEm, normalizar, uid } from '../utils.js';
 import { carregarBase, buscar } from '../foods.js';
+import { registrarRecente } from '../custom.js';
 import { totalDia, ehTreino, ehPlantao, diaTeveTreino, criarItem, criarItemRapido, adicionarItem, distribuicaoRefeicoes, proximaRefeicao, alvoRefeicao } from '../diary.js';
-import { metaDoDia } from '../goals.js';
+import { metaDoDia, registrarHistorico } from '../goals.js';
 import { comprimirDataUrl, dataUrlParaBlob } from '../photos.js';
 import { ligarBotaoCamera } from './camera.js';
 import { motorIA, escanearDespensaFoto, escanearListaOuCupomFoto, sugerirChefIA, analiseNutricionistaIA, analisarComprasIA, lerRascunhosMidia, salvarRascunhoMidia, removerRascunhoMidia } from '../ia.js';
@@ -41,9 +42,29 @@ let iaComprasCache = null;
 let chefRefSel = null;
 let chefPlantaoOverride = null;
 let examesCache = [];
+let examesCarregados = false;
 let buscaDesp = '';
+let perguntaNutriPendente = null;
 
 const idadePerfil = (p) => (p?.nascimento ? idadeEm(p.nascimento) : p?.idade || 30);
+
+function lerCacheIA(chave) {
+  try {
+    const raw = sessionStorage.getItem(chave);
+    if (!raw) return null;
+    const obj = JSON.parse(raw);
+    return obj && obj.data === chaveData() ? obj.val : null;
+  } catch { return null; }
+}
+function gravarCacheIA(chave, val) {
+  try {
+    if (val == null) sessionStorage.removeItem(chave);
+    else sessionStorage.setItem(chave, JSON.stringify({ data: chaveData(), val }));
+  } catch {}
+}
+const chaveChefCache = () => `dieta-ia-chef:${chefRefSel || 'auto'}:${String(chefPlantaoOverride)}`;
+const chaveNutriCache = () => `dieta-ia-nutri:${periodoSaude}`;
+const CHAVE_COMPRAS_CACHE = 'dieta-ia-compras';
 
 async function carregarDespensa() {
   const [rows, ex] = await Promise.all([
@@ -51,11 +72,12 @@ async function carregarDespensa() {
     db.get('kv', 'exames').catch(() => []),
   ]);
   examesCache = Array.isArray(ex) ? ex : [];
+  examesCarregados = true;
   itensDespensa = rows.map(([, v]) => v).filter(Boolean)
     .sort((a, b) => a.categoria.localeCompare(b.categoria, 'pt-BR') || a.nome.localeCompare(b.nome, 'pt-BR'));
 }
 
-async function calcularSaude(dias = periodoSaude) {
+async function calcularSaude(dias = periodoSaude, { lerExames = false } = {}) {
   const hoje = chaveData();
   const ini = somarDias(hoje, -(dias - 1));
   const [dRows, wRows, peso, ws, ex] = await Promise.all([
@@ -63,9 +85,12 @@ async function calcularSaude(dias = periodoSaude) {
     db.getAll('water'),
     pesoAtual(),
     db.getAll('workouts').catch(() => []),
-    db.get('kv', 'exames').catch(() => []),
+    lerExames || !examesCarregados ? db.get('kv', 'exames').catch(() => []) : Promise.resolve(examesCache),
   ]);
-  examesCache = Array.isArray(ex) ? ex : [];
+  if (lerExames || !examesCarregados) {
+    examesCache = Array.isArray(ex) ? ex : [];
+    examesCarregados = true;
+  }
   const diarios = dRows.map(([, d]) => d).filter((d) => d?.data >= ini && d?.data <= hoje);
   const metaFn = (dt) => metaDoDia(estado.metas, dt, peso, { treino: diaTeveTreino(diarios.find((x) => x.data === dt), dt, ws) });
   const treinoHoje = diaTeveTreino(diarios.find((x) => x.data === hoje), hoje, ws);
@@ -88,11 +113,16 @@ export async function render(tela) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
   const abaQ = q.get('aba');
   const rascMidiaQ = q.get('rascMidia');
+  const pergQ = q.get('q');
   if (abaQ && ordem.includes(abaQ)) abaAtual = abaQ;
   else if (!abaAtual || !ordem.includes(abaAtual)) {
     abaAtual = primeiraDaOrdem(BLOCOS.nutriAbas.map(([id]) => id), estado.config?.layout?.nutriAbas?.ordem, estado.config?.layout?.nutriAbas?.ocultos) || 'chef';
   }
-  if (rascMidiaQ) history.replaceState(null, '', '#nutri?aba=' + encodeURIComponent(abaAtual));
+  if (pergQ) perguntaNutriPendente = pergQ;
+  if (rascMidiaQ || pergQ) history.replaceState(null, '', '#nutri?aba=' + encodeURIComponent(abaAtual));
+  if (!iaChefCache) iaChefCache = lerCacheIA(chaveChefCache());
+  if (!iaNutriCache) iaNutriCache = lerCacheIA(chaveNutriCache());
+  if (!iaComprasCache) iaComprasCache = lerCacheIA(CHAVE_COMPRAS_CACHE);
   await carregarDespensa();
   if (seqNav && tela.dataset.navSeq !== seqNav) return;
   if (abaAtual === 'despensa') {
@@ -161,7 +191,116 @@ async function desenhar() {
       b.onclick = () => { abaAtual = b.dataset.aba; desenhar(); };
     });
     ligarArrastarAbasNutri();
-    await renderEspecialista(telaEl.querySelector('#nt-ia-box'), { papel: 'nutricionista' });
+    const pIni = perguntaNutriPendente;
+    perguntaNutriPendente = null;
+    await renderEspecialista(telaEl.querySelector('#nt-ia-box'), {
+      papel: 'nutricionista',
+      perguntaInicial: pIni,
+      aoLancarRefeicao: async (refSug) => {
+        if (!refSug?.itens?.length) return;
+        if (!baseAlim.length) {
+          const b = await carregarBase().catch(() => ({ foods: [], indice: [] }));
+          baseAlim = Array.isArray(b?.foods) ? b.foods : [];
+          indiceAlim = b?.indice || [];
+        }
+        const hoje = chaveData();
+        const refs = estado.config.refeicoes || [];
+        const refMatch = refSug.refeicaoId && refs.find((r) => r.id === refSug.refeicaoId);
+        const refId = refMatch ? refMatch.id : refeicaoPeloHorario();
+        const nomeRef = refs.find((r) => r.id === refId)?.nome || 'Refeição';
+        const antes = await lerDia(hoje);
+        let d = antes;
+        for (const it of refSug.itens) {
+          const kNome = normalizar(it.nome);
+          const gItem = Math.max(1, Math.round(it.g || 100));
+          const foodExato = kNome.length >= 3
+            ? baseAlim.find((f) => normalizar(f.nome) === kNome || normalizar(f.nome.split(',')[0]) === kNome)
+            : null;
+          const kcalEstFood = foodExato && foodExato.kcal != null ? (foodExato.kcal * gItem) / 100 : null;
+          const kcalCompativel = kcalEstFood != null && (it.kcal <= 0 || Math.abs(kcalEstFood - it.kcal) <= Math.max(45, it.kcal * 0.3));
+          const item = (foodExato && kcalCompativel)
+            ? criarItem(foodExato, gItem)
+            : { ...criarItemRapido({ nome: `${it.nome} (≈${fmtNum(gItem)} g)`, kcal: it.kcal, prot: it.prot, carb: it.carb, gord: it.gord, fibra: it.fibra ?? null, sodio_mg: null }), fonte: 'Nutri IA' };
+          if (foodExato && kcalCompativel) registrarRecente(foodExato.id);
+          d = adicionarItem(d, refId, nomeRef, item);
+        }
+        await gravarDia(d);
+        vibrar(15);
+        aviso(`"${refSug.titulo}" lançado em ${nomeRef}.`, {
+          acao: async () => { await gravarDia(antes); aviso('Lançamento desfeito.'); },
+        });
+      },
+      aoAdicionarCompras: async (itens) => {
+        if (!itens?.length) return;
+        const { paraGravar, novos, atualizados } = salvarItensMesclados(
+          itens.map((x) => ({ nome: x.nome, quantidade: 1, unidade: 'un', categoria: inferirCategoriaDespensa(x.nome) })),
+          'compras',
+        );
+        await Promise.all(paraGravar.map((it) => db.put('pantry', it.id, it)));
+        await carregarDespensa();
+        const partes = [];
+        if (novos) partes.push(`${novos} ${novos === 1 ? 'novo' : 'novos'}`);
+        if (atualizados) partes.push(`${atualizados} ${atualizados === 1 ? 'atualizado' : 'atualizados'}`);
+        aviso(`Lista de compras atualizada (${partes.join(', ') || paraGravar.length + ' itens'}).`);
+      },
+      aoAjustarMetas: async (ms) => {
+        if (!ms?.kcal) return;
+        if (!estado.metas?.base) return aviso('Configure suas metas iniciais primeiro em Configurações › Metas.');
+        const piso = estado.perfil?.sexo === 'F' ? 1200 : 1500;
+        const kcalAlvo = Math.max(piso, Math.round(ms.kcal));
+        const pesoRef = (await pesoAtual().catch(() => 0)) || Number(estado.perfil?.peso) || 0;
+        const m = structuredClone(estado.metas);
+        const media = (x) => (
+          x.modo === 'semana' && Array.isArray(x.semana) && x.semana.length
+            ? x.semana.reduce((s, c) => s + (Number(c.kcal) || 0), 0) / x.semana.length
+            : x.modo === 'treino' && x.treinoCiclo?.mediaSemanal > 0
+              ? x.treinoCiclo.mediaSemanal
+              : Number(x.base?.kcal) || kcalAlvo
+        );
+        const delta = Math.round(kcalAlvo - media(m));
+        const detalhes = [
+          `~${fmtKcal(kcalAlvo)} kcal/dia (${delta >= 0 ? '+' : ''}${fmtKcal(delta)} kcal)`,
+          ms.prot != null ? `P ${fmtNum(ms.prot)} g` : '',
+          ms.carb != null ? `C ${fmtNum(ms.carb)} g` : '',
+          ms.gord != null ? `G ${fmtNum(ms.gord)} g` : '',
+        ].filter(Boolean).join(' · ');
+        if (!(await confirmar(`Aplicar nova meta a partir de hoje: ${detalhes}? Dias anteriores mantêm a meta da época.`, { titulo: 'Aplicar meta da Nutri IA', ok: 'Aplicar' }))) return;
+        const antes = estado.metas;
+        const aplicarMacros = (conj, novoKcal) => {
+          conj.kcal = novoKcal;
+          if (ms.prot == null && ms.gord == null) return;
+          if (conj.macroModo === 'g') {
+            conj.g = {
+              ...(conj.g || {}),
+              ...(ms.prot != null ? { prot: Math.round(ms.prot) } : {}),
+              ...(ms.gord != null ? { gord: Math.round(ms.gord) } : {}),
+            };
+          } else if (conj.macroModo === 'gkg' && pesoRef > 0) {
+            conj.gkg = {
+              ...(conj.gkg || {}),
+              ...(ms.prot != null ? { prot: Math.round((ms.prot / pesoRef) * 100) / 100 } : {}),
+              ...(ms.gord != null ? { gord: Math.round((ms.gord / pesoRef) * 100) / 100 } : {}),
+            };
+          } else {
+            const pPct = ms.prot != null ? Math.min(45, Math.max(12, Math.round(((ms.prot * 4) / novoKcal) * 100))) : (conj.pct?.prot ?? 28);
+            const gPct = ms.gord != null ? Math.min(45, Math.max(15, Math.round(((ms.gord * 9) / novoKcal) * 100))) : (conj.pct?.gord ?? 27);
+            const cPct = Math.max(5, 100 - pPct - gPct);
+            conj.pct = { prot: pPct, carb: cPct, gord: Math.max(5, 100 - pPct - cPct) };
+          }
+        };
+        aplicarMacros(m.base, Math.max(piso, Math.round((Number(m.base.kcal) || kcalAlvo) + delta)));
+        if (Array.isArray(m.semana)) {
+          m.semana.forEach((c) => aplicarMacros(c, Math.max(piso, Math.round((Number(c.kcal) || kcalAlvo) + delta))));
+        }
+        if (m.treinoCiclo && Number(m.treinoCiclo.mediaSemanal) > 0) {
+          m.treinoCiclo.mediaSemanal = Math.max(piso, Math.round(m.treinoCiclo.mediaSemanal + delta));
+        }
+        await salvarMetas(registrarHistorico(m, chaveData()));
+        aviso(`Meta atualizada para ${fmtKcal(kcalAlvo)} kcal.`, {
+          acao: async () => { await salvarMetas(antes); aviso('Meta anterior restaurada.'); },
+        });
+      },
+    });
     return;
   }
 
@@ -332,7 +471,13 @@ function renderSaude() {
   const novaOk = a.novaPctKcal == null ? null : a.novaPctKcal < 15;
   const fibOk = a.fibraMedia >= 25;
   const plOk = a.plantasSemanaEst >= 30;
-  const trocas = [...(iaNutriCache?.trocas || []), ...(a.trocasLocais || [])].slice(0, 6);
+  const vistosTroca = new Set();
+  const trocas = [...(iaNutriCache?.trocas || []), ...(a.trocasLocais || [])].filter((tr) => {
+    const k = `${normalizar(tr.tirar)}>${normalizar(tr.colocar)}`;
+    if (vistosTroca.has(k)) return false;
+    vistosTroca.add(k);
+    return true;
+  }).slice(0, 6);
   return `
     <div class="seg" role="group" aria-label="Período da análise" style="margin-bottom:0">
       <button type="button" data-per="7" aria-pressed="${periodoSaude === 7}">Últimos 7 dias</button>
@@ -344,8 +489,9 @@ function renderSaude() {
         <b class="num">${a.qualidadeMedia != null ? `${a.qualidadeMedia}/100` : '—'}</b>
         <span>qualidade média (${a.nDias} ${a.nDias === 1 ? 'dia' : 'dias'})</span>
       </div>
-      <div class="nt-acoes-linha" style="grid-template-columns:1fr">
-        <button type="button" class="tr-btn-largo forte" data-nutri-ia>${ic('sparkles', 'p')} Revisão crítica com Saúde IA</button>
+      <div class="nt-acoes-linha">
+        <button type="button" class="tr-btn-largo forte" data-nutri-ia>${ic('sparkles', 'p')} Revisão Saúde IA</button>
+        <button type="button" class="tr-btn-largo" data-abrir-nutri-ia="saude">${ic('message-circle-question', 'p')} Discutir com Nutri IA</button>
       </div>
     </div>
 
@@ -484,9 +630,12 @@ function renderCompras() {
     ${compIA.manter.length ? `<div class="tr-sec-h"><h2>Manter</h2><span class="mudo">${compIA.manter.length}</span></div>
       <div class="tr-grupo">${compIA.manter.map((x) => `<div class="tr-cel sem-ic"><div class="tr-cel-txt"><b>${esc(x.nome)}</b><small>${esc(x.motivo)}</small></div><span class="nt-status tem">Manter</span></div>`).join('')}</div>` : ''}
     ${compIA.trocar.length ? `<div class="tr-sec-h"><h2>Trocar</h2><span class="mudo">${compIA.trocar.length}</span></div>
-      <div class="tr-grupo">${compIA.trocar.map((x) => `<div class="nt-troca">
+      <div class="tr-grupo">${compIA.trocar.map((x, idx) => `<div class="nt-troca">
         <div class="nt-troca-linha"><span class="nt-troca-tirar">${esc(x.item)}</span><span class="nt-troca-colocar">${esc(x.por)}</span></div>
-        <small class="mudo">${esc(x.motivo)}</small>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px">
+          <small class="mudo">${esc(x.motivo)}</small>
+          <button type="button" class="tr-cel-acao" style="flex:none" data-aplicar-troca="${idx}">Aplicar troca</button>
+        </div>
       </div>`).join('')}</div>` : ''}
     ${compIA.evitar.length ? `<div class="tr-sec-h"><h2>Evitar</h2><span class="mudo">${compIA.evitar.length}</span></div>
       <div class="tr-grupo">${compIA.evitar.map((x) => `<div class="tr-cel sem-ic"><div class="tr-cel-txt"><b>${esc(x.nome)}</b><small>${esc(x.motivo)}</small></div><span class="nt-status acabou">Evitar</span></div>`).join('')}</div>` : ''}
@@ -527,7 +676,7 @@ function ligarEventos() {
     if (lista) lista.innerHTML = renderListaDespensa();
   };
   const chefSel = $('#nt-chef-ref', telaEl);
-  if (chefSel) chefSel.onchange = (e) => { chefRefSel = e.target.value; iaChefCache = null; desenhar(); };
+  if (chefSel) chefSel.onchange = (e) => { chefRefSel = e.target.value; iaChefCache = lerCacheIA(chaveChefCache()); desenhar(); };
   telaEl.onkeydown = (e) => {
     if (e.key === 'Enter' || e.key === ' ') {
       const ed = e.target.closest('[data-editar-item]');
@@ -539,13 +688,14 @@ function ligarEventos() {
     const ab = e.target.closest('[data-aba]');
     if (ab) { abaAtual = ab.dataset.aba; return desenhar(); }
     const per = e.target.closest('[data-per]');
-    if (per) { periodoSaude = Number(per.dataset.per); iaNutriCache = null; await calcularSaude(periodoSaude); return desenhar(); }
+    if (per) { periodoSaude = Number(per.dataset.per); iaNutriCache = lerCacheIA(chaveNutriCache()); await calcularSaude(periodoSaude); return desenhar(); }
     const st = e.target.closest('[data-status]');
     if (st) {
       const it = itensDespensa.find((x) => x.id === st.dataset.status);
       if (!it) return;
-      it.status = proximoStatus(it.status);
-      await db.put('pantry', it.id, it);
+      const atual = { ...it, status: proximoStatus(it.status) };
+      await db.put('pantry', atual.id, atual);
+      await carregarDespensa();
       vibrar(8);
       return desenhar();
     }
@@ -559,7 +709,44 @@ function ligarEventos() {
       const diaHoje = await lerDia(chaveData());
       const atual = chefPlantaoOverride === null ? ehPlantao(diaHoje) : chefPlantaoOverride;
       chefPlantaoOverride = !atual;
-      iaChefCache = null;
+      iaChefCache = lerCacheIA(chaveChefCache());
+      return desenhar();
+    }
+    const abIa = e.target.closest('[data-abrir-nutri-ia]');
+    if (abIa) {
+      const lac = (analiseAtual?.lacunas || []).slice(0, 3).map((l) => l.nome).join(', ');
+      perguntaNutriPendente = `Analise minha saúde nutricional dos últimos ${periodoSaude} dias${lac ? ` (lacunas principais: ${lac})` : ''} e me diga os ajustes práticos mais impactantes.`;
+      abaAtual = 'ia';
+      return desenhar();
+    }
+    const trApl = e.target.closest('[data-aplicar-troca]');
+    if (trApl && iaComprasCache?.trocar) {
+      const tr = iaComprasCache.trocar[Number(trApl.dataset.aplicarTroca)];
+      const porNome = String(tr?.por || '').trim();
+      if (!porNome) return;
+      const ant = tr?.item ? itensDespensa.find((x) => normalizar(x.nome) === normalizar(tr.item)) : null;
+      const novoExist = itensDespensa.find((x) => normalizar(x.nome) === normalizar(porNome));
+      const antCopia = ant ? { ...ant } : null;
+      const novoAntes = novoExist ? { ...novoExist } : null;
+      let criadoId = null;
+      if (ant && ant.id !== novoExist?.id) await db.del('pantry', ant.id);
+      if (novoExist) {
+        await db.put('pantry', novoExist.id, { ...novoExist, status: 'acabando' });
+      } else {
+        const novo = { id: `p-${uid()}`, nome: porNome, foodId: null, categoria: inferirCategoriaDespensa(porNome), status: 'acabando', validade: '' };
+        criadoId = novo.id;
+        await db.put('pantry', novo.id, novo);
+      }
+      await carregarDespensa();
+      aviso(`Troca aplicada: ${porNome} entrou na lista de compras.`, {
+        acao: async () => {
+          if (antCopia) await db.put('pantry', antCopia.id, antCopia);
+          if (novoAntes) await db.put('pantry', novoAntes.id, novoAntes);
+          else if (criadoId) await db.del('pantry', criadoId);
+          await carregarDespensa();
+          desenhar();
+        },
+      });
       return desenhar();
     }
     if (e.target.closest('[data-chef-ia]')) return executarChefIA();
@@ -573,8 +760,7 @@ function ligarEventos() {
       if (!nome) return;
       const existente = itensDespensa.find((x) => normalizar(x.nome) === normalizar(nome));
       if (existente) {
-        existente.status = 'acabando';
-        await db.put('pantry', existente.id, existente);
+        await db.put('pantry', existente.id, { ...existente, status: 'acabando' });
         aviso(`${existente.nome} marcado como Acabando.`);
       } else {
         const novo = { id: `p-${uid()}`, nome, foodId: null, categoria: inferirCategoriaDespensa(nome), status: 'acabando', validade: '' };
@@ -588,8 +774,8 @@ function ligarEventos() {
     if (cp) {
       const it = itensDespensa.find((x) => x.id === cp.dataset.comprei);
       if (!it) return;
-      it.status = 'tem';
-      await db.put('pantry', it.id, it);
+      await db.put('pantry', it.id, { ...it, status: 'tem' });
+      await carregarDespensa();
       aviso(`${it.nome} marcado como Tenho na despensa.`);
       return desenhar();
     }
@@ -600,8 +786,7 @@ function ligarEventos() {
       const nomeCurto = f.nome.split(',')[0].trim();
       const existente = itensDespensa.find((x) => x.foodId === f.id || normalizar(x.nome) === normalizar(nomeCurto));
       if (existente) {
-        existente.status = 'acabando';
-        await db.put('pantry', existente.id, existente);
+        await db.put('pantry', existente.id, { ...existente, status: 'acabando' });
         aviso(`${existente.nome} já estava na despensa — marcado como Acabando.`);
       } else {
         const novo = { id: `p-${uid()}`, nome: nomeCurto, foodId: f.id, categoria: inferirCategoriaDespensa(f.nome, f.grupo), status: 'acabando', validade: '' };
@@ -628,8 +813,11 @@ function ligarEventos() {
     }
     if (e.target.closest('[data-copiar-lista]')) {
       const { faltando, sugeridosSaude } = sugerirComprasInteligentes(itensDespensa, analiseAtual?.lacunas || [], baseAlim);
+      const nomesJa = new Set([...faltando.map((i) => normalizar(i.nome)), ...sugeridosSaude.map((s) => normalizar(s.nome.split(',')[0]))]);
+      const extrasIA = (iaComprasCache?.comprar || []).filter((x) => x?.nome && !nomesJa.has(normalizar(x.nome)));
       const linhas = ['*Lista de compras — Dieta*'];
       if (faltando.length) linhas.push('', '*Repor*', ...faltando.map((i) => `[ ] ${i.nome} (${STATUS_ROTULO[i.status]})`));
+      if (extrasIA.length) linhas.push('', '*Sugeridos pela IA*', ...extrasIA.map((x) => `[ ] ${x.nome}${x.motivo ? ` — ${x.motivo}` : ''}`));
       if (sugeridosSaude.length) linhas.push('', '*Recomendados para saúde*', ...sugeridosSaude.map((s) => `[ ] ${s.nome.split(',').slice(0, 2).join(',')} — ${s.motivo}`));
       try { await navigator.clipboard.writeText(linhas.join('\n')); aviso('Lista copiada para colar no WhatsApp.'); }
       catch { aviso('Não foi possível copiar automaticamente.'); }
@@ -1068,6 +1256,7 @@ async function executarChefIA() {
       refeicao: (ref?.nome || 'próxima refeição') + (modoPlantao ? ' (dia de plantão: priorize opções portáteis, rápidas e ricas em proteína)' : ''),
       exames: exAtencao.length ? exAtencao : null,
     });
+    gravarCacheIA(chaveChefCache(), iaChefCache);
     desenhar();
   } catch (err) {
     aviso(err.message || 'Erro ao gerar sugestões.');
@@ -1096,6 +1285,7 @@ async function executarComprasIA() {
       lacunas: analiseAtual?.lacunas || [],
       exames: exAtencao.length ? exAtencao : null,
     });
+    gravarCacheIA(CHAVE_COMPRAS_CACHE, iaComprasCache);
     desenhar();
   } catch (err) {
     aviso(err.message || 'Erro ao analisar despensa.');
@@ -1135,6 +1325,7 @@ async function executarNutriIA() {
       lacunas: a.lacunas.map((l) => `${l.nome}: ${l.pct}% da referência`),
       alimentosMaisComidos: a.topAlimentos.map((x) => `${x.nome} (${x.vezes}x)`),
     });
+    gravarCacheIA(chaveNutriCache(), iaNutriCache);
     desenhar();
   } catch (err) {
     aviso(err.message || 'Erro na revisão nutricional.');

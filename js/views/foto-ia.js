@@ -69,6 +69,10 @@ async function mostrarCota(p, comImagem) {
   p.querySelector('h2')?.insertAdjacentHTML('afterend', `<p class="mudo ia-cota">${esc(t)}</p>`);
 }
 
+function avisarSemIA() {
+  aviso('Entre na sua conta Google no topo do app (ou confira Configurações › IA) para usar a IA.', { ms: 4500 });
+}
+
 /** Foto do prato. `aoLancar` redesenha a tela de origem depois de lançar (ou desfazer). */
 export async function folhaFotoIA({ data = estado.dataAtual, refId = estado.refeicaoAlvo, aoLancar, aoDescartar, arquivo = null, rascunhoId = null } = {}) {
   const rascSalvo = rascunhoId
@@ -76,7 +80,7 @@ export async function folhaFotoIA({ data = estado.dataAtual, refId = estado.refe
     : null;
   if (rascSalvo?.meta?.data) data = rascSalvo.meta.data;
   if (rascSalvo?.meta?.refId) refId = rascSalvo.meta.refId;
-  if (!(await motorIA({ comImagem: true }))) return folhaChave(() => folhaFotoIA({ data, refId, aoLancar, aoDescartar, arquivo, rascunhoId }));
+  if (!(await motorIA({ comImagem: true }))) return avisarSemIA();
   const rascId = rascSalvo?.id || rascunhoId || uid();
   const urlsAtivas = new Set();
   const criarUrl = (blob) => { const u = URL.createObjectURL(blob); urlsAtivas.add(u); return u; };
@@ -205,7 +209,7 @@ export async function folhaFotoIA({ data = estado.dataAtual, refId = estado.refe
 
 /** Descrever o que comeu em texto livre (pode usar o microfone do teclado). */
 export async function folhaTextoIA({ data = estado.dataAtual, refId = estado.refeicaoAlvo, aoLancar, texto = '' } = {}) {
-  if (!(await motorIA())) return folhaChave(() => folhaTextoIA({ data, refId, aoLancar, texto }));
+  if (!(await motorIA())) return avisarSemIA();
   const p = abrirFolha('Descrever o que comeu (IA)', `<form id="ft" novalidate>
     <label class="campo"><span>O que você comeu?</span><textarea name="txt" rows="3" maxlength="400"
       placeholder="ex.: 2 ovos mexidos, 1 pão francês com manteiga e café com leite">${esc(texto)}</textarea></label>
@@ -249,7 +253,7 @@ export async function folhaCardapioIA({ data = estado.dataAtual, refId = estado.
   if (rascSalvo?.meta?.data) data = rascSalvo.meta.data;
   if (rascSalvo?.meta?.refId) refId = rascSalvo.meta.refId;
   let tipo = rascSalvo?.meta?.tipoCardapio || tipoIni;
-  if (!(await motorIA({ comImagem: true }))) return folhaChave(() => folhaCardapioIA({ data, refId, aoLancar, aoDescartar, arquivo, tipoIni: tipo, rascunhoId }));
+  if (!(await motorIA({ comImagem: true }))) return avisarSemIA();
   const rascId = rascSalvo?.id || rascunhoId || uid();
   const urlsAtivas = new Set();
   const criarUrl = (blob) => { const u = URL.createObjectURL(blob); urlsAtivas.add(u); return u; };

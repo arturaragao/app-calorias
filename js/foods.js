@@ -16,12 +16,19 @@ export function semParenteses(s) {
   return out;
 }
 
-/** Cria índice normalizado (uma vez, em memória). */
+function indexarItem(f) {
+  const norm = normalizar(f.fonte === 'TBCA' ? semParenteses(f.nome) : f.nome);
+  const marcaNorm = normalizar(f.marca || '');
+  const normBusca = marcaNorm ? `${norm} ${marcaNorm}` : norm;
+  const palavras = norm ? norm.split(' ') : [];
+  const palavrasMarca = marcaNorm ? marcaNorm.split(' ') : [];
+  const palavrasBusca = marcaNorm ? [...palavras, ...palavrasMarca] : palavras;
+  return { f, norm, marcaNorm, normBusca, palavras, palavrasMarca, palavrasBusca };
+}
+
+/** Cria índice normalizado (uma vez, em memória), incluindo a marca quando houver. */
 export function criarIndice(foods) {
-  return foods.map((f) => {
-    const norm = normalizar(f.fonte === 'TBCA' ? semParenteses(f.nome) : f.nome);
-    return { f, norm, palavras: norm.split(' ') };
-  });
+  return foods.map(indexarItem);
 }
 
 // ---------- Plural, sinônimos e erro de digitação ----------
@@ -73,16 +80,20 @@ function bateTermo(t, p, tolerar) {
 
 // TBCA (nomes longos, muitas preparações) fica uma faixa abaixo da TACO quando as duas batem de forma parecida.
 const PESO_TBCA = 1;
+export const ESCALA_BONUS = 1.65;
 
 /**
- * Ranqueia: começa com (0) > contém (1) > todas as palavras como início de palavra, também no singular (2)
+ * Ranqueia: começa com nome (0) > começa com marca (0,25) > contém no nome (1) > contém na marca (1,15)
+ * > todas as palavras (nome + marca) como início de palavra, também no singular (2)
  * > todas as palavras contidas (3) > com erro de digitação de 1–2 letras por palavra (4).
- * `prioridade`: Set de ids que sobem 0,5 dentro da faixa. `bonus`: Map id → 0–0,9 (frequência, recência e
- * horário, ver inteligencia.pesosBusca). `escolha`: id que o usuário já escolheu para esta busca (vai ao topo).
+ * `criados`: Set de ids criados pelo usuário/receitas (bônus forte -1,25).
+ * `prioridade`: Set de ids recentes (bônus -0,5, ou -0,35 se já em `criados`).
+ * `bonus`: Map id → 0–0,9 (frequência, recência e horário, escalado ×1,65 para superar PESO_TBCA quando muito usado).
+ * `escolha`: id que o usuário já escolheu para esta busca (vai ao topo).
  * `sinonimos`: nomes regionais (porcoes.json). Empate: nome mais curto, depois alfabético.
  * `comNota: true` devolve [{ f, s }] (s = faixa ajustada) em vez de só os alimentos.
  */
-export function buscar(indice, consulta, { limite = 60, prioridade = null, bonus = null, escolha = null, sinonimos = null, comNota = false } = {}) {
+export function buscar(indice, consulta, { limite = 60, prioridade = null, criados = null, bonus = null, escolha = null, sinonimos = null, comNota = false } = {}) {
   const q0 = normalizar(consulta);
   if (!q0) return [];
   const q = sinonimos ? expandirSinonimos(q0, sinonimos) : q0;
@@ -92,26 +103,36 @@ export function buscar(indice, consulta, { limite = 60, prioridade = null, bonus
   for (const pass of [false, true]) {                          // 2ª passada (com tolerância) só se a 1ª não achou nada
     if (pass && exatos) break;
     for (const e of indice) {
+      const nb = e.normBusca ?? e.norm;
+      const pb = e.palavrasBusca ?? e.palavras;
+      const mn = e.marcaNorm || '';
+      const pm = e.palavrasMarca || [];
       let s;
       if (!pass) {
         if (e.norm.startsWith(q)) s = 0;
+        else if (mn && mn.startsWith(q)) s = 0.25;
         else if (e.norm.includes(q)) s = 1;
-        else if (termos.every((t) => e.palavras.some((p) => bateTermo(t, p, false)))) s = 2;
-        else if (termos.every((t) => e.norm.includes(t))) s = 3;
+        else if (mn && mn.includes(q)) s = 1.15;
+        else if (termos.every((t) => pb.some((p) => bateTermo(t, p, false)))) s = 2;
+        else if (termos.every((t) => nb.includes(t))) s = 3;
         else continue;
         exatos++;
       // na TBCA (10× maior) a tolerância só vale com a 1ª letra certa, para a busca seguir rápida
-      } else if (termos.every((t) => e.palavras.some((p) => bateTermo(t, p, e.f.fonte !== 'TBCA' || p[0] === t[0])))) s = 4;
+      } else if (termos.every((t) => pb.some((p) => bateTermo(t, p, e.f.fonte !== 'TBCA' || p[0] === t[0])))) s = 4;
       else continue;
-      // nome que começa pela 1ª palavra buscada vem antes ("ovo" → "Ovo, …" antes de "Macarrão, … com ovos")
-      if (s >= 1 && bateTermo(termos[0], e.palavras[0], pass)) s -= 1.1;
+      // nome ou marca que começa pela 1ª palavra buscada vem antes ("ovo" → "Ovo, …" antes de "Macarrão, … com ovos")
+      if (s >= 1 && (bateTermo(termos[0], e.palavras[0] || '', pass) || (pm.length && bateTermo(termos[0], pm[0], pass)))) s -= 1.1;
       // palavra inteira vale mais que só o começo ("maca" → Maçã antes de Macarrão)
-      if (termos.every((t) => e.palavras.some((p) => p === t || p === raiz(t)))) s -= 0.6;
-      // o hábito do usuário (bônus/escolha) ainda sobe um item da TBCA
+      if (termos.every((t) => pb.some((p) => p === t || p === raiz(t)))) s -= 0.6;
+      // o hábito do usuário (bônus/criados/escolha) ainda sobe um item da TBCA
       if (e.f.fonte === 'TBCA' && !e.f.tbca) s += PESO_TBCA;     // f.tbca = substituiu nome igual da TACO
-      if (prioridade?.has(e.f.id)) s -= 0.5;
-      if (bonus?.has(e.f.id)) s -= bonus.get(e.f.id);
-      if (escolha && e.f.id === escolha) s = -2;
+      const ehCriado = criados
+        ? criados.has(e.f.id)
+        : (e.f.origem === 'manual' || e.f.origem === 'rotulo' || e.f.origem === 'off' || e.f.origem === 'receita');
+      if (ehCriado) s -= 1.25;
+      if (prioridade?.has(e.f.id)) s -= ehCriado ? 0.35 : 0.5;
+      if (bonus?.has(e.f.id)) s -= bonus.get(e.f.id) * ESCALA_BONUS;
+      if (escolha && e.f.id === escolha) s = -4;
       res.push([s, e]);
     }
   }
@@ -252,9 +273,7 @@ export async function criarIndiceAsync(foods, lote = 500) {
   for (let i = 0; i < foods.length; i += lote) {
     const fim = Math.min(foods.length, i + lote);
     for (let j = i; j < fim; j++) {
-      const f = foods[j];
-      const norm = normalizar(f.fonte === 'TBCA' ? semParenteses(f.nome) : f.nome);
-      out[j] = { f, norm, palavras: norm.split(' ') };
+      out[j] = indexarItem(foods[j]);
     }
     if (fim < foods.length) await new Promise((r) => setTimeout(r, 0));
   }

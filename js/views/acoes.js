@@ -15,7 +15,9 @@ export const ACOES = [
   ['plano', 'Planejar semana', 'calendar-days', '#plano'],
   ['despensa', 'Despensa', 'shopping-cart', '#nutri?aba=despensa'],
   ['chef', 'Chef IA', 'chef-hat', '#nutri?aba=chef'],
-  ['saude', 'Nutricionista', 'leaf', '#nutri?aba=nutri'],
+  ['nutri-ia', 'Nutri IA', 'sparkles', '#nutri?aba=ia'],
+  ['personal-ia', 'Personal IA', 'dumbbell', '#treino?aba=personal'],
+  ['saude', 'Saúde', 'leaf', '#nutri?aba=nutri'],
   ['compras', 'Compras', 'list-checks', '#nutri?aba=compras'],
   ['restaurante', 'Restaurante', 'utensils-crossed', '#adicionar?restaurante=1'],
 ];

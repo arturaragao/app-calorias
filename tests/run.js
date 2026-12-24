@@ -1731,7 +1731,7 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
       throw new Error('graficoExercicioSVG sem pontos/tooltip interativos');
     }
     const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-    if (!sw.includes("const VERSAO = 'v62'")) throw new Error('sw.js não está em v62');
+    if (!sw.includes("const VERSAO = 'v63'")) throw new Error('sw.js não está em v63');
     if (/caches\.open\([^)]*midia/.test(sw) || sw.includes("resp.type === 'opaque'")) {
       throw new Error('sw.js ainda faz cache opaco pesado!');
     }
@@ -3714,6 +3714,102 @@ t('Ponte: com agy pausado o app pede ao Claude; sem pausa mantém a escolha', ()
     if (!resumoCat.some((x) => x.startsWith('puxada-triangulo-polia'))) throw new Error('catálogo do Personal cortou exercícios após índice 90');
     if (!resumoCat.some((x) => x === 'barra-fixa-peso(S,C)')) throw new Error('faltou marcação (S,C) em barra-fixa-peso');
     if (resumoCat.some((x) => x.startsWith('leg-press-45'))) throw new Error('catálogo do Personal incluiu máquina incompatível com casa');
+  });
+}
+
+// ---------- v63: busca por marca/uso/criados, consistência global e utilidades IA ----------
+{
+  const FD63 = await import('../js/foods.js');
+  const CM63 = await import('../js/coach-memoria.js');
+  const BK63 = await import('../js/backup.js');
+  const PJ63 = await import('../js/projetos.js');
+  const EX63 = await import('../js/exercicios.js');
+
+  t('v63: busca por marca e prioridade para criados/mais usados sem trazer irrelevantes', () => {
+    const lista = [
+      { id: 'taco-1', nome: 'Whey protein isolado genérico', fonte: 'TACO', kcal: 380, prot: 80, carb: 5, gord: 2 },
+      { id: 'tbca-1', nome: 'Whey concentrado baunilha', fonte: 'TBCA', kcal: 400, prot: 75, carb: 10, gord: 5 },
+      { id: 'meu-1', nome: 'Whey Concentrado Chocolate', marca: 'Growth', origem: 'rotulo', kcal: 405, prot: 76, carb: 11, gord: 6 },
+      { id: 'meu-2', nome: 'Iogurte Natural Desnatado', marca: 'Piracanjuba', origem: 'manual', kcal: 51, prot: 5, carb: 6, gord: 0.5 },
+      { id: 'taco-2', nome: 'Banana prata crua', fonte: 'TACO', kcal: 98, prot: 1.3, carb: 26, gord: 0.1 },
+    ];
+    const idx = FD63.criarIndice(lista);
+
+    // 1. Busca pela marca pura encontra o produto certo e não traz itens irrelevantes
+    const porMarca = FD63.buscar(idx, 'growth', { criados: new Set(['meu-1', 'meu-2']) });
+    eq(porMarca.length, 1);
+    eq(porMarca[0].id, 'meu-1');
+
+    // 2. Busca por nome + marca funciona combinando os dois campos
+    const nomeMarca = FD63.buscar(idx, 'iogurte piracanjuba', { criados: new Set(['meu-1', 'meu-2']) });
+    eq(nomeMarca.length, 1);
+    eq(nomeMarca[0].id, 'meu-2');
+
+    // 3. Alimento criado pelo usuário aparece antes dos genéricos quando relevante
+    const resWhey = FD63.buscar(idx, 'whey', { criados: new Set(['meu-1', 'meu-2']) });
+    eq(resWhey[0].id, 'meu-1');
+    if (resWhey.some((x) => x.id === 'meu-2' || x.id === 'taco-2')) {
+      throw new Error('alimento criado/frequente irrelevante vazou na busca por whey');
+    }
+
+    // 4. Alimento mais usado (bonus de frequência) supera genérico TACO mesmo sendo TBCA
+    const bonus = new Map([['tbca-1', 0.85]]);
+    const resUso = FD63.buscar(idx, 'whey', { bonus, criados: new Set() });
+    eq(resUso[0].id, 'tbca-1');
+  });
+
+  t('v63: dossiê integrado inclui saldo de hoje, detalhes das rotinas, avaliação corporal e saúde 7d', () => {
+    const agora = Date.parse('2026-12-24T12:00:00Z');
+    const d = CM63.montarDossieIntegrado({
+      perfil: { sexo: 'M', altura: 180, peso: 80 },
+      metas: { modo: 'unico', base: { kcal: 2500, prot: 170, carb: 280, gord: 75 }, semana: [] },
+      config: { refeicoes: [{ id: 'cafe', nome: 'Café' }, { id: 'almoco', nome: 'Almoço' }, { id: 'jantar', nome: 'Jantar' }] },
+      diarioHoje: {
+        data: '2026-12-24',
+        refeicoes: {
+          cafe: [{ nome: 'Ovos', n: { kcal: 300, prot: 24, carb: 2, gord: 20 } }],
+          almoco: [],
+        },
+      },
+      rotinas: [{ id: 'rot-a', nome: 'Treino A', exercicios: [{ id: 'supino-reto-barra', series: 4, faixaReps: [6, 10] }] }],
+      avaliacoes: [{ id: 'ev1', data: '2026-12-15', resumo: 'Boa simetria', prioridadesMusculares: ['delt_lat'] }],
+      despensa: [{ nome: 'Aveia', status: 'acabando' }, { nome: 'Frango', status: 'tem' }],
+      saudeResumo: { qualidadeMedia: 82, novaPctKcal: 9, plantasSemanaEst: 24, lacunasTop: ['Potássio (62%)'] },
+      catalogo: EX63.EXERCICIOS,
+      agoraMs: agora,
+    });
+    eq(d.dieta14d.hoje.consumido.kcal, 300);
+    eq(d.dieta14d.hoje.restanteKcal, 2200);
+    if (!d.dieta14d.hoje.refeicoesVazias.some((x) => x.includes('Almoço'))) throw new Error('faltou Almoço em refeicoesVazias');
+    eq(d.dieta14d.saude7d.qualidadeMedia, 82);
+    eq(d.treino28d.rotinasDetalhes[0].id, 'rot-a');
+    eq(d.treino28d.ultimaAvaliacaoCorporal.data, '2026-12-15');
+    if (!d.dieta14d.despensaFaltando.includes('Aveia')) throw new Error('faltou Aveia em despensaFaltando');
+  });
+
+  t('v63: mesclarBackup preserva favoritos, recentes e porcoesAprendidas; projeto respeita piso por sexo', () => {
+    const mk = (ts, cfg) => ({
+      app: 'calorias', schemaVersion: 4, exportadoEm: ts,
+      stores: { kv: [['config', cfg]] },
+    });
+    const mescl = BK63.mesclarBackup(
+      mk('2026-12-23T10:00:00Z', { favoritos: ['f1'], recentes: ['r1'], escolhas: { ovo: 'f1' }, porcoesAprendidas: { f1: 120 } }),
+      mk('2026-12-24T10:00:00Z', { favoritos: ['f2'], recentes: ['r2'], escolhas: { pao: 'f2' }, porcoesAprendidas: { f2: 50 } }),
+    );
+    const cfg = new Map(mescl.stores.kv).get('config');
+    if (!cfg.favoritos.includes('f1') || !cfg.favoritos.includes('f2')) {
+      throw new Error('mesclarBackup perdeu favoritos');
+    }
+    if (!cfg.recentes.includes('r1') || !cfg.recentes.includes('r2')) {
+      throw new Error('mesclarBackup perdeu recentes');
+    }
+    eq(cfg.porcoesAprendidas.f1, 120);
+    eq(cfg.porcoesAprendidas.f2, 50);
+
+    const resM = PJ63.resumoIntegradoProjeto('cutting', 70, 1800, [], 'M');
+    eq(resM.kcalAlvo, 1500);
+    const resF = PJ63.resumoIntegradoProjeto('cutting', 55, 1450, [], 'F');
+    eq(resF.kcalAlvo, 1200);
   });
 }
 

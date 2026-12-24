@@ -313,10 +313,16 @@ export async function render(tela) {
   if (sessaoAtiva && sessoesCache.some((w) => w.id === sessaoAtiva.id)) {
     gravarAtivo(null);
   }
-  if (sessaoAtiva) {
+  const qs = new URLSearchParams(location.hash.split('?')[1] || '');
+  const abaQ = qs.get('aba');
+  const pergQ = qs.get('q');
+  const querConcluir = qs.get('concluir') === '1';
+  if (abaQ && ABAS_TREINO_ROTULO[abaQ]) subAbaHome = abaQ;
+  if (pergQ) perguntaPersonalPendente = pergQ;
+  if (!querConcluir && (abaQ || pergQ)) history.replaceState(null, '', '#treino');
+  if (sessaoAtiva && (querConcluir || !abaQ)) {
     desenharSessao();
-    const qs = new URLSearchParams(location.hash.split('?')[1] || '');
-    if (qs.get('concluir') === '1') {
+    if (querConcluir) {
       const fimSug = Number(qs.get('fim')) || null;
       history.replaceState(null, '', '#treino');
       finalizarSessao({ fimSugeridoMs: fimSug });
@@ -373,6 +379,7 @@ function desenharHome() {
     renderEspecialista($('#tr-personal-box', telaEl), {
       papel: 'personal',
       catalogo: cat,
+      rotinas: () => rotinasCache,
       perguntaInicial: pIni,
       aoIniciarTreino: async (ts) => {
         const optsEq = equipOptsUsuario();
@@ -398,6 +405,62 @@ function desenharHome() {
         }).filter(Boolean);
         if (!exs.length) return aviso('Nenhum exercício válido encontrado na sugestão.');
         await iniciarSessao({ nome: ts.nome || 'Treino Personal IA', exercicios: exs });
+      },
+      aoAtualizarRotina: async (ts) => {
+        const alvo = rotinasCache.find((r) => r.id === ts.rotinaAlvoId);
+        if (!alvo) return aviso('Rotina alvo não encontrada.');
+        const exs = (ts.exercicios || []).map((it) => {
+          const def = buscarExercicio(it.id, cat);
+          if (!def) return null;
+          const rMin = Math.max(1, Math.min(30, Math.round(Number(it.repsMin) || def.faixaReps?.[0] || 8)));
+          const rMax = Math.max(rMin, Math.min(40, Math.round(Number(it.repsMax) || def.faixaReps?.[1] || 12)));
+          return {
+            id: def.id,
+            series: Math.max(1, Math.min(8, Math.round(Number(it.series) || 3))),
+            faixaReps: [rMin, rMax],
+          };
+        }).filter(Boolean);
+        if (!exs.length) return aviso('Nenhum exercício válido para atualizar.');
+        if (!(await confirmar(`Substituir os exercícios da rotina "${limparTextoCorrompido(alvo.nome)}" pelos ${exs.length} exercícios sugeridos pelo Personal IA?`, { titulo: 'Atualizar rotina', ok: 'Atualizar' }))) return;
+        const antes = structuredClone(alvo);
+        const atualizada = {
+          ...alvo,
+          descricao: ts.objetivoBloco || alvo.descricao || '',
+          exercicios: exs,
+        };
+        await db.put('routines', atualizada.id, atualizada);
+        await carregarDados(true);
+        aviso(`Rotina "${limparTextoCorrompido(atualizada.nome)}" atualizada.`, {
+          acao: async () => { await db.put('routines', antes.id, antes); await carregarDados(true); aviso('Rotina anterior restaurada.'); },
+        });
+      },
+      aoAplicarAjusteTreino: async (aj) => {
+        if (!aj || (!aj.iniciarDeload && !aj.metasVolume?.length)) return;
+        const partes = [];
+        if (aj.iniciarDeload) partes.push('iniciar semana de deload (7 dias)');
+        if (aj.metasVolume?.length) partes.push(`ajustar metas semanais de ${aj.metasVolume.map((m) => `${m.grupo} (${m.seriesSemana})`).join(', ')}`);
+        if (!(await confirmar(`Aplicar recomendação do Personal IA: ${partes.join(' e ')}?`, { titulo: 'Ajustar planejamento', ok: 'Aplicar' }))) return;
+        const cfgAntes = structuredClone(cfgTreino());
+        const novoCfg = { ...cfgTreino() };
+        if (aj.metasVolume?.length) {
+          const metas = { ...metasVolumeAtual() };
+          aj.metasVolume.forEach((m) => { metas[m.grupo] = Math.max(4, Math.min(24, Math.round(m.seriesSemana))); });
+          novoCfg.metasVolume = metas;
+        }
+        if (aj.iniciarDeload) {
+          const mesoAtual = novoCfg.mesociclo;
+          if (mesoAtual?.semanasAcumulo) {
+            const ac = Math.max(3, Math.min(8, Number(mesoAtual.semanasAcumulo) || 4));
+            novoCfg.mesociclo = { ...mesoAtual, inicio: somarDias(chaveData(), -(ac * 7)) };
+          } else {
+            novoCfg.mesociclo = criarMesociclo({ nome: 'Deload (Personal IA)', semanasAcumulo: 3, inicio: somarDias(chaveData(), -21) });
+          }
+        }
+        estado.config.treino = novoCfg;
+        await salvarConfig();
+        aviso('Planejamento de treino atualizado.', {
+          acao: async () => { estado.config.treino = cfgAntes; await salvarConfig(); aviso('Planejamento anterior restaurado.'); },
+        });
       },
       aoSalvarRotina: async (ts) => {
         const exs = (ts.exercicios || []).map((it) => {
@@ -681,7 +744,10 @@ function htmlAbaCorpo() {
       <button type="button" class="hv-pill${modoMultiMapa ? ' dest' : ''}" data-toggle-multi aria-pressed="${modoMultiMapa}">
         ${ic('layers', 'p')} ${modoMultiMapa ? 'Seleção múltipla ligada' : 'Selecionar vários músculos'}
       </button>
-      <button type="button" class="tr-link" data-editar-metas-vol>${ic('sliders-horizontal', 'p')} Ajustar volume</button>
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+        <button type="button" class="tr-link" data-auditar-corpo-ia>${ic('sparkles', 'p')} Auditar equilíbrio</button>
+        <button type="button" class="tr-link" data-editar-metas-vol>${ic('sliders-horizontal', 'p')} Ajustar volume</button>
+      </div>
     </div>
     ${temAtivoComSeries ? '<span class="tp-badge ok" style="align-self:flex-start">Ao vivo · inclui séries do treino em andamento</span>' : ''}
 
@@ -846,6 +912,11 @@ function ligarEventosHome() {
     if (e.target.closest('[data-toggle-multi]')) {
       modoMultiMapa = !modoMultiMapa;
       if (!modoMultiMapa) selecionadosMapa.clear();
+      return desenharHome();
+    }
+    if (e.target.closest('[data-auditar-corpo-ia]')) {
+      perguntaPersonalPendente = 'Audite meu equilíbrio muscular e volume semanal dos últimos 7 dias, considerando minha fadiga atual e prioridades. Diga se devo ajustar metas de volume por grupo ou fazer deload.';
+      subAbaHome = 'personal';
       return desenharHome();
     }
     if (e.target.closest('[data-editar-metas-vol]')) return folhaMetasVolume();
@@ -2108,7 +2179,16 @@ function folhaResumoSessao(sessao, res) {
         <span class="tr-cel-fim" style="color:var(--alerta);font-weight:700">${ic('trophy', 'p')} PR</span>
       </div>`).join('')}</div>` : ''}
     ${res.topSubs.length ? `<div class="tr-radar-lista" style="margin-bottom:14px">${res.topSubs.map((t) => `<span class="tr-pilula azul">${esc(SUBMUSCULO_POR_ID[t.id]?.curto || t.id)} · ${fmtKg(t.series)} sér.</span>`).join('')}</div>` : ''}
+    <button type="button" class="tr-btn-largo" style="margin-bottom:8px" data-analisar-sessao-ia>${ic('sparkles', 'p')} Analisar treino com Personal IA</button>
     <button type="button" class="tr-btn-largo forte" data-fechar>Concluir</button>`);
+  $('[data-analisar-sessao-ia]', p).onclick = () => {
+    const nomeS = limparTextoCorrompido(sessao?.nome || 'Treino');
+    const prsTxt = res.prs.length ? ` Com ${res.prs.length} PR(s): ${res.prs.slice(0, 3).map((x) => x.nome).join(', ')}.` : '';
+    perguntaPersonalPendente = `Acabei de concluir o treino "${nomeS}" (${res.seriesEfetivas} séries, ${fmtNum(res.volumeKg)} kg em ${res.duracaoMin} min).${prsTxt} Avalie a qualidade do estímulo, a fadiga gerada e o que priorizar na próxima sessão.`;
+    fecharFolha();
+    subAbaHome = 'personal';
+    desenharHome();
+  };
   $('[data-fechar]', p).onclick = () => fecharFolha();
 }
 
@@ -2444,6 +2524,7 @@ function folhaEditarRotina(rotinaId) {
         }).join('') : '<div class="tr-vazio">Adicione os exercícios do treino.</div>'}
       </div>
       <button type="button" class="tr-btn-largo" style="margin-bottom:8px" data-add>${ic('plus', 'p')} Adicionar exercício</button>
+      ${existente && r.exercicios.length ? `<button type="button" class="tr-btn-largo" style="margin-bottom:8px" data-revisar-rotina-ia>${ic('sparkles', 'p')} Revisar com Personal IA</button>` : ''}
       <button type="button" class="tr-btn-largo forte" data-salvar>Salvar treino</button>
       ${existente ? '<button type="button" class="tr-btn-largo perigo" style="margin-top:8px" data-apagar>Excluir treino</button>' : ''}`);
     ligarFallbackAvatares(p);
@@ -2466,6 +2547,14 @@ function folhaEditarRotina(rotinaId) {
     $('[data-add]', p).onclick = () => {
       r.nome = $('#rt-nome', p).value;
       folhaSeletorExercicio({ modo: 'rotina', aoEscolher: (def) => { r.exercicios.push({ id: def.id, series: 3, faixaReps: def.faixaReps }); abrir(); } });
+    };
+    const revIa = $('[data-revisar-rotina-ia]', p);
+    if (revIa) revIa.onclick = () => {
+      const nomeAtual = $('#rt-nome', p).value.trim() || limparTextoCorrompido(r.nome) || 'esta rotina';
+      perguntaPersonalPendente = `Revise minha rotina "${nomeAtual}" (id: ${r.id}) pela ciência da hipertrofia, volume semanal, equilíbrio muscular e meus equipamentos. Se sugerir melhorias, preencha rotina_alvo_id com "${r.id}" para eu atualizar em 1 toque.`;
+      fecharFolha();
+      subAbaHome = 'personal';
+      desenharHome();
     };
     $('[data-salvar]', p).onclick = async () => {
       r.nome = $('#rt-nome', p).value.trim() || 'Meu treino';

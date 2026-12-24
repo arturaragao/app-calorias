@@ -97,9 +97,10 @@ export function resumirPrioridadesPorGrupo(prioridades = [], submusculoPorId = {
   return nomes;
 }
 
-export function resumoIntegradoProjeto(faseId, peso = 0, tdee = 0, prioridades = []) {
+export function resumoIntegradoProjeto(faseId, peso = 0, tdee = 0, prioridades = [], sexo = 'M') {
   const f = FASES_PROJETO[faseId] || FASES_PROJETO.recomposicao;
-  const kcalAlvo = tdee > 0 ? Math.max(1200, Math.round((tdee + f.kcalDelta) / 10) * 10) : null;
+  const piso = sexo === 'F' ? 1200 : 1500;
+  const kcalAlvo = tdee > 0 ? Math.max(piso, Math.round((tdee + f.kcalDelta) / 10) * 10) : null;
   const protG = peso > 0 ? Math.round(peso * f.protPorKg) : null;
   return {
     fase: f,

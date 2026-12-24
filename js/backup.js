@@ -141,10 +141,25 @@ export function mesclarBackup(localObj, remotoObj) {
         const cur = recMap.get(r.id);
         if (!cur || tsR >= (Number(cur.ts) || 0)) recMap.set(r.id, r);
       }
+      const mesclarListaIds = (a = [], b = [], max = 60) => {
+        const out = [];
+        const vistos = new Set();
+        for (const id of [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])]) {
+          if (!id || vistos.has(id)) continue;
+          vistos.add(id);
+          out.push(id);
+          if (out.length >= max) break;
+        }
+        return out;
+      };
       const cfgJunto = {
         ...cfgOutro,
         ...cfgBase,
         ultimaQtd: { ...(cfgOutro.ultimaQtd || {}), ...(cfgBase.ultimaQtd || {}) },
+        escolhas: { ...(cfgOutro.escolhas || {}), ...(cfgBase.escolhas || {}) },
+        porcoesAprendidas: { ...(cfgOutro.porcoesAprendidas || {}), ...(cfgBase.porcoesAprendidas || {}) },
+        favoritos: mesclarListaIds(cfgBase.favoritos, cfgOutro.favoritos, 60),
+        recentes: mesclarListaIds(cfgBase.recentes, cfgOutro.recentes, 40),
         treino: {
           ...(cfgOutro.treino || {}),
           ...(cfgBase.treino || {}),

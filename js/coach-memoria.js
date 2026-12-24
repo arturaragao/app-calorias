@@ -3,7 +3,8 @@
 
 import { SUBMUSCULO_POR_ID, compativelComEquipamentos } from './exercicios.js';
 import { calcular1RM, volumeSessao, calcularFadigaAoVivo, analisarConsistenciaExercicios, perfilCientificoExercicio, ordenarSessoes, contarSeriesPorGrupo } from './treino.js';
-import { totalDia, distribuicaoRefeicoes, REFEICOES_PADRAO } from './diary.js';
+import { totalDia, distribuicaoRefeicoes, REFEICOES_PADRAO, diaTeveTreino } from './diary.js';
+import { metaDoDia } from './goals.js';
 import { metaAguaEFSA, ultimosValoresExames, alertasExames } from './nutri-plus.js';
 
 const r0 = (v) => (v == null || !Number.isFinite(v) ? null : Math.round(v));
@@ -39,6 +40,8 @@ export function adicionarMensagemHistorico(lista = [], msg = {}, limite = 20) {
     texto: String(msg.texto || '').trim().slice(0, 4000),
     aprendizados: Array.isArray(msg.aprendizados) ? msg.aprendizados.map((x) => String(x || '').trim().slice(0, 280)).filter(Boolean).slice(0, 5) : [],
     treinoSugerido: msg.treinoSugerido && typeof msg.treinoSugerido === 'object' ? msg.treinoSugerido : null,
+    ajusteTreino: msg.ajusteTreino && typeof msg.ajusteTreino === 'object' ? msg.ajusteTreino : null,
+    planoSugerido: msg.planoSugerido && typeof msg.planoSugerido === 'object' ? msg.planoSugerido : null,
     em: Number(msg.em) || Date.now(),
   };
   if (!item.texto) return base;
@@ -89,6 +92,7 @@ export function montarDossieIntegrado({
   metas = null,
   config = {},
   dias = [],
+  diarioHoje = null,
   aguas = [],
   pesos = [],
   despensa = [],
@@ -99,6 +103,8 @@ export function montarDossieIntegrado({
   catalogo = [],
   memoriaLonga = [],
   exames = [],
+  avaliacoes = [],
+  saudeResumo = null,
   agoraMs = Date.now(),
 } = {}) {
   const ha28 = agoraMs - 28 * 86400000;
@@ -191,11 +197,53 @@ export function montarDossieIntegrado({
   const potassioMedia = media('potassio_mg');
   const kcalMedia = media('kcal');
 
-  const emCasa = (despensa || [])
-    .map((x) => (Array.isArray(x) ? x[1] : x))
-    .filter((i) => i && i.status === 'tem')
-    .slice(0, 20)
+  const despLista = (despensa || []).map((x) => (Array.isArray(x) ? x[1] : x)).filter(Boolean);
+  const emCasa = despLista.filter((i) => i.status === 'tem').slice(0, 25).map((i) => i.nome);
+  const despensaFaltando = despLista
+    .filter((i) => i.status === 'acabando' || i.status === 'acabou')
+    .slice(0, 15)
     .map((i) => i.nome);
+
+  const rotinasDetalhes = (rotinas || []).slice(0, 6).map((r) => ({
+    id: r.id,
+    nome: r.nome,
+    exercicios: (r.exercicios || []).slice(0, 10).map((e) => `${e.id}:${e.series || 3}x${e.faixaReps?.[0] || 8}-${e.faixaReps?.[1] || 12}`),
+  }));
+
+  const avalOrdenadas = (avaliacoes || [])
+    .map((x) => (Array.isArray(x) ? x[1] : x))
+    .filter((a) => a && (a.resumo || a.prioridadesMusculares?.length))
+    .sort((a, b) => (String(b.data || '') > String(a.data || '') ? 1 : -1));
+  const ultAval = avalOrdenadas[0] || null;
+  const ultimaAvaliacaoCorporal = ultAval ? {
+    data: ultAval.data || null,
+    resumo: String(ultAval.resumo || '').slice(0, 220),
+    prioridades: (ultAval.prioridadesMusculares || []).slice(0, 4).map((id) => SUBMUSCULO_POR_ID[id]?.curto || id),
+  } : null;
+
+  const hojeResumo = (() => {
+    if (!diarioHoje?.refeicoes) return null;
+    const t = totalDia(diarioHoje);
+    const metaHoje = metas && diarioHoje.data
+      ? metaDoDia(metas, diarioHoje.data, pesoKg, { treino: diaTeveTreino(diarioHoje, diarioHoje.data, sesOrdenadas) })
+      : null;
+    const metaK = Number(metaHoje?.kcal || metas?.base?.kcal) || 0;
+    const preenchidas = [];
+    const vazias = [];
+    for (const r of (Array.isArray(config?.refeicoes) && config.refeicoes.length ? config.refeicoes : REFEICOES_PADRAO)) {
+      const itensR = (diarioHoje.refeicoes[r.id] || []).filter((i) => !i.planejado);
+      if (itensR.length) preenchidas.push(`${r.id} (${r.nome}: ${itensR.length} itens)`);
+      else vazias.push(`${r.id} (${r.nome})`);
+    }
+    return {
+      data: diarioHoje.data || null,
+      consumido: { kcal: r0(t.kcal), prot: r0(t.prot), carb: r0(t.carb), gord: r0(t.gord), fibra: r1(t.fibra) },
+      metaKcalHoje: metaK > 0 ? r0(metaK) : null,
+      restanteKcal: metaK > 0 ? r0(metaK - t.kcal) : null,
+      refeicoesPreenchidas: preenchidas,
+      refeicoesVazias: vazias,
+    };
+  })();
 
   const cfgTreino = config?.treino || {};
   const proj = config?.projeto || null;
@@ -238,6 +286,8 @@ export function montarDossieIntegrado({
       mediaPorSemana: r1(ses28.length / 4),
       volumeMedioSemanalKg: volSemanal,
       rotinasAtuais: (rotinas || []).slice(0, 6).map((r) => r.nome),
+      rotinasDetalhes,
+      ...(ultimaAvaliacaoCorporal ? { ultimaAvaliacaoCorporal } : {}),
       seriesSemanaPorGrupo: seriesGrupo,
       metasVolumeSemana: cfgTreino.metasVolume || null,
       fadigadosAgora: fadigados.slice(0, 8),
@@ -269,6 +319,9 @@ export function montarDossieIntegrado({
       aguaMetaEfsaMl: aguaMeta.metaBebidaMl,
       distribuicaoRefeicoesPct: Object.fromEntries(Object.entries(distRef).map(([k, v]) => [k, Math.round(v * 100)])),
       despensaEmCasa: emCasa,
+      ...(despensaFaltando.length ? { despensaFaltando } : {}),
+      ...(hojeResumo ? { hoje: hojeResumo } : {}),
+      ...(saudeResumo ? { saude7d: saudeResumo } : {}),
     },
     exames: Object.keys(exCompacto).length ? { ultimos: exCompacto, alertas: exAlertas.map((a) => `${a.titulo}: ${a.valor} ${a.unidade} (${a.acao})`) } : null,
     prontidao7d: { diasPlantao, noitesSonoRuim, dores, cicloAtual },

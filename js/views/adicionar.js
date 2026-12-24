@@ -24,7 +24,6 @@ import { motorIA, CHAVE_RASCUNHO_ROTULO, limparRascunhoRotulo, lerRascunhosMidia
 import { estadoVazio } from '../vazio.js';
 import { folhaSalvas } from './salvas.js';
 import { db } from '../db.js';
-import { aplicarLayout, ligarArrastarBlocos } from '../layout.js';
 import { refeicaoPeloHorario as sugerirRefeicao } from './sugestao.js';
 import { folhaGerenciarRecorrentes } from './recorrentes-ui.js';
 
@@ -59,13 +58,16 @@ export async function render(tela) {
   const seqNav = tela?.dataset?.navSeq || '';
   const params = new URLSearchParams(location.hash.split('?')[1] || '');
   const abaQ = params.get('aba');
+  const temOverlay = !!(params.get('falar') || params.get('restaurante') || params.get('foto') || params.get('rotulo') || params.get('scan'));
+  tela.dataset.addSemFoco = temOverlay ? '1' : '';
   if (abaQ === 'meus' || abaQ === 'receitas') {
     estado.modoAdicionar = 'biblioteca';
     estado.abaBiblioteca = abaQ;
   } else if (abaQ && MODOS_TOPO.some(([id]) => id === abaQ)) {
     estado.modoAdicionar = abaQ;
   } else {
-    estado.modoAdicionar ||= 'buscar';
+    // Ao abrir a aba Adicionar diretamente (barra ou + do diário), abre sempre na busca
+    estado.modoAdicionar = 'buscar';
   }
   estado.abaBiblioteca ||= 'meus';
   ultimaBusca = '';
@@ -116,16 +118,23 @@ export async function render(tela) {
     </div>
 
     <div class="add-dock" role="region" aria-label="Busca e confirmação em lote">
-      <label class="add-search-pill" aria-label="Buscar alimento">
+      <label class="add-search-pill" aria-label="Buscar alimento ou marca">
         ${ICONES.lupa}
-        <input type="search" id="q" placeholder="Buscar alimento…" aria-label="Buscar alimento" autocomplete="off" enterkeyhint="search" value="${esc(ultimaBusca)}">
+        <input type="search" id="q" placeholder="Buscar alimento ou marca…" aria-label="Buscar alimento ou marca" autocomplete="off" enterkeyhint="search" value="${esc(ultimaBusca)}">
         <button type="button" class="ico add-scan-btn" data-scan aria-label="Ler código de barras">${ICONES.codigo}</button>
       </label>
-      <button type="button" class="btn add-cta-lote" id="btn-registrar-lote" disabled>Registrar (0)</button>
+      <button type="button" class="btn add-cta-lote" id="btn-registrar-lote" disabled hidden>Registrar (0)</button>
     </div>`;
 
-  aplicarLayout(tela, 'adicionar');
-  ligarArrastarBlocos(tela, 'adicionar');
+  const deveFocarBusca = estado.modoAdicionar === 'buscar' && !temOverlay;
+  const focarBusca = () => {
+    if (seqNav && tela.dataset.navSeq !== seqNav) return;
+    const inp = $('#q', tela);
+    if (!inp || !inp.isConnected || !$('#folha')?.hidden) return;
+    try { inp.focus({ preventScroll: true }); } catch { try { inp.focus(); } catch {} }
+    if (inp.value) { try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch {} }
+  };
+  if (deveFocarBusca) focarBusca();
 
   const ini30 = somarDias(chaveData(), -30), ini60 = somarDias(chaveData(), -60);
   let [cat, diaryRows, rascRotulo, rascMidias, eqMapaCache] = await Promise.all([
@@ -147,9 +156,22 @@ export async function render(tela) {
   };
   if (rascBox) rascBox.innerHTML = bannersRascunhosIAHtml(rascRotulo, rascMidias);
 
-  const diarios60 = diaryRows.map(([, d]) => d).filter((d) => d.data >= ini60);
-  const recentesDiario = diarios60.filter((d) => d.data >= ini30);
+  let diarios60 = diaryRows.map(([, d]) => d).filter((d) => d.data >= ini60);
+  let recentesDiario = diarios60.filter((d) => d.data >= ini30);
   let bonus = pesosBusca(diarios60, { refId: estado.refeicaoAlvo, hoje: chaveData() });
+  let criadosSet = new Set([...cat.meus.map((f) => f.id), ...cat.recFoods.map((f) => f.id)]);
+  let recentesSet = new Set(estado.config.recentes || []);
+  let idsSugHora = new Set();
+
+  const atualizarUsoLocal = (diaAtualizado = null) => {
+    if (diaAtualizado?.data) {
+      diarios60 = [diaAtualizado, ...diarios60.filter((d) => d.data !== diaAtualizado.data)].filter((d) => d.data >= ini60);
+      recentesDiario = diarios60.filter((d) => d.data >= ini30);
+    }
+    bonus = pesosBusca(diarios60, { refId: estado.refeicaoAlvo, hoje: chaveData() });
+    criadosSet = new Set([...cat.meus.map((f) => f.id), ...cat.recFoods.map((f) => f.id)]);
+    recentesSet = new Set(estado.config.recentes || []);
+  };
 
   // Seleção em lote: foodId -> { food, g, porcao }
   const lote = new Map();
@@ -180,6 +202,7 @@ export async function render(tela) {
         : `<b id="cap-kcal-sel">${fmtKcal(jaConsumido)}</b><span class="mudo"> / ${fmtKcal(metaDia.kcal)} kcal</span>`;
     }
     btnLote.disabled = !tot.count;
+    btnLote.hidden = !tot.count;
     btnLote.textContent = `Registrar (${tot.count})`;
     btnLote.classList.toggle('pronto', tot.count > 0);
   }
@@ -201,13 +224,15 @@ export async function render(tela) {
     const marcado = lote.has(f.id);
     const n = f.kcal == null ? null : nutrientesPorGramas(f, pu.g).n;
     const selos = `${seloNovaHtml(f.nova, { compacto: true })}${badgeAlertasHtml(f.alertas)}`;
+    const marcaRot = f.marca && !String(f.nome || '').toLowerCase().includes(String(f.marca).toLowerCase()) ? ` · ${f.marca}` : '';
+    const fonteRot = f.fonte && f.fonte !== 'TACO' ? ` · ${f.fonte}` : '';
     return `<li class="add-row${marcado ? ' sel' : ''}">
       <button type="button" data-id="${esc(f.id)}" class="res">
         <span class="res-txt">
           <span class="nome"><span class="nome-txt">${ehFavorito(f.id) ? ic('star', 'p cheio') + ' ' : ''}${esc(f.nome)}</span>${selos ? `<span class="res-selos">${selos}</span>` : ''}</span>
           ${n
-            ? `<span class="mudo num">${esc(pu.rot)} · <b>${fmtKcal(n.kcal)} kcal</b> · P ${fmtG(n.prot)} C ${fmtG(n.carb)} G ${fmtG(n.gord)}${f.fonte && f.fonte !== 'TACO' ? ` · ${esc(f.fonte)}` : ''}</span>`
-            : `<span class="mudo">${ic('triangle-alert', 'p')} sem dados na ${esc(f.fonte || 'fonte')}</span>`}
+            ? `<span class="mudo num">${esc(pu.rot)} · <b>${fmtKcal(n.kcal)} kcal</b> · P ${fmtG(n.prot)} C ${fmtG(n.carb)} G ${fmtG(n.gord)}${esc(marcaRot)}${esc(fonteRot)}</span>`
+            : `<span class="mudo">${ic('triangle-alert', 'p')} sem dados na ${esc(f.fonte || 'fonte')}${esc(marcaRot)}</span>`}
         </span>
       </button>
       <button type="button" class="rapido add-check${marcado ? ' on' : ''}" data-lote="${esc(f.id)}" aria-pressed="${marcado}"
@@ -241,16 +266,20 @@ export async function render(tela) {
   function desenharSugestoes(buscando) {
     const el = $('#add-sug', tela);
     if (!el) return;
-    if (buscando) { el.innerHTML = ''; return; }
+    if (buscando) { idsSugHora = new Set(); el.innerHTML = ''; return; }
     const porHora = sugestoesPorHorario(recentesDiario, horaAtual, { janelaH: 1, diasMax: 30, hoje: chaveData(), limite: 6 })
       .map((s) => cat.porId.get(s.foodId)).filter(Boolean);
+    idsSugHora = new Set(porHora.map((f) => f.id));
     const hh = `${String(horaAtual).padStart(2, '0')}h`;
+    const temRecentesRest = (estado.config.recentes || []).some((id) => !idsSugHora.has(id) && cat.porId.has(id));
     if (porHora.length) {
       el.innerHTML = `<div class="add-sec-h"><h2>Sugestões das ${hh}</h2><span class="mudo">${porHora.length} ${porHora.length === 1 ? 'item' : 'itens'}</span></div>
         <ul class="lista add-lista">${porHora.map(linhaAlimento).join('')}</ul>
-        <div class="add-sec-h" style="margin-top:10px"><h2>Recentes</h2></div>`;
+        ${temRecentesRest ? '<div class="add-sec-h" style="margin-top:10px"><h2>Recentes</h2></div>' : ''}`;
+    } else if (temRecentesRest) {
+      el.innerHTML = `<div class="add-sec-h"><h2>Recentes</h2><span class="mudo">seus últimos lançamentos</span></div>`;
     } else {
-      el.innerHTML = `<div class="add-sec-h"><h2>Recentes</h2><span class="mudo">±1 h das ${hh}</span></div>`;
+      el.innerHTML = '';
     }
   }
 
@@ -274,19 +303,25 @@ export async function render(tela) {
       estado.modoAdicionar = 'buscar';
       atualizarAbas();
     }
+    desenharFavoritos(buscando);
+    desenharSugestoes(buscando);
     if (buscando) {
-      const prioridade = new Set([...cat.meus.map((f) => f.id), ...cat.recFoods.map((f) => f.id), ...(estado.config.recentes || [])]);
-      lista = buscar(cat.indice, q.value, { limite: 500, prioridade, bonus, sinonimos: cat.porcoes?.sinonimos,
-        escolha: estado.config.escolhas?.[normalizar(q.value)] });
+      lista = buscar(cat.indice, q.value, {
+        limite: 500,
+        criados: criadosSet,
+        prioridade: recentesSet,
+        bonus,
+        sinonimos: cat.porcoes?.sinonimos,
+        escolha: estado.config.escolhas?.[normalizar(q.value)],
+      });
       info.innerHTML = (pareceFrase(q.value) ? `<button type="button" class="btn bloco suave frase-btn" data-frase>${ic('sparkles')} Lançar como frase: “${esc(q.value.trim())}”</button>` : '')
         + (lista.length ? `${lista.length} resultado(s)` : 'Nada encontrado. Tente outra palavra ou adicione em Biblioteca.');
     } else {
-      lista = (estado.config.recentes || []).map((id) => cat.porId.get(id)).filter(Boolean);
-      info.innerHTML = lista.length ? '' : estadoVazio('relogio', 'Nada recente ainda', 'Busque um alimento abaixo ou use os favoritos e as abas do topo.');
+      lista = (estado.config.recentes || []).filter((id) => !idsSugHora.has(id)).map((id) => cat.porId.get(id)).filter(Boolean);
+      const temAlgo = lista.length > 0 || idsSugHora.size > 0;
+      info.innerHTML = temAlgo ? '' : estadoVazio('relogio', 'Nada recente ainda', 'Busque um alimento abaixo ou use os favoritos e as abas do topo.');
     }
     res.innerHTML = ''; mostrados = 0;
-    desenharFavoritos(buscando);
-    desenharSugestoes(buscando);
     desenharLote();
     $('#off', tela).hidden = !buscando;
     $('[data-off-buscar]', tela).innerHTML = `${ic('search', 'p')} <span>Buscar “<b>${esc(q.value.trim())}</b>” no Open Food Facts</span>`;
@@ -456,6 +491,7 @@ export async function render(tela) {
     await gravarDia(depois);
     const sodioAl = verificarSodioAlto(antes, depois, { adicionados: itens });
     for (const { food } of lote.values()) registrarRecente(food.id);
+    atualizarUsoLocal(depois);
     const selN = count;
     lote.clear();
     vibrar(14);
@@ -480,11 +516,12 @@ export async function render(tela) {
     const sel = $('#ref-alvo');
     if (sel) sel.value = refId;
     registrarRecente(food.id);
+    atualizarUsoLocal(depois);
     vibrar(12);
     aviso(`${food.nome} (${fmtKcal(item.n.kcal)} kcal) → ${ref.nome}${planejado ? ' (planejado)' : ''}`, {
       sub: mensagemAlertaSodio(sodioAl),
       ms: sodioAl ? 5000 : 3000,
-      acao: async () => { await gravarDia(antes); aviso('Desfeito'); },
+      acao: async () => { await gravarDia(antes); atualizarUsoLocal(antes); aviso('Desfeito'); },
     });
     if (!q.value.trim() && estado.modoAdicionar === 'buscar') pesquisar();
   }
@@ -499,20 +536,28 @@ export async function render(tela) {
 
   const recarregar = async () => {
     [cat, eqMapaCache] = await Promise.all([catalogo(), lerEquivalentesKv(db).catch(() => ({}))]);
+    atualizarUsoLocal();
     pesquisar();
     if (estado.modoAdicionar === 'biblioteca') desenharAlt();
   };
 
-  q.addEventListener('input', pesquisar);
+  let timerBusca = null;
+  q.addEventListener('input', () => {
+    clearTimeout(timerBusca);
+    if (!q.value.trim()) { pesquisar(); return; }
+    timerBusca = setTimeout(() => { if (q.isConnected) pesquisar(); }, 70);
+  });
   q.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && q.value.trim().length >= 3 && !lista.length) {
-      e.preventDefault();
-      buscarOFF();
+    if (e.key === 'Enter' && q.value.trim().length >= 3) {
+      clearTimeout(timerBusca);
+      pesquisar();
+      if (!lista.length) { e.preventDefault(); buscarOFF(); }
     }
   });
   onTrocouRef = () => {
-    bonus = pesosBusca(diarios60, { refId: estado.refeicaoAlvo, hoje: chaveData() });
-    desenharSugestoes(!!q.value.trim());
+    atualizarUsoLocal();
+    if (q.value.trim()) pesquisar();
+    else desenharSugestoes(false);
     if (estado.modoAdicionar === 'rapido') desenharAlt();
   };
   tela.addEventListener('trocou-ref', onTrocouRef);
@@ -582,6 +627,7 @@ export async function render(tela) {
     if (lt) {
       e.stopPropagation();
       const food = cat.porId.get(lt.dataset.lote);
+      if (food && q.value.trim() && !lote.has(food.id)) lembrarEscolha(q.value, food.id);
       alternarLote(food);
       if (estado.modoAdicionar === 'biblioteca') desenharAlt();
       return;
@@ -603,6 +649,7 @@ export async function render(tela) {
     history.replaceState(null, '', '#adicionar');
     q.value = params.get('q'); pesquisar();
   }
+  if (deveFocarBusca) requestAnimationFrame(focarBusca);
   if (params.get('falar')) {
     history.replaceState(null, '', '#adicionar');
     folhaFrase({ ditarJa: true, refId: estado.refeicaoAlvo, aoLancar: () => { location.hash = '#diario'; } });

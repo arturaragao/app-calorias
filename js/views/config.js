@@ -1,13 +1,13 @@
 // views/config.js — configurações: perfil, metas, tema, refeições e sobre.
 
-import { estado, salvarConfig } from '../state.js';
+import { estado, salvarConfig, pesoAtual } from '../state.js';
 import { ic } from '../icones.js';
 import { cardAtalhos, ligarAtalhos } from './atalhos-ui.js';
 import { topo, esc, $, $$, seg, aviso, ICONES, abrirFolha, fecharFolha, entregarArquivo, confirmar, ESCALAS_FONTE, aplicarEscalaFonte, blocoRetratil, lerSecoesAbertas, definirSecaoAberta } from '../ui.js';
 import { csvItens, csvTotais } from '../exportar.js';
 import { db } from '../db.js';
 import { metaDoDia } from '../goals.js';
-import { ehTreino, DIST_PADRAO, distribuicaoRefeicoes } from '../diary.js';
+import { diaTeveTreino, DIST_PADRAO, distribuicaoRefeicoes } from '../diary.js';
 import { aplicarTema } from '../app.js';
 import { uid, chaveData, fmtNum, fmtKcal, lerNumero, fmtData } from '../utils.js';
 import { exportar, apagarTudo } from '../backup.js';
@@ -397,12 +397,56 @@ export async function render(tela) {
       Os dados ficam só neste aparelho (e no seu Google Drive, se conectar). Na estimativa por foto, a imagem vai ao Gemini (Google);
       na cota gratuita o Google pode usá-la para melhorar seus produtos.</p>`,
     })}`;
+  let iaStatusCarregado = false;
+  let copiasCarregadas = false;
+  const carregarStatusIA = () => {
+    if (iaStatusCarregado) return;
+    iaStatusCarregado = true;
+    Promise.all([
+      localDisponivel(),
+      rotuloCota(),
+      lerWorkerUrl() ? testarWorker().catch(() => null) : Promise.resolve(null),
+    ]).then(([local, cota, wk]) => {
+      const el = $('#ia-status', tela);
+      if (!el) return;
+      const prefixo = local ? 'IA do Chrome ativa neste aparelho. ' : '';
+      const cotaLimpa = cota.replace(/^IA do Chrome.*$/, '').trim();
+      const nLocais = lerChaves().length;
+      const pUrl = lerPonte().url;
+      let detalhe;
+      if (wk?.ia && lerSessaoWorker()) {
+        const rotChaves = wk.iaChaves > 1 ? `${wk.iaChaves} chaves Gemini em rodízio` : '1 chave Gemini';
+        detalhe = `IA pronta pelo servidor (${rotChaves}).${cotaLimpa ? ' ' + cotaLimpa : ''}`;
+      } else if (wk?.ia) {
+        const rotChaves = wk.iaChaves > 1 ? `${wk.iaChaves} chaves Gemini` : '1 chave Gemini';
+        detalhe = `Servidor ativo (${rotChaves}) — entre na sua conta Google no topo para usar.`;
+      } else if (nLocais) {
+        detalhe = `${nLocais} chave(s) local(is).${cotaLimpa ? ' ' + cotaLimpa : ''}`;
+      } else if (pUrl) {
+        detalhe = 'Ponte privada configurada.';
+      } else {
+        detalhe = 'Nenhuma IA configurada.';
+      }
+      el.textContent = prefixo + detalhe;
+    }).catch(() => {});
+  };
+  const carregarCopias = () => {
+    if (copiasCarregadas) return;
+    copiasCarregadas = true;
+    desenharCopias(tela);
+  };
+
   $$('details[data-cfg-det]', tela).forEach((d) => {
-    d.ontoggle = () => definirSecaoAberta(d.dataset.cfgDet, d.open);
+    d.ontoggle = () => {
+      definirSecaoAberta(d.dataset.cfgDet, d.open);
+      if (d.open && d.dataset.cfgDet === 'ia') carregarStatusIA();
+      if (d.open && d.dataset.cfgDet === 'backup') carregarCopias();
+    };
+    if (d.open && d.dataset.cfgDet === 'ia') carregarStatusIA();
+    if (d.open && d.dataset.cfgDet === 'backup') carregarCopias();
   });
   desenharRefs(tela);
   ligarAtalhos($('#c-atalhos', tela));
-  desenharCopias(tela);
   infoBackup(tela);
 
   $('#bk-arq', tela).onchange = async (e) => {
@@ -489,34 +533,6 @@ export async function render(tela) {
   tela.oninput = (e) => {
     if (e.target.dataset.cor) aplicarCores({ ...cores(), [e.target.dataset.cor]: e.target.value });
   };
-  // status da IA: motor disponível, chaves no servidor/aparelho e chamadas restantes
-  Promise.all([
-    localDisponivel(),
-    rotuloCota(),
-    lerWorkerUrl() ? testarWorker().catch(() => null) : Promise.resolve(null),
-  ]).then(([local, cota, wk]) => {
-    const el = $('#ia-status', tela);
-    if (!el) return;
-    const prefixo = local ? 'IA do Chrome ativa neste aparelho. ' : '';
-    const cotaLimpa = cota.replace(/^IA do Chrome.*$/, '').trim();
-    const nLocais = lerChaves().length;
-    const pUrl = lerPonte().url;
-    let detalhe;
-    if (wk?.ia && lerSessaoWorker()) {
-      const rotChaves = wk.iaChaves > 1 ? `${wk.iaChaves} chaves Gemini em rodízio` : '1 chave Gemini';
-      detalhe = `IA pronta pelo servidor (${rotChaves}).${cotaLimpa ? ' ' + cotaLimpa : ''}`;
-    } else if (wk?.ia) {
-      const rotChaves = wk.iaChaves > 1 ? `${wk.iaChaves} chaves Gemini` : '1 chave Gemini';
-      detalhe = `Servidor ativo (${rotChaves}) — entre na sua conta Google no topo para usar.`;
-    } else if (nLocais) {
-      detalhe = `${nLocais} chave(s) local(is).${cotaLimpa ? ' ' + cotaLimpa : ''}`;
-    } else if (pUrl) {
-      detalhe = 'Ponte privada configurada.';
-    } else {
-      detalhe = 'Nenhuma IA configurada.';
-    }
-    el.textContent = prefixo + detalhe;
-  }).catch(() => {});
 
   tela.onchange = (e) => {
     if (e.target.id === 'vibrar') { try { localStorage.setItem('vibrar', e.target.checked ? 'sim' : 'nao'); } catch {} setResumo(tela, 'cfg-sum-ajuda', resumoAjuda()); if (e.target.checked) navigator.vibrate?.(15); return; }
@@ -622,11 +638,17 @@ export async function render(tela) {
     }
     if ('coresPadrao' in b.dataset) { await salvarCores({}); aviso('Cores padrão restauradas'); return render(tela); }
     if (b.dataset.csv) {
-      const diarios = (await db.getAll('diary')).map(([, d]) => d).filter((d) => Object.values(d.refeicoes).some((l) => l.length));
+      const [diaryRows, workoutRows, pAtual] = await Promise.all([
+        db.getAll('diary'),
+        db.getAll('workouts').catch(() => []),
+        pesoAtual().catch(() => estado.perfil?.peso || 0),
+      ]);
+      const diarios = diaryRows.map(([, d]) => d).filter((d) => Object.values(d.refeicoes).some((l) => l.length));
       if (!diarios.length) return aviso('Ainda não há dias registrados.');
+      const ws = workoutRows.map(([, v]) => v).filter(Boolean);
       const nomes = Object.fromEntries(estado.config.refeicoes.map((r) => [r.id, r.nome]));
       const txt = b.dataset.csv === 'itens' ? csvItens(diarios, nomes)
-        : csvTotais(diarios, (d) => metaDoDia(estado.metas, d.data, estado.perfil.peso, { treino: ehTreino(d) }));
+        : csvTotais(diarios, (d) => metaDoDia(estado.metas, d.data, pAtual || estado.perfil?.peso || 0, { treino: diaTeveTreino(d, d.data, ws) }));
       await entregarArquivo(new Blob([txt], { type: 'text/csv' }), `diario-${b.dataset.csv}-${chaveData()}.csv`, 'Diário (CSV)');
       return;
     }
@@ -695,7 +717,9 @@ export async function render(tela) {
     else if ('remover' in b.dataset) {
       if (refs.length <= 1) return aviso('Mantenha ao menos uma refeição.');
       const [rem] = refs.splice(i, 1);
-      aviso(`${rem.nome} removida`, { acao: async () => { refs.splice(i, 0, rem); await salvarConfig(); desenharRefs(tela); } });
+      const distAnt = estado.config.distRef?.[rem.id];
+      if (estado.config.distRef && rem.id in estado.config.distRef) delete estado.config.distRef[rem.id];
+      aviso(`${rem.nome} removida`, { acao: async () => { refs.splice(i, 0, rem); if (distAnt !== undefined) { estado.config.distRef = { ...(estado.config.distRef || {}), [rem.id]: distAnt }; } await salvarConfig(); desenharRefs(tela); } });
     } else if ('renomear' in b.dataset) return editarNome('Renomear refeição', refs[i].nome, (nome) => { refs[i].nome = nome; });
     await salvarConfig();
     desenharRefs(tela);

@@ -4,12 +4,11 @@
 import { db, kvGet, kvSet } from '../db.js';
 import { ic } from '../icones.js';
 import { estado, salvarConfig, salvarMetas } from '../state.js';
-import { totalDia, ehTreino, ETIQUETAS, alvoProteinaRefeicao } from '../diary.js';
+import { totalDia, diaTeveTreino, ETIQUETAS, alvoProteinaRefeicao } from '../diary.js';
 import { metaDoDia, metaCalorica, registrarHistorico } from '../goals.js';
-import { PROTOCOLOS, CIRC_PADRAO } from '../body.js';
+import { PROTOCOLOS, CIRC_PADRAO, pesoDoDia } from '../body.js';
 import * as P from '../progress.js';
 import { graficoLinha, graficoBarras, graficoEmpilhado, graficoTendenciaMacro, graficoGastoMacro, sparklineSvg } from '../chart.js';
-import { lerPesos } from './reg-peso.js';
 import { lerDobras } from './reg-dobras.js';
 import { idadePerfil } from './onboarding.js';
 import { compartilharRelatorio } from './relatorio-img.js';
@@ -58,7 +57,18 @@ export async function render(tela, opts = {}) {
   if (!opts.semTopo) topo('<h1 class="esq">Progresso</h1>');
   estado.periodoProg ||= '30';
   const hoje = chaveData();
-  const [pesos, pesosBrutos, diarioLinhas, dobras, circRows] = await Promise.all([lerPesos(), db.getAll('weights'), db.getAll('diary'), lerDobras(), db.getAll('circumferences')]);
+  const [pesosBrutos, diarioLinhas, dobras, circRows, workoutRows] = await Promise.all([
+    db.getAll('weights'),
+    db.getAll('diary'),
+    lerDobras(),
+    db.getAll('circumferences'),
+    db.getAll('workouts').catch(() => []),
+  ]);
+  const pesos = pesosBrutos
+    .map(([data, v]) => ({ data, kg: Number(pesoDoDia(v)) }))
+    .filter((p) => p.data && p.kg > 0)
+    .sort((a, b) => (a.data < b.data ? -1 : 1));
+  const workouts = workoutRows.map(([, v]) => v).filter(Boolean);
   const pesoEm = (data) => {
     let kg = estado.perfil?.peso || 0;
     for (const p of pesos) { if (p.data <= data) kg = p.kg; else break; }
@@ -67,16 +77,16 @@ export async function render(tela, opts = {}) {
   // v47: cálculos caros memorizados pela "assinatura" dos dados: o espelho do banco devolve a MESMA lista até a próxima
   // gravação, então a 2ª visita (mesmas listas, metas e dia) reaproveita séries e tendência sem recalcular.
   const assin = JSON.stringify([estado.metas, estado.perfil?.peso ?? null, hoje]);
-  if (!(memo && memo.diario === diarioLinhas && memo.pesos === pesosBrutos && memo.assin === assin)) {
+  if (!(memo && memo.diario === diarioLinhas && memo.pesos === pesosBrutos && memo.workouts === workoutRows && memo.assin === assin)) {
     // dias com algum item lançado (objetos do diário guardados para a "origem das calorias")
     const todosDiarios = diarioLinhas.map(([, d]) => d);
     const brutos = todosDiarios.filter((d) => Object.values(d.refeicoes).some((l) => l.length));
-    const dias = brutos.map((d) => ({ data: d.data, tot: totalDia(d), meta: metaDoDia(estado.metas, d.data, pesoEm(d.data), { treino: ehTreino(d) }), tags: d.tags || [], prontidao: d.prontidao || null }))
+    const dias = brutos.map((d) => ({ data: d.data, tot: totalDia(d), meta: metaDoDia(estado.metas, d.data, pesoEm(d.data), { treino: diaTeveTreino(d, d.data, workouts) }), tags: d.tags || [], prontidao: d.prontidao || null }))
       .sort((a, b) => (a.data < b.data ? -1 : 1));
     const tend = P.tendenciaPeso(pesos);
     const retencaoDatas = todosDiarios.filter((d) => d?.prontidao?.ciclo === 'menstrual' || d?.prontidao?.ciclo === 'lutea').map((d) => d.data);
     const plantaoDatas = todosDiarios.filter((d) => d?.prontidao?.plantao || d?.tags?.includes('plantao')).map((d) => d.data);
-    memo = { diario: diarioLinhas, pesos: pesosBrutos, assin, todosDiarios, brutos, dias, tend, serieGasto: null,
+    memo = { diario: diarioLinhas, pesos: pesosBrutos, workouts: workoutRows, assin, todosDiarios, brutos, dias, tend, serieGasto: null,
       retencaoDatas, plantaoDatas,
       porData: new Map(dias.map((d) => [d.data, d])),
       anotEm: new Map(todosDiarios.filter((d) => d.tags?.length || d.nota).map((d) => [d.data, d])),
@@ -166,7 +176,12 @@ export async function render(tela, opts = {}) {
       },
       // gasto estimado (TDEE): série calculada aqui (1ª vez) e cartão completado; linha cobre/pêssego + faixa de variação
       () => {
-        if (!serieGasto) { serieGasto = M.serieGasto = P.serieGastoDiario(dias, tend, hoje, { maxDias: 365, janela: 28 }); preencherGasto(); }
+        if (!serieGasto) {
+          serieGasto = M.serieGasto = P.serieGastoDiario(dias, tend, hoje, {
+            maxDias: 365, janela: 28, retencaoDatas: M.retencaoDatas, plantaoDatas: M.plantaoDatas,
+          });
+          preencherGasto();
+        }
       },
       () => {
         const gastoP = P.noPeriodo(serieGasto || [], n, hoje);
@@ -193,33 +208,33 @@ export async function render(tela, opts = {}) {
       () => desenharOrigem(n),
       () => grafComp(n),
       () => grafCirc(n),
-      () => montarInteligencia(tela, { baseAlim }).catch((e) => console.warn(e)),
       () => {
-        if (!baseAlim) {
-          carregarBase().then((b) => {
-            if (!b || !document.body.contains(tela)) return;
+        const rodarIntel = (b) => {
+          if (!vivo()) return;
+          if (b) {
             baseAlim = b;
             const boxM = $('#c-micros-prog', tela);
             if (boxM) boxM.innerHTML = microsPeriodo();
-            montarInteligencia(tela, { baseAlim }).catch(() => {});
-          }).catch(() => {});
-        }
+          }
+          montarInteligencia(tela, { baseAlim }).catch((e) => console.warn(e));
+        };
+        if (baseAlim) rodarIntel(baseAlim);
+        else carregarBase().then(rodarIntel).catch(() => rodarIntel(null));
       },
-      // Resumo compacto de treino nos últimos 7 dias (link direto para #treino)
-      () => db.getAll('workouts').then((ws) => {
+      // Resumo compacto de treino nos últimos 7 dias (reusa `workouts` já lidos no render)
+      () => {
         const box = $('#c-treino-sem', tela);
         if (!box) return;
-        const lista = ws.map(([, v]) => v).filter(Boolean);
         const ha7 = Date.now() - 7 * 86400000;
-        const ses7 = lista.filter((s) => (s.fimMs || s.inicioMs || 0) >= ha7);
+        const ses7 = workouts.filter((s) => (s.fimMs || s.inicioMs || 0) >= ha7);
         const vol7 = ses7.reduce((s, w) => s + volumeSessao(w).volumeKg, 0);
         const cat = montarCatalogo(estado.config.treino?.exerciciosCustom || []);
-        const fad = Object.values(calcularFadigaSubmusculos(lista, Date.now(), cat));
+        const fad = Object.values(calcularFadigaSubmusculos(workouts, Date.now(), cat));
         const rec = fad.length ? Math.round(fad.reduce((s, x) => s + x.recuperacao, 0) / fad.length) : 100;
         box.innerHTML = `<div class="card-tit"><h2>${ic('dumbbell', 'p')} Treino na semana</h2><a class="btn texto peq" href="#treino">Abrir Treino</a></div>
           ${ses7.length ? `<div class="sub-num num"><span><b>${ses7.length}</b> ${ses7.length === 1 ? 'treino' : 'treinos'}</span><span><b>${fmtNum(Math.round(vol7))} kg</b> volume</span><span><b>${rec}%</b> recuperação</span></div>`
             : '<p class="mudo" style="margin:0">Sem treinos nos últimos 7 dias. Toque em Abrir Treino para iniciar ou ver o mapa de fadiga.</p>'}`;
-      }).catch(() => {}),
+      },
     ]);
   };
 
@@ -424,17 +439,22 @@ export async function render(tela, opts = {}) {
   async function desenharCoach(r) {
     const el = $('#c-coach', tela);
     if (!el) return;
+    const minhaCoach = gerDesenho;
     const cache = (await kvGet('coach', {})) || {};
     const salvo = cache[r.inicio];
     const motor = salvo ? null : await motorIA();
+    if (minhaCoach !== gerDesenho || !el.isConnected) return;
     if (!salvo && !motor) { el.hidden = true; return; }
     if (!visivel('progresso', 'coach')) return;   // escondido em "Organizar"
     el.hidden = false;
     const terminou = r.fim < hoje;
     el.innerHTML = `<h2 style="margin-bottom:6px">${ic('sparkles')} Coach da semana (IA)</h2>
       ${salvo ? `<ul class="coach-obs">${salvo.observacoes.map((o) => `<li>${esc(o)}</li>`).join('')}</ul>
-          <p class="nota" style="margin:8px 0 4px"><b>Ação da semana:</b> ${esc(salvo.acao)}</p>
-          <p class="mudo" style="margin:0;font-size:.76rem">Gerado em ${fmtData(salvo.data)} · ${salvo.motor === 'local' ? 'IA do Chrome' : 'Gemini'} · uma análise por semana.</p>`
+          <p class="nota" style="margin:8px 0 6px"><b>Ação da semana:</b> ${esc(salvo.acao)}</p>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <p class="mudo" style="margin:0;font-size:.76rem">Gerado em ${fmtData(salvo.data)} · ${salvo.motor === 'local' ? 'IA do Chrome' : 'IA'}</p>
+            <a class="btn peq suave" href="#nutri?aba=ia&q=${encodeURIComponent(`Com base no meu resumo semanal (${salvo.acao}), o que devo ajustar na dieta esta semana?`)}">Continuar com Nutri IA</a>
+          </div>`
         : !r.registrados ? '<p class="mudo">Sem dias registrados nesta semana.</p>'
         : !terminou ? '<p class="mudo">Disponível depois do domingo, com a semana completa.</p>'
         : `<p class="mudo" style="margin-top:0">3 observações e 1 ação prática a partir dos números desta semana. Vão só médias, metas, aderência,
@@ -600,12 +620,21 @@ export async function render(tela, opts = {}) {
   /** Aplica a meta sugerida: soma a diferença a todos os conjuntos (preserva diferenças entre dias), vale a partir de hoje. */
   async function aplicarMeta(sug) {
     const m = structuredClone(estado.metas);
-    const media = (x) => (x.modo === 'semana' ? x.semana.reduce((s, c) => s + c.kcal, 0) / 7 : x.base.kcal);
+    const media = (x) => (
+      x.modo === 'semana'
+        ? x.semana.reduce((s, c) => s + c.kcal, 0) / 7
+        : x.modo === 'treino' && x.treinoCiclo?.mediaSemanal > 0
+          ? x.treinoCiclo.mediaSemanal
+          : x.base.kcal
+    );
     const delta = Math.round(sug - media(m));
     if (!(await confirmar(`Mudar a meta calórica em ${sinal(delta, fk)} kcal (para ~${fk(sug)}), a partir de hoje? Os dias anteriores mantêm a meta da época.`, { titulo: 'Aplicar meta sugerida', ok: 'Aplicar' }))) return;
     const antes = estado.metas;
     m.base.kcal = Math.round(m.base.kcal + delta);
     m.semana.forEach((c) => { c.kcal = Math.round(c.kcal + delta); });
+    if (m.treinoCiclo && Number(m.treinoCiclo.mediaSemanal) > 0) {
+      m.treinoCiclo.mediaSemanal = Math.round(m.treinoCiclo.mediaSemanal + delta);
+    }
     await salvarMetas(registrarHistorico(m, hoje));
     await render(tela, opts);
     aviso(`Meta ajustada para ${fk(media(m))} kcal`, { acao: async () => { await salvarMetas(antes); render(tela, opts); } });

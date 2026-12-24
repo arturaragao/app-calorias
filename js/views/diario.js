@@ -370,8 +370,7 @@ async function desenhar() {
     ligarHeroi();
     setTimeout(() => completarDiario(vivo, { ativos, peso, ehHoje, restMacros, workouts }), 0);
   });
-  if (ehHoje && estado.config.jejum?.ativo) desenharJejum();
-  if (ehHoje) import('./checkin-ui.js').then((m) => m.cartaoCheckin(tela.querySelector('.checkin-card'), desenhar)).catch(() => {});
+  if (ehHoje) import('./checkin-ui.js').then((m) => { if (vivo()) m.cartaoCheckin(tela.querySelector('.checkin-card'), desenhar); }).catch(() => {});
   if (estado.config.tourVisto) setTimeout(() => (location.hash.slice(1) || 'diario').startsWith('diario') && talvezDica([
     { chave: 'heroi', el: tela.querySelector('.heroi-pontos'), texto: 'Deslize o resumo para ver macros, fibra, sódio e micronutrientes.' },
     { chave: 'mais', el: tela.querySelector('[data-acoes]'), texto: 'Toque em Ações para código de barras, foto do prato, voz, água e peso.' },
@@ -395,9 +394,11 @@ async function completarDiario(vivo, { ativos, peso, ehHoje, restMacros, workout
     baseCache ? Promise.resolve(baseCache) : carregarBase().catch(() => null),
     lerEquivalentesKv(db).catch(() => ({})),
   ]);
+  const baseJaEstava = !!baseCache;
   if (baseLida && !baseCache) baseCache = baseLida;
   eqMapaCache = eqLido;
   if (!vivo() || estado.dataAtual !== data) return;
+  if (ehHoje && estado.config.jejum?.ativo) desenharJejum(recentes);
   const refs = refeicoesDoDia(dia, estado.config.refeicoes);
   const novoChips = calcularChips(refs, ontem, recentes);
   const diariosSem = [dia, ...recentes.filter((d) => d.data !== data)];
@@ -417,7 +418,7 @@ async function completarDiario(vivo, { ativos, peso, ehHoje, restMacros, workout
     const extEl = tela.querySelector('[data-resumo-extras]');
     if (extEl) extEl.replaceWith(molde(htmlResumoExtras(totalDia(dia))).firstElementChild);
   }
-  if (mudou('plantasSem') || baseLida) {
+  if (mudou('plantasSem') || (!baseJaEstava && !!baseLida)) {
     const totNow = totalDia(dia);
     const restNow = meta.kcal - totNow.kcal;
     const fracNow = meta.kcal > 0 ? Math.min(totNow.kcal / meta.kcal, 1) : 0;
@@ -452,11 +453,11 @@ async function completarDiario(vivo, { ativos, peso, ehHoje, restMacros, workout
 // ---------- Jejum intermitente (opcional, Ajustes › Atalhos, rotinas e jejum) ----------
 
 let relogioJejum = null;
-async function desenharJejum() {
+async function desenharJejum(recentesPre = null) {
   const el = tela.querySelector('.jejum-card');
   if (!el) return;
   const { jejumAtual, historicoJejum, fmtDuracao } = await import('../jejum.js');
-  const diarios = await diariosRecentes(10);
+  const diarios = Array.isArray(recentesPre) ? recentesPre.slice(0, 10) : await diariosRecentes(10);
   const meta = estado.config.jejum?.meta || 16;
   const hist = historicoJejum(diarios, 7);
   const pintar = () => {
@@ -472,6 +473,7 @@ async function desenharJejum() {
   };
   pintar();
   clearInterval(relogioJejum);
+  if (!el.isConnected) return;
   relogioJejum = setInterval(pintar, 60000);
 }
 
@@ -1040,7 +1042,7 @@ function folhaProntidao() {
       if (ev.target.closest('[data-psalvar]')) {
         const tags = new Set(dia.tags || []);
         if (plantao) tags.add('plantao'); else tags.delete('plantao');
-        if (sono === 'ruim') tags.add('sono'); else tags.delete('sono');
+        if (sono === 'ruim') tags.add('sono'); else if (pAtual.sono === 'ruim') tags.delete('sono');
         const novo = { ...dia, tags: [...tags], prontidao: normalizarProntidao({ sono, dor, plantao, ciclo, ts: Date.now() }) };
         await gravarDia(novo);
         fecharFolha();

@@ -304,6 +304,7 @@ export function rotuloParaAlimento(o) {
   const nome = String(o?.nome || '').trim(), marca = String(o?.marca || '').trim();
   const food = {
     nome: (nome ? (marca && !nome.toLowerCase().includes(marca.toLowerCase()) ? `${nome} — ${marca}` : nome) : marca || 'Produto do rótulo').slice(0, 80),
+    ...(marca ? { marca: marca.slice(0, 50) } : {}),
     fonte: 'rótulo (lido por IA)', origem: 'rotulo',
     kcal, prot: v('prot', 1000), carb: v('carb', 1000), gord: v('gord', 1000), fibra: v('fibra', 200), sodio_mg: v('sodio_mg', 100000),
     porcoes: porcaoG ? [{ nome: String(o?.porcao_desc || '').trim().slice(0, 30) || 'porção', g: porcaoG }] : [],
@@ -1006,6 +1007,7 @@ const ESQUEMA_ESPECIALISTA = {
       properties: {
         nome: S,
         objetivo_bloco: S,
+        rotina_alvo_id: S,
         exercicios: {
           type: 'ARRAY',
           items: {
@@ -1024,6 +1026,59 @@ const ESQUEMA_ESPECIALISTA = {
         },
       },
     },
+    ajuste_treino: {
+      type: 'OBJECT',
+      properties: {
+        iniciar_deload: { type: 'BOOLEAN' },
+        motivo: S,
+        ajustar_metas_volume: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: { grupo: S, series_semana: N },
+            required: ['grupo', 'series_semana'],
+          },
+        },
+      },
+    },
+    plano_sugerido: {
+      type: 'OBJECT',
+      properties: {
+        refeicoes: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              refeicao_id: S,
+              titulo: S,
+              justificativa: S,
+              itens: {
+                type: 'ARRAY',
+                items: {
+                  type: 'OBJECT',
+                  properties: { nome: S, gramas: N, kcal: N, prot: N, carb: N, gord: N, fibra: N },
+                  required: ['nome', 'gramas', 'kcal'],
+                },
+              },
+            },
+            required: ['titulo', 'itens'],
+          },
+        },
+        itens_comprar: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: { nome: S, motivo: S },
+            required: ['nome'],
+          },
+        },
+        meta_sugerida: {
+          type: 'OBJECT',
+          properties: { kcal: N, prot: N, carb: N, gord: N, motivo: S },
+          required: ['kcal'],
+        },
+      },
+    },
   },
   required: ['resposta'],
 };
@@ -1038,18 +1093,24 @@ DIRETRIZES OBRIGATÓRIAS AO MONTAR OU AVALIAR TREINOS:
 3. Coordenação motora e força de corpo inteiro: inclua compostos multiarticulares livres/integrados marcados (C) (agachamentos livres/unilaterais, terras/RDL, barras fixas, paralelas, desenvolvimentos livres, remadas livres, core integrado) para coordenação intermuscular, estabilidade e força funcional global.
 4. Ordem técnica correta da sessão: organize dos exercícios mais exigentes neurologicamente e de corpo inteiro (C) → compostos multiarticulares secundários → isoladores de alta tensão/estética (deltoide lateral/posterior, braços, panturrilha, core).
 5. Consistência com variação inteligente ao longo do tempo: MANTENHA os exercícios de consistenciaExercicios.emProgressaoManter por blocos de 4–8 semanas com foco em progressão real de carga/repetições (RIR 1–2); só varie quando um exercício aparecer em prontosParaVariar (platô ou ciclo longo >=6–8 semanas) ou houver desconforto articular, trocando por variação biomecânica complementar.
-6. Execução técnica impecável: para cada exercício de treino_sugerido, preencha "execucao" (1–2 instruções objetivas de postura, amplitude máxima/alongamento, controle excêntrico e bracing) e "motivo" (por que entrou hoje: hipertrofia S, coordenação, progressão, prioridade ou variação).`
+6. Execução técnica impecável: para cada exercício de treino_sugerido, preencha "execucao" (1–2 instruções objetivas de postura, amplitude máxima/alongamento, controle excêntrico e bracing) e "motivo" (por que entrou hoje: hipertrofia S, coordenação, progressão, prioridade ou variação).
+7. Ações estruturadas: se o usuário pedir para revisar/ajustar uma rotina já existente de rotinasDetalhes, preencha "rotina_alvo_id" com o id exato dela em treino_sugerido para atualização em 1 toque. Se recomendar deload ou ajustar metas semanais por grupo (Peitoral, Costas, Ombros, Braços, Pernas, Core), preencha "ajuste_treino".`
     : `Você é um Nutricionista esportivo e clínico brasileiro baseado em evidências (referências: Helms, Morton, OMS, EFSA, Guia Alimentar Brasileiro, TACO/TBCA).
-Especialidade: saúde e longevidade primeiro, recomposição corporal, micronutrientes, fibras, sódio/potássio, hidratação e hábitos sustentáveis.`;
+Especialidade: saúde e longevidade primeiro, recomposição corporal, micronutrientes, fibras, sódio/potássio, hidratação e hábitos sustentáveis.
+DIRETRIZES DE AÇÕES PRÁTICAS (plano_sugerido):
+- Quando sugerir refeições concretas (fechar o dia, plano para amanhã/plantão, pré/pós-treino), preencha "plano_sugerido.refeicoes" com itens quantificados em gramas e macros realistas (use refeicao_id compatível com dieta14d.hoje.refeicoesVazias/refeicoesPreenchidas quando souber) para o usuário lançar no diário em 1 toque.
+- Quando sugerir alimentos para comprar (para cobrir lacunas, exames ou saúde), preencha "plano_sugerido.itens_comprar" (até 8 itens objetivos) para mandar à lista de compras em 1 toque.
+- Quando o usuário pedir ajuste de meta calórica/macros (ou houver desalinhamento claro), preencha "plano_sugerido.meta_sugerida" com kcal, prot, carb, gord e motivo curto.`;
   return montarPromptComPrincipios(`${base}
-Use os dados reais do dossiê integrado do usuário (treino + fadiga ao vivo + consistência + dieta + corpo + equipamentos + exames + memória de longo prazo).
+Use os dados reais do dossiê integrado do usuário (treino + fadiga ao vivo + consistência + rotinas + avaliação corporal + dieta + hoje + saúde 7d + despensa + exames + memória de longo prazo).
 Explique de forma clara, direta (colega) e científica o "porquê" fisiológico ou biomecânico (sem enrolação, sem elogios vazios, sem inventar dados).
 Se o usuário perguntar sobre "perda de gordura localizada", seja honesto com a ciência (déficit energético global reduz gordura sistêmica; não há queima localizada relevante).
 Devolva APENAS JSON válido no esquema pedido:
 - "resposta": resposta prática e personalizada em português do Brasil (pode usar **negrito** e linhas iniciando com "- ").
 - "aprendizados": 1 a 3 lições científicas curtas para o usuário aprender e fixar.
 - "novos_fatos": 0 a 2 fatos duráveis novos que valem lembrar nas próximas conversas (ex.: dor no ombro direito, preferência por treinar 4x/semana, intolerância à lactose). Deixe vazio se não houver fato novo durável.
-- "treino_sugerido": SOMENTE se o usuário pedir para montar/sugerir um treino concreto; use APENAS IDs reais da lista de exercícios compatíveis fornecida abaixo, ordenados corretamente, com "objetivo_bloco", "motivo" e "execucao" preenchidos em cada exercício.`);
+- "treino_sugerido" / "ajuste_treino": SOMENTE quando papel = personal e o usuário pedir montagem, revisão de rotina ou ajuste concreto; use APENAS IDs reais da lista compatível.
+- "plano_sugerido": SOMENTE quando papel = nutricionista e houver sugestão concreta de refeições, compras ou ajuste de meta.`);
 }
 
 /** Conversa com Personal IA ou Nutricionista IA usando o dossiê longitudinal e histórico recente. */
@@ -1076,6 +1137,7 @@ ${String(pergunta || '').trim()}`;
     ? {
         nome: String(treinoBruto.nome).trim().slice(0, 80),
         objetivoBloco: String(treinoBruto.objetivo_bloco || '').trim().slice(0, 220),
+        rotinaAlvoId: String(treinoBruto.rotina_alvo_id || '').trim().slice(0, 80) || null,
         exercicios: treinoBruto.exercicios
           .map((e) => {
             const id = String(e?.id || '').replace(/\(.*$/, '').trim();
@@ -1097,11 +1159,77 @@ ${String(pergunta || '').trim()}`;
           .filter((e) => e.id && (!idsValidos.size || idsValidos.has(e.id))),
       }
     : null;
+
+  const GRUPOS_VOL_OK = new Set(['Peitoral', 'Costas', 'Ombros', 'Braços', 'Pernas', 'Core']);
+  const ajBruto = papel === 'personal' ? o?.ajuste_treino : null;
+  const metasAj = Array.isArray(ajBruto?.ajustar_metas_volume)
+    ? ajBruto.ajustar_metas_volume
+        .map((x) => ({
+          grupo: String(x?.grupo || '').trim(),
+          seriesSemana: Math.max(4, Math.min(24, Math.round(Number(x?.series_semana) || 0))),
+        }))
+        .filter((x) => GRUPOS_VOL_OK.has(x.grupo) && x.seriesSemana >= 4)
+        .slice(0, 6)
+    : [];
+  const ajusteTreino = ajBruto && (ajBruto.iniciar_deload === true || metasAj.length)
+    ? {
+        iniciarDeload: ajBruto.iniciar_deload === true,
+        metasVolume: metasAj,
+        motivo: String(ajBruto.motivo || '').trim().slice(0, 220),
+      }
+    : null;
+
+  const plBruto = papel === 'nutricionista' ? o?.plano_sugerido : null;
+  const refeicoesSug = Array.isArray(plBruto?.refeicoes)
+    ? plBruto.refeicoes
+        .map((r) => ({
+          refeicaoId: String(r?.refeicao_id || '').trim().slice(0, 40),
+          titulo: String(r?.titulo || '').trim().slice(0, 80),
+          justificativa: String(r?.justificativa || '').trim().slice(0, 200),
+          itens: (Array.isArray(r?.itens) ? r.itens : [])
+            .map((it) => ({
+              nome: String(it?.nome || '').trim().slice(0, 80),
+              g: Math.max(1, Math.min(2000, Math.round(Number(it?.gramas) || 100))),
+              kcal: Math.max(0, Math.min(3000, Math.round(Number(it?.kcal) || 0))),
+              prot: Math.max(0, Math.min(300, Math.round((Number(it?.prot) || 0) * 10) / 10)),
+              carb: Math.max(0, Math.min(500, Math.round((Number(it?.carb) || 0) * 10) / 10)),
+              gord: Math.max(0, Math.min(200, Math.round((Number(it?.gord) || 0) * 10) / 10)),
+              fibra: it?.fibra != null && Number.isFinite(Number(it.fibra)) ? Math.max(0, Math.min(80, Math.round(Number(it.fibra) * 10) / 10)) : null,
+            }))
+            .filter((it) => it.nome && it.kcal >= 0)
+            .slice(0, 10),
+        }))
+        .filter((r) => r.titulo && r.itens.length)
+        .slice(0, 3)
+    : [];
+  const comprasSug = Array.isArray(plBruto?.itens_comprar)
+    ? plBruto.itens_comprar
+        .map((x) => ({ nome: String(x?.nome || '').trim().slice(0, 60), motivo: String(x?.motivo || '').trim().slice(0, 140) }))
+        .filter((x) => x.nome)
+        .slice(0, 8)
+    : [];
+  const msBruto = plBruto?.meta_sugerida;
+  const kcalMetaSug = Math.round(Number(msBruto?.kcal) || 0);
+  const metaSugerida = msBruto && kcalMetaSug >= 1200 && kcalMetaSug <= 6000
+    ? {
+        kcal: kcalMetaSug,
+        prot: Number(msBruto.prot) > 0 ? Math.min(400, Math.round(Number(msBruto.prot))) : null,
+        carb: Number(msBruto.carb) >= 0 && msBruto.carb != null ? Math.min(900, Math.round(Number(msBruto.carb))) : null,
+        gord: Number(msBruto.gord) > 0 ? Math.min(250, Math.round(Number(msBruto.gord))) : null,
+        motivo: String(msBruto.motivo || '').trim().slice(0, 220),
+      }
+    : null;
+  const planoSugerido = (refeicoesSug.length || comprasSug.length || metaSugerida)
+    ? { refeicoes: refeicoesSug, itensComprar: comprasSug, metaSugerida }
+    : null;
+
   return {
     resposta: String(o?.resposta || 'Não consegui gerar uma resposta agora. Tente reformular sua pergunta.').trim(),
     aprendizados: Array.isArray(o?.aprendizados) ? o.aprendizados.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 4) : [],
     novosFatos: Array.isArray(o?.novos_fatos) ? o.novos_fatos.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 3) : [],
     treinoSugerido: treinoSugerido && treinoSugerido.exercicios.length ? treinoSugerido : null,
+    ajusteTreino,
+    planoSugerido,
   };
 }
 

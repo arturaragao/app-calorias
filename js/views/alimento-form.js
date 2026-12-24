@@ -31,6 +31,7 @@ export function folhaAlimento(food, opcoes = {}) {
     <form id="fa" novalidate>
       ${opcoes.nota ? `<p class="nota">${opcoes.nota}</p>` : ''}
       <label class="campo"><span>Nome</span><input type="text" name="nome" maxlength="80" value="${esc(opcoes.duplicarDe && !editando ? origem.nome + ' (meu)' : origem.nome || '')}"></label>
+      <label class="campo"><span>Marca (opcional)</span><input type="text" name="marca" maxlength="50" value="${esc(origem.marca || '')}" placeholder="ex.: Growth, Piracanjuba, Itambé"></label>
       <label class="campo"><span>Fonte (ex.: rótulo, TBCA, nutricionista)</span><input type="text" name="fonte" maxlength="40"
         value="${esc(fonteIni)}"></label>
       <label class="campo"><span>Valores abaixo referentes a quantos gramas?</span>
@@ -80,7 +81,7 @@ export function folhaAlimento(food, opcoes = {}) {
   const ler = () => {
     const v = {};
     for (const [k] of CAMPOS) { const t = f[k].value.trim(); v[k] = t === '' ? null : lerNumero(t); }
-    return { nome: f.nome.value.trim(), fonte: f.fonte.value.trim(), baseG: lerNumero(f.baseG.value), v,
+    return { nome: f.nome.value.trim(), marca: f.marca.value.trim(), fonte: f.fonte.value.trim(), baseG: lerNumero(f.baseG.value), v,
       pNome: f.pNome.value.trim(), pG: lerNumero(f.pG.value), codigo: f.codigo.value.replace(/\D/g, '') };
   };
   let timerEq = null;
@@ -94,7 +95,7 @@ export function folhaAlimento(food, opcoes = {}) {
         const d = ler();
         const p100 = d.baseG > 0 ? paraPor100(d.v, d.baseG) : {};
         ctrlEq?.atualizarProduto({
-          nome: d.nome, marca: origem.marca || '', ingredientes: origem.ingredientes || [], ...p100,
+          nome: d.nome, marca: d.marca || '', ingredientes: origem.ingredientes || [], ...p100,
         });
         eqEscolhido = ctrlEq?.getRegistro() || null;
       }, 350);
@@ -141,7 +142,7 @@ export function folhaAlimento(food, opcoes = {}) {
     const payload = {
       ...(editando ? food : {}), nome: d.nome, fonte: d.fonte, origem: food?.origem || opcoes.prefill?.origem || 'manual',
       ...por100, porcoes, codigo: d.codigo || undefined, falta: falta.length ? falta : undefined,
-      ...(origem.marca ? { marca: origem.marca } : {}),
+      marca: d.marca ? d.marca.slice(0, 50) : undefined,
       ...(origem.nova ? { nova: origem.nova } : {}),
       ...(origem.ingredientes?.length ? { ingredientes: origem.ingredientes } : {}),
       ...(origem.aditivos?.length ? { aditivos: origem.aditivos } : {}),

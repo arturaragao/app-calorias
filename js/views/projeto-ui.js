@@ -70,7 +70,7 @@ export async function folhaProjeto(aoSalvar) {
     $('#pj-desc', p).textContent = FASES_PROJETO[faseSel].resumo;
     $('#pj-cnt', p).textContent = String(prios.size);
 
-    const res = resumoIntegradoProjeto(faseSel, peso, tdee, [...prios]);
+    const res = resumoIntegradoProjeto(faseSel, peso, tdee, [...prios], estado.perfil?.sexo);
     $('#pj-resumo', p).innerHTML = `<div class="pj-resumo">
       <div><b>${res.kcalAlvo ? `${fmtNum(res.kcalAlvo)} kcal` : `${res.kcalDelta > 0 ? '+' : ''}${res.kcalDelta} kcal`}</b><span>Meta/dia</span></div>
       <div><b>${res.protG ? `${res.protG} g` : `${fmtNum(res.protPorKg)} g/kg`}</b><span>Proteína</span></div>
@@ -155,23 +155,39 @@ export async function folhaProjeto(aoSalvar) {
     estado.config.projeto = proj;
     if ($('#pj-aplicar-meta', p).checked && estado.perfil && peso > 0) {
       const f = FASES_PROJETO[faseSel];
-      const kcalAlvo = Math.max(1200, Math.round((tdee + f.kcalDelta) / 10) * 10);
+      const piso = estado.perfil.sexo === 'F' ? 1200 : 1500;
+      const kcalAlvo = Math.max(piso, Math.round((tdee + f.kcalDelta) / 10) * 10);
       const protG = Math.round(peso * f.protPorKg);
       let m = estado.metas ? structuredClone(estado.metas) : metasIniciais({ ...estado.perfil, idade, peso, objetivo: f.objetivoMeta, ritmo: Math.abs(f.ritmoSemanal) }, chaveData());
+      const mediaAtual = m.modo === 'semana' && Array.isArray(m.semana) && m.semana.length
+        ? m.semana.reduce((s, c) => s + (Number(c.kcal) || 0), 0) / m.semana.length
+        : m.modo === 'treino' && m.treinoCiclo?.mediaSemanal > 0
+          ? m.treinoCiclo.mediaSemanal
+          : (Number(m.base?.kcal) || kcalAlvo);
+      const delta = Math.round(kcalAlvo - mediaAtual);
+      const atualizarProt = (conj, novoKcal) => {
+        conj.kcal = novoKcal;
+        if (conj.macroModo === 'g') {
+          conj.g = { ...(conj.g || {}), prot: protG };
+        } else if (conj.macroModo === 'gkg') {
+          conj.gkg = { ...(conj.gkg || {}), prot: f.protPorKg };
+        } else {
+          const pPct = Math.min(45, Math.max(15, Math.round(((protG * 4) / novoKcal) * 100)));
+          const gPct = conj.pct?.gord ?? 28;
+          const cPct = Math.max(10, 100 - pPct - gPct);
+          conj.pct = { prot: pPct, carb: cPct, gord: Math.max(10, 100 - pPct - cPct) };
+          conj.g = { ...(conj.g || {}), prot: protG };
+        }
+      };
       const base = { ...(m.base || {}) };
-      base.kcal = kcalAlvo;
-      if (base.macroModo === 'g') {
-        base.g = { ...(base.g || {}), prot: protG };
-      } else if (base.macroModo === 'gkg') {
-        base.gkg = { ...(base.gkg || {}), prot: f.protPorKg };
-      } else {
-        const pPct = Math.min(45, Math.max(15, Math.round(((protG * 4) / kcalAlvo) * 100)));
-        const gPct = base.pct?.gord ?? 28;
-        const cPct = Math.max(10, 100 - pPct - gPct);
-        base.pct = { prot: pPct, carb: cPct, gord: Math.max(10, 100 - pPct - cPct) };
-        base.g = { ...(base.g || {}), prot: protG };
-      }
+      atualizarProt(base, kcalAlvo);
       m.base = base;
+      if (Array.isArray(m.semana)) {
+        m.semana.forEach((c) => atualizarProt(c, Math.max(piso, Math.round((Number(c.kcal) || kcalAlvo) + delta))));
+      }
+      if (m.treinoCiclo && Number(m.treinoCiclo.mediaSemanal) > 0) {
+        m.treinoCiclo.mediaSemanal = kcalAlvo;
+      }
       await salvarMetas(registrarHistorico(m, chaveData()));
     }
     await salvarConfig();

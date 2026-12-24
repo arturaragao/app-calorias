@@ -193,6 +193,11 @@ async function renderExames(el, { exameRasc = null } = {}) {
           <button type="button" class="tr-btn-largo forte" data-ex-novo>${ic('plus', 'p')} Registrar exame</button>
           <button type="button" class="tr-btn-largo" data-ex-foto>${ic('camera', 'p')} Ler laudo por foto</button>
         </div>
+        ${listaUlt.length ? `<a class="tr-btn-largo" style="text-decoration:none" href="#nutri?aba=ia&q=${encodeURIComponent(
+          alertas.length
+            ? `Cruze meus exames recentes (${alertas.slice(0, 4).map((a) => `${a.titulo}: ${a.valor} ${a.unidade}`).join('; ')}) com minha dieta atual e sugira ajustes práticos e lista de compras.`
+            : 'Analise meus exames laboratoriais recentes junto com minha dieta dos últimos 14 dias e sugira ajustes para saúde e longevidade.'
+        )}">${ic('sparkles', 'p')} Analisar exames com Nutri IA</a>` : ''}
         <small class="mudo" style="margin-top:-2px">Os últimos valores entram automaticamente no dossiê da IA e na aba Saúde. Faixas de referência são editáveis (variam por laboratório).</small>
       </div>
 

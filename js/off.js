@@ -52,6 +52,7 @@ export function produtoParaAlimento(p, codigo) {
   const marca = (p.brands || '').split(',')[0].trim();
   const food = {
     nome: nome ? (marca && !nome.toLowerCase().includes(marca.toLowerCase()) ? `${nome} — ${marca}` : nome) : (marca || `Produto ${codigo}`),
+    ...(marca ? { marca: marca.slice(0, 50) } : {}),
     fonte: 'Open Food Facts', origem: 'off', codigo: codigo || p.code || '',
     kcal, prot: num(n.proteins_100g), carb: num(n.carbohydrates_100g), gord: num(n.fat_100g),
     fibra: num(n.fiber_100g), sodio_mg: sodio,

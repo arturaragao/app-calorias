@@ -66,7 +66,15 @@ function desenharPergunte(el, H, hoje) {
       out.innerHTML = '<p class="mudo">Entendendo a pergunta…</p>';
       try { c = normalizarConsulta(await perguntaParaConsulta(texto, refs, hoje), hoje, refs); viaIA = true; } catch (e) { out.innerHTML = `<p class="erro">${esc(e.message)}</p>`; return; }
     }
-    if (!c) { out.innerHTML = '<p class="mudo">Não entendi. Cite um nutriente (calorias, proteína, carboidrato, gordura, fibra, sódio) e um período (hoje, esta semana, últimos 14 dias…).</p>'; return; }
+    if (!c) {
+      const enc = encodeURIComponent(texto);
+      out.innerHTML = `<p class="mudo" style="margin:8px 0">Essa pergunta é aberta demais para o cálculo local. Você pode levá-la direto para a IA:</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <a class="btn peq suave" href="#nutri?aba=ia&q=${enc}">${ic('sparkles', 'p')} Perguntar à Nutri IA</a>
+          <a class="btn peq suave" href="#treino?aba=personal&q=${enc}">${ic('dumbbell', 'p')} Perguntar ao Personal IA</a>
+        </div>`;
+      return;
+    }
     const r = executarConsulta(c, H.todos);
     const nomeRef = refs.find((x) => x.id === c.refeicao)?.nome || '';
     out.innerHTML = `<p class="perg-resp num">${esc(respostaTexto(c, r, nomeRef))}</p>

@@ -175,22 +175,34 @@ export async function folhaOQueComer({ dia, restante, aoLancar }) {
       carregandoIA = true; erroIA = '';
       await desenhar();
       try {
-        const [pantryRows, waterRows, weightRows, exames, pAtual] = await Promise.all([
+        const [pantryRows, waterRows, weightRows, workoutRows, routineRows, exames, pAtual] = await Promise.all([
           db.getAll('pantry').catch(() => []),
           db.getAll('water').catch(() => []),
           db.getAll('weights').catch(() => []),
+          db.getAll('workouts').catch(() => []),
+          db.getAll('routines').catch(() => []),
           db.get('kv', 'exames').catch(() => []),
           pesoAtual().catch(() => 0),
         ]);
         const despensa = pantryRows.map(([, v]) => v).filter(Boolean);
+        const sessoes = workoutRows.map(([, v]) => v).filter(Boolean);
+        const rotinas = routineRows.map(([, v]) => v).filter(Boolean);
+        const { montarCatalogo } = await import('../exercicios.js');
+        const catTreino = montarCatalogo(estado.config.treino?.exerciciosCustom);
+        const sessaoAtiva = (() => { try { return JSON.parse(localStorage.getItem('treinoAtivo') || 'null'); } catch { return null; } })();
         const dossie = montarDossieIntegrado({
           perfil: estado.perfil ? { ...estado.perfil, peso: pAtual || estado.perfil.peso } : null,
           metas: estado.metas,
           config: estado.config,
           dias: recentes,
+          diarioHoje: dia,
           aguas: waterRows,
           pesos: weightRows,
           despensa,
+          sessoes,
+          sessaoAtiva,
+          rotinas,
+          catalogo: catTreino,
           memoriaLonga: estado.config.iaMemoria?.fatos || [],
           exames: Array.isArray(exames) ? exames : [],
         });

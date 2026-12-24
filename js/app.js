@@ -107,6 +107,13 @@ export async function navegar() {
     if (minha !== navSeq) return;
     window.scrollTo(0, 0);
     if (!emCache) { tela.classList.remove('entrando'); tela.classList.add('entrando'); }
+    if (rota === 'adicionar' && $('#folha')?.hidden && tela.dataset.addSemFoco !== '1') {
+      const inpBusca = $('#q', tela);
+      const painelBusca = $('#add-painel-buscar', tela);
+      if (inpBusca && painelBusca && !painelBusca.hidden && document.activeElement !== inpBusca) {
+        try { inpBusca.focus({ preventScroll: true }); } catch { try { inpBusca.focus(); } catch {} }
+      }
+    }
   } catch (e) {
     pronta = true; if (tEsq) clearTimeout(tEsq);
     if (minha !== navSeq) return;
@@ -357,6 +364,7 @@ function ligarToqueSync(btn) {
   btn.onclick = () => { if (longo) { longo = false; return; } aoTocarSync(); };
 }
 
+let timerBackupDiario = null;
 function ligarSyncNovo() {
   modoNovo = true;
   iniciarSyncReal({
@@ -366,8 +374,10 @@ function ligarSyncNovo() {
       puxarSeMaisNovo({ aoAtualizar: aoAtualizarRemoto, forcar: true }).catch(() => {});
     },
   });
-  setTimeout(backupDiarioDrive, 20000);
-  setInterval(() => { if (document.visibilityState === 'visible') backupDiarioDrive(); }, 30 * 60000);
+  if (!timerBackupDiario) {
+    setTimeout(backupDiarioDrive, 20000);
+    timerBackupDiario = setInterval(() => { if (document.visibilityState === 'visible') backupDiarioDrive(); }, 30 * 60000);
+  }
 }
 
 function aquecerAppEmOcioso() {

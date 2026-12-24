@@ -5,7 +5,7 @@
 // medida não existe para o alimento, o item fica "incerto" e a tela oferece as porções para escolher.
 
 import { normalizar } from './utils.js';
-import { buscar, raiz } from './foods.js';
+import { buscar, raiz, ESCALA_BONUS } from './foods.js';
 
 // ---------- Números por extenso, frações ----------
 
@@ -151,7 +151,7 @@ export function resolverAlimento(nome, ctx, medida = null) {
   const ajustar = (lista) => lista.map((x) => {
     const pal = normalizar(x.f.nome).split(' ');
     let s = x.s;
-    if (ctx.preferirCru && !ctx.bonus?.has(x.f.id)) s -= habitoBase.get(base(x.f.nome)) || 0;
+    if (ctx.preferirCru && !ctx.bonus?.has(x.f.id)) s -= (habitoBase.get(base(x.f.nome)) || 0) * ESCALA_BONUS;
     if (x.f.kcal == null) s += 0.6;
     // refeição: o provável é o pronto; receita (ctx.preferirCru): o provável é o ingrediente cru
     if (!ctx.preferirCru && pal.some((p) => /^(cru|crua|crus|cruas|po)$/.test(p) && !disse.has(p))) s += 0.35;
@@ -169,8 +169,8 @@ export function resolverAlimento(nome, ctx, medida = null) {
   while (!r.length && palavras.length > 1) { cortadas.unshift(palavras.pop()); r = ajustar(buscar(ctx.indice, palavras.join(' '), opc)); }
   if (!r.length) return { food: null, opcoes: [] };
   const [a, b] = r;
-  // certo: escolhido antes, ou bem à frente do 2º (começa com / hábito do usuário), sem palavras descartadas
-  const certo = !cortadas.length && (a.s <= -2 || !b || b.s - a.s >= 0.35 || (a.s <= 0 && ctx.bonus?.get(a.f.id) >= 0.3));
+  // certo: escolhido antes (s <= -4), ou bem à frente do 2º (começa com / hábito do usuário), sem palavras descartadas
+  const certo = !cortadas.length && (a.s <= -4 || !b || b.s - a.s >= 0.35 || (a.s <= 0 && ctx.bonus?.get(a.f.id) >= 0.3));
   return { food: a.f, opcoes: r.map((x) => x.f), certo, cortadas };
 }
 
