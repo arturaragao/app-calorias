@@ -6,16 +6,16 @@ import { estado, salvarConfig, pesoAtual } from '../state.js';
 import { ic } from '../icones.js';
 import { esc, aviso, abrirFolha, fecharFolha } from '../ui.js';
 import { motorIA, conversarEspecialista, lerPerfilModelo } from '../ia.js';
-import { montarDossieIntegrado, mesclarFatosMemoria, adicionarMensagemHistorico } from '../coach-memoria.js';
-import { montarCatalogo } from '../exercicios.js';
-import { ordenarSessoes, calcularFadigaSubmusculos } from '../treino.js';
+import { montarDossieIntegrado, mesclarFatosMemoria, adicionarMensagemHistorico, resumirCatalogoPersonal } from '../coach-memoria.js';
+import { montarCatalogo, EQUIPAMENTOS_PADRAO, buscarExercicio } from '../exercicios.js';
+import { ordenarSessoes, calcularFadigaAoVivo } from '../treino.js';
 
 const CHIPS = {
   personal: [
-    'O que devo focar no meu próximo treino?',
-    'Monte um treino completo com meus equipamentos',
-    'Como evoluir minhas cargas sem me lesionar?',
-    'Dá para perder gordura localizada na barriga?',
+    'Monte meu treino de hoje pela ciência, fadiga e prioridades',
+    'Monte um treino de hipertrofia máxima + coordenação de corpo inteiro',
+    'Avalie meus últimos treinos: devo manter ou variar exercícios?',
+    'Como progredir carga e estética sem me lesionar?',
   ],
   nutricionista: [
     'O que ajustar na minha dieta pelos últimos 14 dias?',
@@ -57,7 +57,7 @@ function fmtResposta(txt) {
 }
 
 async function montarDossieAtual(catExtra = null) {
-  const [diaryRows, waterRows, weightRows, pantryRows, workoutRows, routineRows, pAtual, exames] = await Promise.all([
+  const [diaryRows, waterRows, weightRows, pantryRows, workoutRows, routineRows, pAtual, exames, ativoIdb] = await Promise.all([
     db.getAll('diary').catch(() => []),
     db.getAll('water').catch(() => []),
     db.getAll('weights').catch(() => []),
@@ -66,11 +66,17 @@ async function montarDossieAtual(catExtra = null) {
     db.getAll('routines').catch(() => []),
     pesoAtual().catch(() => 0),
     db.get('kv', 'exames').catch(() => []),
+    db.get('kv', 'treinoAtivo').catch(() => null),
   ]);
   const cat = catExtra || montarCatalogo(estado.config.treino?.exerciciosCustom);
   const sessoes = ordenarSessoes(workoutRows.map(([, v]) => v).filter(Boolean));
   const rotinas = routineRows.map(([, v]) => v).filter(Boolean);
-  const fadiga = calcularFadigaSubmusculos(sessoes, Date.now(), cat);
+  const ativoLocal = (() => { try { return JSON.parse(localStorage.getItem('treinoAtivo') || 'null'); } catch { return null; } })();
+  const ativoBruto = ativoLocal && ativoIdb
+    ? ((Number(ativoIdb._salvoEm) || 0) > (Number(ativoLocal._salvoEm) || 0) ? ativoIdb : ativoLocal)
+    : (ativoLocal || ativoIdb || null);
+  const sessaoAtiva = ativoBruto && !(ativoBruto.id && sessoes.some((s) => s?.id === ativoBruto.id)) ? ativoBruto : null;
+  const fadiga = calcularFadigaAoVivo(sessoes, sessaoAtiva, Date.now(), cat);
   const mem = lerMemoria();
   const dossie = montarDossieIntegrado({
     perfil: estado.perfil ? { ...estado.perfil, peso: pAtual || estado.perfil.peso } : null,
@@ -81,6 +87,7 @@ async function montarDossieAtual(catExtra = null) {
     pesos: weightRows,
     despensa: pantryRows,
     sessoes,
+    sessaoAtiva,
     rotinas,
     fadiga,
     catalogo: cat,
@@ -96,7 +103,7 @@ function abrirFolhaMemoria(aoAlterar) {
     <p class="mudo" style="margin-top:0">Fatos que o Personal IA e o Nutricionista IA lembram sempre (sincronizados no seu Google Drive junto com o resto do app).</p>
     <div id="mem-lista" class="tr-grupo" style="margin-bottom:12px"></div>
     <form id="mem-form" style="display:flex;gap:8px">
-      <input type="text" id="mem-novo" maxlength="160" style="font-size:1rem" placeholder="Ex.: Desconforto no ombro direito no supino reto">
+      <input type="text" id="mem-novo" maxlength="160" style="font-size:16px" placeholder="Ex.: Desconforto no ombro direito no supino reto">
       <button type="submit" class="btn prim peq" style="flex:none">Salvar</button>
     </form>`);
   const pintar = () => {
@@ -135,10 +142,10 @@ function abrirFolhaMemoria(aoAlterar) {
   };
 }
 
-export async function renderEspecialista(container, { papel = 'personal', aoIniciarTreino = null, catalogo = null, perguntaInicial = null } = {}) {
+export async function renderEspecialista(container, { papel = 'personal', aoIniciarTreino = null, aoSalvarRotina = null, catalogo = null, perguntaInicial = null } = {}) {
   const titulo = papel === 'personal' ? 'Personal IA' : 'Nutricionista IA';
   const sub = papel === 'personal'
-    ? 'Lê seus treinos, fadiga, dieta, peso e equipamentos. Foco em hipertrofia, longevidade e técnica.'
+    ? 'Lê seus treinos, fadiga ao vivo, consistência, dieta, peso e equipamentos. Foco em hipertrofia baseada em evidências, coordenação de corpo inteiro, técnica e progressão.'
     : 'Lê seus últimos 14 dias de dieta, macros, micros, água, despensa e treinos.';
   const [motor, ctx] = await Promise.all([motorIA(), montarDossieAtual(catalogo)]);
   let dossie = ctx.dossie;
@@ -183,7 +190,29 @@ export async function renderEspecialista(container, { papel = 'personal', aoInic
             ${m.aprendizados?.length ? `<details class="esp-learn"><summary>${ic('sparkles', 'p')} Base científica / Para aprender (${m.aprendizados.length})</summary>
               <ul>${m.aprendizados.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>
             </details>` : ''}
-            ${papel === 'personal' && m.treinoSugerido?.exercicios?.length && aoIniciarTreino ? `<button type="button" class="hv-btn-azul esp-start-btn" data-esp-treino="${i}">${ic('play', 'p')} Iniciar "${esc(m.treinoSugerido.nome)}" (${m.treinoSugerido.exercicios.length} ex.)</button>` : ''}
+            ${papel === 'personal' && m.treinoSugerido?.exercicios?.length ? `<div class="esp-treino-card">
+              <div class="esp-treino-h">
+                <b>${esc(m.treinoSugerido.nome)}</b>
+                ${m.treinoSugerido.objetivoBloco ? `<small>${esc(m.treinoSugerido.objetivoBloco)}</small>` : ''}
+              </div>
+              <ol class="esp-treino-lista">${m.treinoSugerido.exercicios.map((ex) => {
+                const def = buscarExercicio(ex.id, cat);
+                const nomeEx = def?.nome || ex.id;
+                const serQtd = Math.max(1, Math.min(8, Math.round(Number(ex.series) || 3)));
+                const rMin = Math.max(1, Math.min(30, Math.round(Number(ex.repsMin) || 8)));
+                const rMax = Math.max(rMin, Math.min(40, Math.round(Number(ex.repsMax) || 12)));
+                const faixa = `${rMin}–${rMax}`;
+                return `<li>
+                  <div class="esp-treino-ex"><b>${esc(nomeEx)}</b><span>${serQtd}×${faixa}</span></div>
+                  ${ex.motivo ? `<small class="esp-treino-mot">${esc(ex.motivo)}</small>` : ''}
+                  ${ex.execucao ? `<small class="esp-treino-exec">Execução: ${esc(ex.execucao)}</small>` : ''}
+                </li>`;
+              }).join('')}</ol>
+              <div class="esp-treino-acoes">
+                ${aoIniciarTreino ? `<button type="button" class="hv-btn-azul esp-start-btn" data-esp-treino="${i}">${ic('play', 'p')} Iniciar treino</button>` : ''}
+                ${aoSalvarRotina ? `<button type="button" class="hv-pill" data-esp-salvar="${i}">${ic('save', 'p')} Salvar rotina</button>` : ''}
+              </div>
+            </div>` : ''}
           </article>`).join('')}
         ${carregando ? '<article class="esp-msg ia"><p class="mudo">Analisando seus dados e a literatura…</p></article>' : ''}
       </div>
@@ -218,6 +247,12 @@ export async function renderEspecialista(container, { papel = 'personal', aoInic
         if (msg?.treinoSugerido && aoIniciarTreino) aoIniciarTreino(msg.treinoSugerido);
       };
     });
+    container.querySelectorAll('[data-esp-salvar]').forEach((b) => {
+      b.onclick = () => {
+        const msg = lerMemoria()[papel][Number(b.dataset.espSalvar)];
+        if (msg?.treinoSugerido && aoSalvarRotina) aoSalvarRotina(msg.treinoSugerido);
+      };
+    });
     container.querySelector('#esp-form').onsubmit = (e) => {
       e.preventDefault();
       const val = container.querySelector('#esp-inp').value.trim();
@@ -239,12 +274,19 @@ export async function renderEspecialista(container, { papel = 'personal', aoInic
     try {
       const fresco = await montarDossieAtual(cat);
       dossie = fresco.dossie;
+      const eqUser = Array.isArray(estado.config.equipamentosCasa) && estado.config.equipamentosCasa.length
+        ? estado.config.equipamentosCasa
+        : EQUIPAMENTOS_PADRAO;
+      const cfgT = estado.config.treino || {};
+      const eqOpts = { qtdHalteres: cfgT.qtdHalteres === 1 ? 1 : 2, maxHalterKg: Number(cfgT.maxHalterKg) > 0 ? Number(cfgT.maxHalterKg) : null };
+      const resumoCat = papel === 'personal' ? resumirCatalogoPersonal(cat, eqUser, eqOpts) : [];
       const resp = await conversarEspecialista({
         papel,
         pergunta,
         dossie,
         historico: m1[papel].slice(0, -1),
         idsCatalogo: cat.map((e) => e.id),
+        catalogoResumo: resumoCat,
       });
       const m2 = lerMemoria();
       m2[papel] = adicionarMensagemHistorico(m2[papel], {

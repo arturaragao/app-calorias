@@ -14,7 +14,7 @@ import {
 } from '../exercicios.js';
 import {
   calcular1RM, calcularAnilhas, volumeSessao, ordenarSessoes, ultimaExecucao,
-  sugerirProximaCarga, calcularFadigaSubmusculos, detectarNegligenciados,
+  sugerirProximaCarga, calcularFadigaSubmusculos, calcularFadigaAoVivo, detectarNegligenciados,
   gerarSugestaoTreino, resumoSessao, importarHevyCSV, extrairRotinasDoHistorico,
   decodificarCsvBytes, limparTextoCorrompido, contarSeriesPorGrupo,
   calcularFimSugerido, gerarSeriesAquecimento, equivalentesExercicio, reordenarExerciciosSessao,
@@ -98,12 +98,18 @@ function ligarFallbackAvatares(raiz) {
 
 // ---------- Helpers de persistência ----------
 
+const recalcularFadigaAtual = () => {
+  fadigaAtual = calcularFadigaAoVivo(sessoesCache, sessaoAtiva, Date.now(), catalogoAtual());
+  return fadigaAtual;
+};
+
 const lerAtivo = () => { try { return JSON.parse(localStorage.getItem(CHAVE_ATIVO) || 'null'); } catch { return null; } };
 let saveListenersAtivo = false;
 const gravarAtivo = (s, { tocarAtividade = false } = {}) => {
   const agora = Date.now();
   const payload = s ? { ...s, ...(tocarAtividade ? { ultimaAtividadeMs: agora } : {}), _salvoEm: agora } : null;
   sessaoAtiva = payload;
+  recalcularFadigaAtual();
   try {
     if (payload) localStorage.setItem(CHAVE_ATIVO, JSON.stringify(payload));
     else localStorage.removeItem(CHAVE_ATIVO);
@@ -244,7 +250,7 @@ async function carregarDados(forcar = false) {
   } else {
     rotinasCache = salvas.map((r) => ({ ...r, nome: limparTextoCorrompido(r.nome) }));
   }
-  fadigaAtual = calcularFadigaSubmusculos(sessoesCache, Date.now(), catalogoAtual());
+  recalcularFadigaAtual();
   dadosAlteradoEm = (() => { try { return localStorage.getItem('alteradoEm') || ''; } catch { return ''; } })();
 }
 
@@ -331,6 +337,7 @@ function desligarArrastaveis(raiz) {
 function desenharHome() {
   pararRelogios();
   desligarArrastaveis(telaEl);
+  recalcularFadigaAtual();
   hojeRenderSeq += 1;
   const seqAtual = hojeRenderSeq;
   const topoEl = $('#topo');
@@ -368,19 +375,52 @@ function desenharHome() {
       catalogo: cat,
       perguntaInicial: pIni,
       aoIniciarTreino: async (ts) => {
+        const optsEq = equipOptsUsuario();
         const exs = (ts.exercicios || []).map((it) => {
           const def = buscarExercicio(it.id, cat);
           if (!def) return null;
+          const rMin = Math.max(1, Math.min(30, Math.round(Number(it.repsMin) || def.faixaReps?.[0] || 8)));
+          const rMax = Math.max(rMin, Math.min(40, Math.round(Number(it.repsMax) || def.faixaReps?.[1] || 12)));
+          const faixa = [rMin, rMax];
+          const qtdSer = Math.max(1, Math.min(8, Math.round(Number(it.series) || 3)));
+          const sug = sugerirProximaCarga(def.id, sessoesCache, faixa, { equipamentos: def.equipamentos || [], maxHalterKg: optsEq.maxHalterKg });
+          const limKg = optsEq.maxHalterKg && def.equipamentos?.includes('halteres') ? optsEq.maxHalterKg : null;
+          const kgIni = limKg ? Math.min(sug?.kg ?? 0, limKg) : (sug?.kg ?? 0);
           return {
             id: def.id,
             nome: def.nome,
-            faixaReps: [it.repsMin || def.faixaReps?.[0] || 8, it.repsMax || def.faixaReps?.[1] || 12],
+            faixaReps: faixa,
             descansoS: it.descansoS ?? cfgTreino().cicloPadraoS ?? 180,
-            series: Array.from({ length: it.series || 3 }, () => ({ tipo: 'trabalho', kg: 0, reps: it.repsMin || 8, rir: '', feita: false })),
+            ...(it.motivo ? { motivo: it.motivo } : {}),
+            ...(it.execucao || def.dica ? { dicaExecucao: it.execucao || def.dica } : {}),
+            series: Array.from({ length: qtdSer }, () => ({ tipo: 'trabalho', kg: kgIni, reps: sug?.reps ?? faixa[0], rir: '', feita: false })),
           };
         }).filter(Boolean);
         if (!exs.length) return aviso('Nenhum exercício válido encontrado na sugestão.');
         await iniciarSessao({ nome: ts.nome || 'Treino Personal IA', exercicios: exs });
+      },
+      aoSalvarRotina: async (ts) => {
+        const exs = (ts.exercicios || []).map((it) => {
+          const def = buscarExercicio(it.id, cat);
+          if (!def) return null;
+          const rMin = Math.max(1, Math.min(30, Math.round(Number(it.repsMin) || def.faixaReps?.[0] || 8)));
+          const rMax = Math.max(rMin, Math.min(40, Math.round(Number(it.repsMax) || def.faixaReps?.[1] || 12)));
+          return {
+            id: def.id,
+            series: Math.max(1, Math.min(8, Math.round(Number(it.series) || 3))),
+            faixaReps: [rMin, rMax],
+          };
+        }).filter(Boolean);
+        if (!exs.length) return aviso('Nenhum exercício válido para salvar.');
+        const novaRot = {
+          id: `rot-ia-${Date.now()}`,
+          nome: ts.nome || 'Treino Personal IA',
+          descricao: ts.objetivoBloco || 'Sugerido pelo Personal IA.',
+          exercicios: exs,
+        };
+        await db.put('routines', novaRot.id, novaRot);
+        await carregarDados(true);
+        aviso(`Rotina "${novaRot.nome}" salva em Meus treinos.`);
       },
     });
   }
@@ -624,9 +664,12 @@ function htmlAbaRotinas() {
 
 function htmlAbaCorpo() {
   const prios = estado.config.projeto?.prioridades || [];
-  const negl = detectarNegligenciados(fadigaAtual, equipsUsuario(), catalogoAtual(), 4, prios, equipOptsUsuario());
+  const cat = catalogoAtual();
+  const negl = detectarNegligenciados(fadigaAtual, equipsUsuario(), cat, 4, prios, equipOptsUsuario());
   const forca = avaliarForcaRelativa(sessoesCache, pesoRecente, estado.perfil?.sexo || 'M');
-  const porGrupo7d = contarSeriesPorGrupo(sessoesCache.filter((s) => (s.fimMs || s.inicioMs || 0) >= Date.now() - 7 * 86400000), catalogoAtual());
+  const temAtivoComSeries = !!sessaoAtiva && volumeSessao(sessaoAtiva).seriesEfetivas > 0;
+  const sessoes7d = sessoesCache.filter((s) => (s.fimMs || s.inicioMs || 0) >= Date.now() - 7 * 86400000);
+  const porGrupo7d = contarSeriesPorGrupo(temAtivoComSeries ? [...sessoes7d, sessaoAtiva] : sessoes7d, cat);
   const grupos = resumirPorGrupoMuscular(fadigaAtual, null, { porGrupo7d });
   const metas = metasVolumeAtual();
   const destMapa = modoMultiMapa && selecionadosMapa.size
@@ -640,6 +683,7 @@ function htmlAbaCorpo() {
       </button>
       <button type="button" class="tr-link" data-editar-metas-vol>${ic('sliders-horizontal', 'p')} Ajustar volume</button>
     </div>
+    ${temAtivoComSeries ? '<span class="tp-badge ok" style="align-self:flex-start">Ao vivo · inclui séries do treino em andamento</span>' : ''}
 
     <div class="hv-corpo-grid">
       <div class="hv-corpo-esq">
@@ -905,7 +949,7 @@ async function iniciarTreinoInteligente(foco, subId = null, prioridadesExtras = 
   const basePrios = estado.config.projeto?.prioridades || [];
   const prios = prioridadesExtras?.length ? [...new Set([...prioridadesExtras, ...basePrios])] : basePrios;
   const exercicios = gerarSugestaoTreino(sessoesCache, equipsUsuario(), catalogoAtual(), {
-    foco, subId, qtdExercicios: 5, prioridades: prios, ...equipOptsUsuario(),
+    foco, subId, qtdExercicios: 5, prioridades: prios, sessaoAtiva, ...equipOptsUsuario(),
   });
   const nome = subId
     ? `Foco: ${SUBMUSCULO_POR_ID[subId]?.curto || 'Região'}`
@@ -913,7 +957,7 @@ async function iniciarTreinoInteligente(foco, subId = null, prioridadesExtras = 
       ? `Foco: ${prioridadesExtras.slice(0, 2).map((id) => SUBMUSCULO_POR_ID[id]?.curto || id).join(' + ')}${prioridadesExtras.length > 2 ? ` +${prioridadesExtras.length - 2}` : ''}`
       : 'Treino inteligente';
   if (await iniciarSessao({ nome, exercicios })) {
-    aviso('Treino montado com base nos músculos descansados e abaixo da meta.');
+    aviso('Treino montado com base científica: hipertrofia, coordenação, fadiga e progressão.');
   }
 }
 
@@ -942,6 +986,7 @@ function desenharSessao() {
   pararRelogios();
   desligarArrastaveis(telaEl);
   const cat = catalogoAtual();
+  recalcularFadigaAtual();
   const { seriesEfetivas } = volumeSessao(sessaoAtiva);
   const seriesTotal = sessaoAtiva.exercicios.reduce((s, e) => s + (e.series || []).filter((x) => x.tipo !== 'aquec').length, 0);
   const { destaques } = calcularDestaquesSessao(sessaoAtiva, cat);
@@ -983,8 +1028,8 @@ function desenharSessao() {
         <div class="hv-met-item"><span>Séries</span><b id="tr-ser">${seriesEfetivas}/${seriesTotal}</b></div>
         <div class="hv-grp-chips" id="tr-grps">${renderResumoGruposSessao(sessaoAtiva, cat)}</div>
       </div>
-      <button type="button" class="hv-dist-btn" data-dist-musc aria-label="Ver distribuição muscular">
-        ${renderMiniMapa(destaques)}
+      <button type="button" class="hv-dist-btn" data-dist-musc aria-label="Ver distribuição e fadiga muscular ao vivo">
+        ${renderMiniMapa(destaques, fadigaAtual)}
         <span>Distribuição</span>
       </button>
     </div>
@@ -1024,6 +1069,7 @@ function desenharSessao() {
         </div>
 
         ${notaFixa ? `<div class="tp-nota-fixa">${esc(notaFixa)}</div>` : ''}
+        ${ex.dicaExecucao ? `<div class="hv-exec-dica">${ic('target', 'p')} <span>${esc(ex.dicaExecucao)}${ex.motivo ? ` <b>· ${esc(ex.motivo)}</b>` : ''}</span></div>` : ''}
         ${sug ? `<div class="tr-ex-sug">${ic('sparkles', 'p')} ${esc(sug.motivo)}</div>` : ''}
 
         <div class="hv-table">
@@ -1113,11 +1159,19 @@ function pararRelogios() {
 }
 
 function atualizarTotaisTopo() {
+  const cat = catalogoAtual();
+  recalcularFadigaAtual();
   const { seriesEfetivas } = volumeSessao(sessaoAtiva);
   const seriesTotal = (sessaoAtiva?.exercicios || []).reduce((s, e) => s + (e.series || []).filter((x) => x.tipo !== 'aquec').length, 0);
   const s = $('#tr-ser'), g = $('#tr-grps');
   if (s) s.textContent = `${seriesEfetivas}/${seriesTotal}`;
-  if (g) g.innerHTML = renderResumoGruposSessao(sessaoAtiva, catalogoAtual());
+  if (g) g.innerHTML = renderResumoGruposSessao(sessaoAtiva, cat);
+  const distBtn = telaEl?.querySelector('[data-dist-musc]');
+  if (distBtn) {
+    const { destaques } = calcularDestaquesSessao(sessaoAtiva, cat);
+    distBtn.innerHTML = `${renderMiniMapa(destaques, fadigaAtual)}<span>Distribuição</span>`;
+    ligarFallbackMapa(distBtn);
+  }
 }
 
 let ignorarCliqueRow = false;
@@ -1327,7 +1381,7 @@ function ligarEventosSessao() {
       apenasFilhos: true,
       compactarAoArrastar: true,
       permitirBotoes: '.hv-ex-tit',
-      ignorar: '.hv-table, .hv-row, .hv-row-wrap, .hv-pills, .hv-add-set, .hv-ex-more, .tp-nota-fixa, .tr-ex-sug',
+      ignorar: '.hv-table, .hv-row, .hv-row-wrap, .hv-pills, .hv-add-set, .hv-ex-more, .tp-nota-fixa, .hv-exec-dica, .tr-ex-sug',
       aoReordenar: (novaOrdem, info) => {
         if (!sessaoAtiva) return;
         const antes = sessaoAtiva.exercicios.slice();
@@ -1449,31 +1503,89 @@ async function finalizarSessao({ fimSugeridoMs = null } = {}) {
 
 function folhaDistribuicaoMuscular() {
   const cat = catalogoAtual();
+  recalcularFadigaAtual();
   const { destaques } = calcularDestaquesSessao(sessaoAtiva, cat);
   const porGrupoSessao = contarSeriesPorGrupo(sessaoAtiva, cat);
-  const grupos = resumirPorGrupoMuscular(fadigaAtual, null, { porGrupoSessao });
-  const p = abrirFolha('Distribuição muscular', `
-    <div class="tr-mapa-card" style="margin-bottom:12px">
-      ${renderMapaMuscular(fadigaAtual, { destaques })}
+  const grupos = resumirPorGrupoMuscular(fadigaAtual, null, { porGrupoSessao })
+    .sort((a, b) => (b.fadiga - a.fadiga) || (b.seriesSessao - a.seriesSessao));
+
+  const subsTodos = Object.values(fadigaAtual || {});
+  const qtdFad = subsTodos.filter((s) => s.status === 'fadigado').length;
+  const qtdRec = subsTodos.filter((s) => s.status === 'recuperando').length;
+  const qtdFresco = subsTodos.length - qtdFad - qtdRec;
+  const ativadosHoje = subsTodos
+    .filter((s) => (s.seriesSessao || 0) > 0)
+    .sort((a, b) => (b.fadiga - a.fadiga) || (b.seriesSessao - a.seriesSessao));
+
+  let modoMapa = 'fadiga';
+
+  const p = abrirFolha('Distribuição e fadiga ao vivo', `
+    <div class="subtabs" role="tablist" id="dist-modo-tabs" style="margin:-4px 0 10px">
+      <button type="button" role="tab" data-dist-modo="fadiga" aria-selected="true">Fadiga ao vivo</button>
+      <button type="button" role="tab" data-dist-modo="alvos" aria-selected="false">Alvos do treino</button>
     </div>
+    <div class="tr-mapa-card" id="dist-mapa-box" style="margin-bottom:10px"></div>
+    <div class="hv-fad-resumo" style="margin-bottom:12px">
+      <span class="hv-fad-pill perigo"><i class="hv-dot fadigado"></i>${qtdFad === 1 ? '1 fadigado' : `${qtdFad} fadigados`}</span>
+      <span class="hv-fad-pill alerta"><i class="hv-dot recuperando"></i>${qtdRec} em carga</span>
+      <span class="hv-fad-pill ok"><i class="hv-dot fresco"></i>${qtdFresco === 1 ? '1 fresco' : `${qtdFresco} frescos`}</span>
+    </div>
+    <div class="tr-grupo" style="margin-bottom:12px">
+      <div class="hv-musc-cab"><span>Grupo · Fadiga acumulada</span><span>Hoje · Fadiga</span></div>
+      ${grupos.map((g) => {
+        const clsBar = g.status === 'fadigado' ? 'alto' : g.status === 'recuperando' ? 'baixo' : '';
+        const corVal = g.status === 'fadigado' ? 'var(--perigo)' : g.status === 'recuperando' ? 'var(--alerta)' : 'var(--txt)';
+        return `<div class="hv-musc-row hv-fad-row">
+          <div class="hv-fad-col">
+            <div class="hv-fad-top">
+              <b><i class="hv-dot ${g.status}"></i> ${esc(g.grupo)}</b>
+              <span class="hv-musc-val">
+                ${g.seriesSessao > 0 ? `<span class="hv-fad-hoje">${fmtKg(g.seriesSessao)} sér.</span>` : ''}
+                ${g.fadigaSessao > 0 ? `<span class="hv-fad-delta">+${g.fadigaSessao}%</span>` : ''}
+                <b class="num" style="color:${corVal}">${g.fadiga}%</b>
+              </span>
+            </div>
+            <div class="tr-vol-bar ${clsBar}" style="margin:5px 0 0"><i style="width:${g.fadiga}%"></i></div>
+          </div>
+        </div>`;
+      }).join('')}
+    </div>
+    ${ativadosHoje.length ? `
+    <div class="tr-sec-h" style="margin:4px 2px 6px"><h2>Ativados neste treino</h2><span class="mudo" style="font-size:13px">Toque para detalhe</span></div>
     <div class="tr-grupo">
-      <div class="hv-musc-cab"><span>Músculo</span><span>Séries concluídas</span></div>
-      ${grupos.map((g) => `<div class="hv-musc-row">
-        <b>${esc(g.grupo)}</b>
-        <span class="hv-musc-val" style="color:${g.seriesSessao > 0 ? 'var(--acento)' : 'var(--txt2)'};font-weight:${g.seriesSessao > 0 ? '700' : '500'}">${fmtKg(g.seriesSessao)}</span>
-      </div>`).join('')}
-    </div>`);
-  ligarFallbackMapa(p);
+      ${ativadosHoje.map((s) => {
+        const cor = s.status === 'fadigado' ? 'var(--perigo)' : s.status === 'recuperando' ? 'var(--alerta)' : 'var(--acento)';
+        return `<button type="button" class="tr-cel sem-ic" data-sub="${esc(s.id)}">
+          <span class="tr-cel-txt">
+            <b><i class="hv-dot ${s.status}" style="display:inline-block;margin-right:6px"></i>${esc(s.curto)}</b>
+            <small>${fmtKg(s.seriesSessao)} sér. hoje${s.fadigaSessao > 0 ? ` · +${s.fadigaSessao}% fadiga neste treino` : ''}${s.horasAteRecuperar ? ` · ~${s.horasAteRecuperar} h p/ recuperar` : ''}</small>
+          </span>
+          <span class="hv-musc-val"><b class="num" style="color:${cor}">${s.fadiga}%</b></span>
+        </button>`;
+      }).join('')}
+    </div>` : '<p class="mudo" style="margin:0;font-size:13px">Conclua séries durante o treino para acompanhar a fadiga muscular subir em tempo real.</p>'}`);
+
+  const pintarMapa = () => {
+    p.querySelectorAll('[data-dist-modo]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.distModo === modoMapa)));
+    const box = $('#dist-mapa-box', p);
+    if (!box) return;
+    box.innerHTML = modoMapa === 'fadiga'
+      ? renderMapaMuscular(fadigaAtual)
+      : renderMapaMuscular(fadigaAtual, { destaques });
+    ligarFallbackMapa(box);
+  };
+  pintarMapa();
+
   p.onclick = (e) => {
+    const tab = e.target.closest('[data-dist-modo]');
+    if (tab) { modoMapa = tab.dataset.distModo; pintarMapa(); return; }
     const sub = e.target.closest('[data-sub]');
     if (sub) folhaSubmusculo(sub.dataset.sub);
   };
   p.onkeydown = (e) => {
     if (e.key === 'Enter' || e.key === ' ') {
       const sub = e.target.closest('[data-sub]');
-      if (sub) { e.preventDefault(); folhaSubmusculo(sub.dataset.sub); return; }
-      const vr = e.target.closest('[data-ver-rotina]');
-      if (vr && !e.target.closest('[data-editar-rotina]')) { e.preventDefault(); folhaDetalheRotina(vr.dataset.verRotina); }
+      if (sub) { e.preventDefault(); folhaSubmusculo(sub.dataset.sub); }
     }
   };
 }
@@ -2052,6 +2164,7 @@ function folhaMetasVolume() {
 }
 
 function folhaSubmusculo(subId) {
+  recalcularFadigaAtual();
   const s = fadigaAtual[subId];
   if (!s) return;
   const pctVol = Math.min(100, Math.round((s.series7d / s.mav) * 100));
@@ -2060,10 +2173,11 @@ function folhaSubmusculo(subId) {
   const corSt = s.status === 'fadigado' ? 'var(--perigo)' : s.status === 'recuperando' ? 'var(--alerta)' : 'var(--acento)';
   const p = abrirFolha(s.nome, `
     <div class="tr-resumo" style="margin-bottom:12px;border-left:3px solid ${corSt}">
-      <div class="tr-resumo-p"><b class="num" style="color:${corSt}">${s.recuperacao}%</b><span>${statusTxt}${s.horasAteRecuperar ? ` · ~${s.horasAteRecuperar} h` : ''}</span></div>
+      <div class="tr-resumo-p"><b class="num" style="color:${corSt}">${s.recuperacao}%</b><span>${statusTxt} · fadiga ${s.fadiga}%${s.horasAteRecuperar ? ` · ~${s.horasAteRecuperar} h` : ''}</span></div>
       <div class="tr-resumo-s"><b class="num">${fmtKg(s.series7d)}</b><span>séries 7d</span></div>
       <div class="tr-resumo-s"><b class="num">${s.mev}–${s.mav}</b><span>MEV–MAV</span></div>
     </div>
+    ${s.seriesSessao > 0 ? `<p class="nota" style="margin:0 0 12px;font-size:13px"><b>Neste treino:</b> ${fmtKg(s.seriesSessao)} séries efetivas${s.fadigaSessao > 0 ? ` (+${s.fadigaSessao}% de fadiga acumulada agora)` : ''}.</p>` : ''}
     <div style="margin-bottom:12px">
       <div style="display:flex;justify-content:space-between;font-size:13px;color:var(--txt2)">
         <span>Volume semanal</span><span class="num">${fmtKg(s.series7d)} / ${s.mav} sér. (MRV ${s.mrv})</span>

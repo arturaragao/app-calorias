@@ -278,8 +278,233 @@ export function calcularFadigaSubmusculos(sessoes = [], agoraMs = Date.now(), ca
     alvo.series14d = Math.round(alvo.series14d * 10) / 10;
     alvo.status = recuperacao >= 85 ? 'fresco' : recuperacao >= 55 ? 'recuperando' : 'fadigado';
     alvo.negligenciado = alvo.series7d < alvo.mev;
+    alvo.fadigaAntes = fadiga;
+    alvo.fadigaSessao = 0;
+    alvo.seriesSessao = 0;
   }
   return estado;
+}
+
+/**
+ * Calcula fadiga muscular ao vivo somando as séries já concluídas (`feita: true`) na sessão ativa
+ * sobre a fadiga residual das sessões anteriores.
+ * Expõe por sub-região: `fadiga` (total agora), `fadigaAntes`, `fadigaSessao` (aumento neste treino)
+ * e `seriesSessao` (séries efetivas ponderadas concluídas hoje).
+ */
+export function calcularFadigaAoVivo(sessoes = [], sessaoAtiva = null, agoraMs = Date.now(), catalogo = EXERCICIOS) {
+  const antes = calcularFadigaSubmusculos(sessoes, agoraMs, catalogo);
+  if (!sessaoAtiva?.exercicios?.length) return antes;
+  if (sessaoAtiva.id && (sessoes || []).some((s) => s?.id === sessaoAtiva.id)) return antes;
+
+  const exFeitos = [];
+  const seriesSubSessao = {};
+  const mapaEx = new Map(catalogo.map((e) => [e.id, e]));
+
+  for (const ex of sessaoAtiva.exercicios) {
+    const feitas = (ex?.series || []).filter((s) => s && s.feita === true && s.tipo !== 'aquec');
+    if (!feitas.length) continue;
+    exFeitos.push({ id: ex.id, nome: ex.nome, series: feitas });
+    const def = mapaEx.get(ex.id);
+    if (!def?.submusculos) continue;
+    let ef = 0;
+    for (const s of feitas) ef += fatorSerie(s);
+    if (ef <= 0) continue;
+    for (const [subId, peso] of Object.entries(def.submusculos)) {
+      seriesSubSessao[subId] = (seriesSubSessao[subId] || 0) + ef * peso;
+    }
+  }
+
+  if (!exFeitos.length) return antes;
+
+  const sesSintetica = {
+    id: sessaoAtiva.id || '__ativa__',
+    nome: sessaoAtiva.nome || 'Treino em andamento',
+    inicioMs: sessaoAtiva.inicioMs || agoraMs,
+    fimMs: agoraMs,
+    exercicios: exFeitos,
+  };
+  const agora = calcularFadigaSubmusculos([...(sessoes || []), sesSintetica], agoraMs, catalogo);
+  for (const sm of SUBMUSCULOS) {
+    const a = antes[sm.id];
+    const g = agora[sm.id];
+    if (!a || !g) continue;
+    g.fadigaAntes = a.fadiga;
+    g.fadigaSessao = Math.max(0, g.fadiga - a.fadiga);
+    g.seriesSessao = Math.round((seriesSubSessao[sm.id] || 0) * 10) / 10;
+  }
+  return agora;
+}
+
+// ---------- Evidência científica, coordenação motora e consistência/variação ----------
+
+// Exercícios Tier S (máxima evidência de hipertrofia: alta tensão mecânica, alongamento sob carga e sobrecarga progressiva)
+const TIER_S_HIPERTROFIA = new Set([
+  'supino-inclinado-halter', 'supino-inclinado-barra', 'supino-reto-barra', 'supino-reto-halter',
+  'paralelas-peito', 'crucifixo-inclinado-halter', 'crossover-polia', 'peck-deck', 'supino-maquina',
+  'barra-fixa-pronada', 'barra-fixa-peso', 'barra-fixa-supinada', 'barra-fixa-neutra',
+  'puxada-frente-polia', 'puxada-triangulo-polia', 'remada-curvada-barra', 'remada-apoiada-halter',
+  'remada-unilateral-halter', 'remada-cavalinho', 'remada-baixa-cabo', 'remada-unilateral-cabo',
+  'levantamento-terra-romeno', 'rdl-halter', 'stiff-barra', 'stiff-halteres',
+  'desenvolvimento-halter', 'desenvolvimento-barra', 'desenvolvimento-arnold',
+  'elevacao-lateral-cabo', 'elevacao-lateral-inclinada', 'elevacao-lateral-halter', 'elevacao-lateral-sentado',
+  'face-pull-cabo', 'crucifixo-inverso-polia', 'crucifixo-inverso-peito-apoiado',
+  'rosca-inclinada-halter', 'rosca-scott-barra', 'rosca-polia-baixa', 'rosca-direta-barra', 'rosca-martelo',
+  'triceps-frances-polia-corda', 'triceps-frances-halter', 'triceps-testa-barra', 'triceps-testa-halter',
+  'triceps-polia-corda', 'paralelas-triceps',
+  'agachamento-livre', 'agachamento-frontal', 'agachamento-bulgaro-halter', 'agachamento-bulgaro-barra',
+  'agachamento-hack', 'leg-press-45', 'cadeira-extensora', 'cadeira-flexora', 'mesa-flexora',
+  'elevacao-pelvica-barra', 'panturrilha-pe-halter', 'panturrilha-pe-barra', 'panturrilha-leg-press',
+  'panturrilha-sentado-halter', 'elevacao-pernas-barra', 'abdominal-polia-cabo',
+]);
+
+// Exercícios de alta coordenação motora e fortalecimento integrado do corpo inteiro
+const ALTA_COORDENACAO = new Set([
+  'agachamento-livre', 'agachamento-frontal', 'agachamento-pausa', 'agachamento-bulgaro-halter',
+  'agachamento-bulgaro-barra', 'passada-caminhando-barra', 'afundo-barra', 'afundo-halter', 'step-up-halter',
+  'levantamento-terra', 'levantamento-terra-sumo', 'levantamento-terra-romeno', 'rdl-halter',
+  'stiff-unilateral-halter', 'bom-dia-barra',
+  'barra-fixa-pronada', 'barra-fixa-peso', 'barra-fixa-supinada', 'barra-fixa-neutra',
+  'paralelas-peito', 'paralelas-triceps', 'desenvolvimento-barra', 'remada-curvada-barra',
+  'remada-pendlay', 'remada-unilateral-halter', 'farmers-walk', 'cossack-squat',
+  'arranco-completo', 'power-snatch', 'hang-power-snatch', 'arremesso-clean-jerk',
+  'power-clean', 'hang-clean', 'push-press', 'split-jerk', 'overhead-squat', 'thruster-barra',
+]);
+
+/**
+ * Classifica o perfil científico do exercício para montagem inteligente de treinos:
+ * - evidenciaHipertrofia (1–3): respaldo científico para hipertrofia/tensão mecânica
+ * - coordenacao (0–3): integração neuromuscular, estabilidade e fortalecimento do corpo inteiro
+ * - ordem (1–3): posição ideal na sessão (1 = neural/corpo inteiro, 2 = composto secundário, 3 = isolador/acessório)
+ */
+export function perfilCientificoExercicio(ex) {
+  if (!ex) return { evidenciaHipertrofia: 1, coordenacao: 0, ordem: 3 };
+  const id = ex.id || '';
+  const eq = new Set(ex.equipamentos || []);
+  const livre = eq.has('barra_olimpica') || eq.has('halteres') || eq.has('barra_fixa') || eq.has('paralelas') || eq.has('peso_corporal');
+  const numSubs = Object.keys(ex.submusculos || {}).length;
+
+  let evidenciaHipertrofia = TIER_S_HIPERTROFIA.has(id) ? 3 : (ex.composto || numSubs >= 2 ? 2 : 1);
+  // LPO puro tem excelente transferência atlética/coordenação, mas hipertrofia moderada em relação a compostos controlados
+  if (ex.categoria === 'LPO' && !TIER_S_HIPERTROFIA.has(id)) evidenciaHipertrofia = 2;
+
+  let coordenacao = 0;
+  if (ALTA_COORDENACAO.has(id) || ex.categoria === 'LPO') coordenacao = 3;
+  else if (ex.composto && livre) coordenacao = 2;
+  else if (ex.composto || /unilateral|cabo|polia/.test(id)) coordenacao = 1;
+
+  let ordem = 3;
+  if (coordenacao === 3 && ex.composto) ordem = 1;
+  else if (ex.composto) ordem = 2;
+
+  return { evidenciaHipertrofia, coordenacao, ordem };
+}
+
+/**
+ * Analisa consistência e necessidade de variação nos últimos 56 dias (8 semanas):
+ * - Mantém exercícios em progressão ativa (1–6 semanas) para consolidar adaptação neural e sobrecarga progressiva.
+ * - Sinaliza candidatos para variação quando o exercício está em platô (>=3 execuções sem evoluir 1RM após >=4 semanas)
+ *   ou mantido há >=7 semanas seguidas.
+ */
+export function analisarConsistenciaExercicios(sessoes = [], catalogo = EXERCICIOS, agoraMs = Date.now()) {
+  const ha56 = agoraMs - 56 * DIA_MS;
+  const mapaEx = new Map((catalogo || []).map((e) => [e.id, e]));
+  const porId = {};
+
+  const ordenadas = (sessoes || [])
+    .filter((s) => {
+      const t = s?.fimMs || s?.inicioMs || 0;
+      return t >= ha56 && t <= agoraMs + HORA_MS;
+    })
+    .sort((a, b) => (a.fimMs || a.inicioMs || 0) - (b.fimMs || b.inicioMs || 0)); // do mais antigo para o mais recente
+
+  for (const s of ordenadas) {
+    const t = s.fimMs || s.inicioMs || 0;
+    const semanaKey = Math.floor(t / (7 * DIA_MS));
+    for (const ex of s.exercicios || []) {
+      if (!ex?.id) continue;
+      const feitas = (ex.series || []).filter((sr) => sr.tipo !== 'aquec' && sr.feita !== false && Number(sr.reps) > 0);
+      if (!feitas.length) continue;
+      let melhorRm = 0;
+      let vol = 0;
+      for (const sr of feitas) {
+        const rm = calcular1RM(sr.kg, sr.reps);
+        if (rm > melhorRm) melhorRm = rm;
+        vol += (Number(sr.kg) || 0) * (Number(sr.reps) || 0);
+      }
+      if (!porId[ex.id]) {
+        porId[ex.id] = {
+          id: ex.id,
+          nome: mapaEx.get(ex.id)?.nome || ex.nome || ex.id,
+          execucoes: 0,
+          semanas: new Set(),
+          primeiroMs: t,
+          ultimoMs: t,
+          rms: [],
+          vols: [],
+        };
+      }
+      const st = porId[ex.id];
+      st.execucoes += 1;
+      st.semanas.add(semanaKey);
+      st.ultimoMs = t;
+      st.rms.push(melhorRm);
+      st.vols.push(vol);
+    }
+  }
+
+  const emProgressao = [];
+  const prontosParaVariar = [];
+  const recentes48h = [];
+
+  for (const st of Object.values(porId)) {
+    const diasDesdeUltimo = Math.max(0, Math.round((agoraMs - st.ultimoMs) / DIA_MS));
+    const semanasSpan = Math.max(1, Math.round((st.ultimoMs - st.primeiroMs) / (7 * DIA_MS)) + 1);
+    const semanasAtivas = st.semanas.size;
+    const ult3 = st.rms.slice(-3);
+    const ant3 = st.rms.slice(-6, -3);
+    const maxUlt = ult3.length ? Math.max(...ult3) : 0;
+    const maxAnt = ant3.length ? Math.max(...ant3) : 0;
+    const evoluiu = ant3.length > 0
+      ? maxUlt > maxAnt * 1.01
+      : (ult3.length >= 2 ? ult3.at(-1) > ult3[0] : true);
+    const plato = st.execucoes >= 4 && semanasSpan >= 4 && !evoluiu && maxUlt > 0;
+    const cicloLongo = semanasAtivas >= 6 && semanasSpan >= 7;
+
+    let statusBloco = 'manter_progredir';
+    if ((agoraMs - st.ultimoMs) < 48 * HORA_MS) {
+      statusBloco = 'recente_evitar';
+      recentes48h.push(st.id);
+    } else if (plato || cicloLongo) {
+      statusBloco = 'variar_angulo';
+      prontosParaVariar.push({
+        id: st.id,
+        nome: st.nome,
+        semanasAtivas,
+        execucoes: st.execucoes,
+        motivo: plato ? 'platô de carga recente' : `${semanasAtivas} semanas no mesmo exercício`,
+      });
+    } else {
+      emProgressao.push({
+        id: st.id,
+        nome: st.nome,
+        semanasAtivas,
+        execucoes: st.execucoes,
+        melhor1RM: Math.round(maxUlt * 10) / 10,
+      });
+    }
+
+    st.diasDesdeUltimo = diasDesdeUltimo;
+    st.semanasAtivas = semanasAtivas;
+    st.semanasSpan = semanasSpan;
+    st.plato = plato;
+    st.statusBloco = statusBloco;
+    delete st.semanas;
+  }
+
+  emProgressao.sort((a, b) => b.execucoes - a.execucoes);
+  prontosParaVariar.sort((a, b) => b.semanasAtivas - a.semanasAtivas);
+
+  return { porId, emProgressao: emProgressao.slice(0, 10), prontosParaVariar: prontosParaVariar.slice(0, 6), recentes48h };
 }
 
 /**
@@ -309,60 +534,109 @@ export function detectarNegligenciados(estadoFadiga, equipamentosUsuario, catalo
 }
 
 /**
- * Monta uma sessão inteligente priorizando sub-regiões frescas e negligenciadas,
- * compatível com os equipamentos e limites da modalidade atual.
+ * Monta uma sessão inteligente baseada em evidências científicas:
+ * prioriza músculos frescos, abaixo do MEV e prioridades do projeto; favorece exercícios de maior
+ * evidência hipertrófica e coordenação de corpo inteiro; preserva consistência nos exercícios em
+ * progressão e sugere variação estratégica após platô/ciclo longo; ordena compostos antes de isoladores.
  */
 export function gerarSugestaoTreino(sessoes = [], equipamentosUsuario, catalogo = EXERCICIOS, opcoes = {}) {
   const foco = opcoes.foco || 'auto';
   const prioSet = new Set(opcoes.prioridades || []);
   const equipOpts = { qtdHalteres: opcoes.qtdHalteres, maxHalterKg: opcoes.maxHalterKg };
   const qtd = Math.max(3, Math.min(8, Number(opcoes.qtdExercicios) || 5));
-  const fadiga = calcularFadigaSubmusculos(sessoes, opcoes.agoraMs || Date.now(), catalogo);
+  const agoraMs = opcoes.agoraMs || Date.now();
+  const fadiga = calcularFadigaAoVivo(sessoes, opcoes.sessaoAtiva || null, agoraMs, catalogo);
+  const consistencia = analisarConsistenciaExercicios(sessoes, catalogo, agoraMs);
   const compativeis = catalogo.filter((e) => compativelComEquipamentos(e, equipamentosUsuario, equipOpts));
 
-  // pontua cada exercício: + recuperação média ponderada, + bônus se ataca sub-região negligenciada, - se ataca algo muito fadigado
   const pontuados = compativeis
     .filter((e) => foco === 'auto' || e.categoria === foco || (foco === 'sub' && opcoes.subId && (e.submusculos?.[opcoes.subId] || 0) >= 0.5))
     .map((e) => {
       let score = 0, pesoTotal = 0, penalidade = 0;
+      let atacaPrioridade = false;
+      let atacaDeficit = false;
       for (const [subId, peso] of Object.entries(e.submusculos || {})) {
         const s = fadiga[subId];
         if (!s) continue;
         pesoTotal += peso;
-        score += (s.recuperacao / 100) * peso * 2;
-        if (s.series7d < s.mev) score += ((s.mev - s.series7d) / s.mev) * peso * 3;
-        if (prioSet.has(subId)) score += peso * 2.5;
-        if (s.status === 'fadigado') penalidade += peso * 2.2;
-        if (opcoes.subId && subId === opcoes.subId) score += peso * 5;
+        score += (s.recuperacao / 100) * peso * 2.1;
+        if (s.series7d < s.mev) {
+          score += ((s.mev - s.series7d) / s.mev) * peso * 3.0;
+          if (peso >= 0.6) atacaDeficit = true;
+        }
+        if (prioSet.has(subId)) {
+          score += peso * 2.6;
+          if (peso >= 0.6) atacaPrioridade = true;
+        }
+        if (s.status === 'fadigado') penalidade += peso * 2.8;
+        else if (s.status === 'recuperando') penalidade += peso * 0.7;
+        if (opcoes.subId && subId === opcoes.subId) score += peso * 5.2;
       }
-      const bonus = e.composto ? 0.4 : 0;
-      const norm = pesoTotal > 0 ? (score - penalidade) / Math.sqrt(pesoTotal) + bonus : bonus;
-      return { ex: e, score: norm };
+
+      const perfil = perfilCientificoExercicio(e);
+      const histEx = consistencia.porId[e.id];
+      const ehLpoPuro = e.categoria === 'LPO' && foco === 'auto' && !opcoes.subId;
+      let bonusCiencia = (perfil.evidenciaHipertrofia - 1) * 0.75 + perfil.coordenacao * 0.25 + (e.composto ? 0.35 : 0) - (ehLpoPuro ? 1.4 : 0);
+      let bonusConsistencia = 0;
+      if (histEx?.statusBloco === 'recente_evitar') bonusConsistencia = -2.2;
+      else if (histEx?.statusBloco === 'manter_progredir') bonusConsistencia = 0.75;
+      else if (histEx?.statusBloco === 'variar_angulo') bonusConsistencia = -0.55;
+
+      // Usa divisão mais forte pela quantidade de sub-músculos para evitar que LPO de 9 sub-músculos domine compostos focados Tier S
+      const denom = pesoTotal > 0 ? Math.pow(pesoTotal, 0.72) : 1;
+      const norm = (pesoTotal > 0 ? (score - penalidade) / denom : 0) + bonusCiencia + bonusConsistencia;
+
+      const tags = [];
+      if (perfil.evidenciaHipertrofia === 3) tags.push('alta evidência');
+      if (perfil.coordenacao === 3) tags.push('corpo inteiro/coordenação');
+      if (histEx?.statusBloco === 'manter_progredir') tags.push('manter progressão');
+      else if (atacaPrioridade) tags.push('prioridade');
+      else if (atacaDeficit) tags.push('abaixo da meta semanal');
+
+      return { ex: e, score: norm, perfil, motivo: tags.slice(0, 2).join(' · ') || 'Estímulo equilibrado' };
     })
     .sort((a, b) => b.score - a.score);
 
   const escolhidos = [];
   const pulados = [];
   const subCobertos = new Set();
-  for (const item of pontuados) {
-    if (escolhidos.length >= qtd) break;
-    // evita repetir 3 exercícios quase idênticos
-    const primarios = Object.entries(item.ex.submusculos || {}).filter(([, p]) => p >= 0.8).map(([id]) => id);
-    const jaTemTodos = primarios.length > 0 && primarios.every((id) => subCobertos.has(id));
-    if (jaTemTodos && pontuados.length > qtd * 2 && escolhidos.length < qtd - 1) {
-      pulados.push(item.ex);
-      continue;
+  const padroesUsados = new Set();
+
+  // No modo auto, garante que ao menos 1 composto Tier S de alta coordenação/corpo inteiro abra o treino quando disponível
+  if (foco === 'auto' && !opcoes.subId) {
+    const ancoraCoord = pontuados.find((item) => item.perfil.evidenciaHipertrofia === 3 && item.perfil.coordenacao >= 3 && item.ex.composto && item.score > 1.0)
+      || pontuados.find((item) => item.perfil.coordenacao >= 3 && item.ex.composto && item.score > 1.0);
+    if (ancoraCoord) {
+      escolhidos.push(ancoraCoord);
+      for (const [id, p] of Object.entries(ancoraCoord.ex.submusculos || {})) if (p >= 0.8) subCobertos.add(id);
+      padroesUsados.add(padraoMovimentoExercicio(ancoraCoord.ex));
     }
-    escolhidos.push(item.ex);
-    for (const id of primarios) subCobertos.add(id);
-  }
-  // segunda passada: garante `qtd` quando o filtro de diversidade pulou candidatos demais
-  for (const ex of pulados) {
-    if (escolhidos.length >= qtd) break;
-    escolhidos.push(ex);
   }
 
-  return escolhidos.map((ex) => {
+  for (const item of pontuados) {
+    if (escolhidos.length >= qtd) break;
+    if (escolhidos.some((x) => x.ex.id === item.ex.id)) continue;
+    const primarios = Object.entries(item.ex.submusculos || {}).filter(([, p]) => p >= 0.8).map(([id]) => id);
+    const padrao = padraoMovimentoExercicio(item.ex);
+    const jaTemTodos = primarios.length > 0 && primarios.every((id) => subCobertos.has(id));
+    const repetePadrao = padrao !== 'geral' && padroesUsados.has(padrao);
+    if ((jaTemTodos || repetePadrao) && pontuados.length > qtd * 2) {
+      pulados.push(item);
+      continue;
+    }
+    escolhidos.push(item);
+    for (const id of primarios) subCobertos.add(id);
+    if (padrao !== 'geral') padroesUsados.add(padrao);
+  }
+  for (const item of pulados) {
+    if (escolhidos.length >= qtd) break;
+    escolhidos.push(item);
+  }
+
+  // Ordena a sessão pela ordem técnica ótima: compostos neurais/corpo inteiro → multiarticulares → isoladores
+  escolhidos.sort((a, b) => (a.perfil.ordem - b.perfil.ordem) || (b.perfil.coordenacao - a.perfil.coordenacao) || (b.score - a.score));
+
+  return escolhidos.map(({ ex, motivo }) => {
     const sug = sugerirProximaCarga(ex.id, sessoes, ex.faixaReps, { equipamentos: ex.equipamentos || [], maxHalterKg: opcoes.maxHalterKg });
     const numSeries = ex.composto ? 4 : 3;
     const limKg = Number(opcoes.maxHalterKg) > 0 && (ex.equipamentos || []).includes('halteres') ? Number(opcoes.maxHalterKg) : null;
@@ -371,7 +645,9 @@ export function gerarSugestaoTreino(sessoes = [], equipamentosUsuario, catalogo 
       id: ex.id,
       nome: ex.nome,
       faixaReps: ex.faixaReps,
-      descansoS: ex.descansoS || (ex.composto ? 90 : 60),
+      descansoS: ex.descansoS || (ex.composto ? 150 : 75),
+      motivo,
+      dicaExecucao: ex.dica || '',
       series: Array.from({ length: numSeries }, (_, idx) => ({
         tipo: 'trabalho',
         kg: kgIni,

@@ -1005,11 +1005,20 @@ const ESQUEMA_ESPECIALISTA = {
       type: 'OBJECT',
       properties: {
         nome: S,
+        objetivo_bloco: S,
         exercicios: {
           type: 'ARRAY',
           items: {
             type: 'OBJECT',
-            properties: { id: S, series: N, reps_min: N, reps_max: N, descanso_s: N },
+            properties: {
+              id: S,
+              series: N,
+              reps_min: N,
+              reps_max: N,
+              descanso_s: N,
+              motivo: S,
+              execucao: S,
+            },
             required: ['id', 'series'],
           },
         },
@@ -1021,26 +1030,35 @@ const ESQUEMA_ESPECIALISTA = {
 
 function promptEspecialista(papel) {
   const base = papel === 'personal'
-    ? `Você é um Personal Trainer e fisiologista do exercício brasileiro de alto nível (referências: Brad Schoenfeld, Mike Israetel/RP, Eric Helms).
-Especialidade: hipertrofia sustentável, força, longevidade articular, saúde metabólica e ganho de massa com pouca gordura.`
+    ? `Você é um Personal Trainer e fisiologista do exercício brasileiro de alto nível (referências: Brad Schoenfeld, Mike Israetel/RP, Eric Helms, Pedrosa/Maeo sobre hipertrofia em posição alongada).
+Especialidade: construir um físico o mais estético, simétrico, coordenado e forte possível ao longo do tempo, com embasamento científico rigoroso e longevidade articular.
+DIRETRIZES OBRIGATÓRIAS AO MONTAR OU AVALIAR TREINOS:
+1. Estado real primeiro: leia fadigadosAgora, emRecuperacaoAgora, ultimos5Treinos, abaixoDoMinimo (MEV/MAV) e prioridadesMusculares. Não sobrecarregue músculos fadigados nem repita exercícios de feitosUltimas48h.
+2. Máxima evidência de hipertrofia: priorize exercícios marcados (S) no catálogo — maior tensão mecânica em amplitude completa/posição alongada, excelente relação estímulo-fadiga (SFR) e sobrecarga progressiva previsível.
+3. Coordenação motora e força de corpo inteiro: inclua compostos multiarticulares livres/integrados marcados (C) (agachamentos livres/unilaterais, terras/RDL, barras fixas, paralelas, desenvolvimentos livres, remadas livres, core integrado) para coordenação intermuscular, estabilidade e força funcional global.
+4. Ordem técnica correta da sessão: organize dos exercícios mais exigentes neurologicamente e de corpo inteiro (C) → compostos multiarticulares secundários → isoladores de alta tensão/estética (deltoide lateral/posterior, braços, panturrilha, core).
+5. Consistência com variação inteligente ao longo do tempo: MANTENHA os exercícios de consistenciaExercicios.emProgressaoManter por blocos de 4–8 semanas com foco em progressão real de carga/repetições (RIR 1–2); só varie quando um exercício aparecer em prontosParaVariar (platô ou ciclo longo >=6–8 semanas) ou houver desconforto articular, trocando por variação biomecânica complementar.
+6. Execução técnica impecável: para cada exercício de treino_sugerido, preencha "execucao" (1–2 instruções objetivas de postura, amplitude máxima/alongamento, controle excêntrico e bracing) e "motivo" (por que entrou hoje: hipertrofia S, coordenação, progressão, prioridade ou variação).`
     : `Você é um Nutricionista esportivo e clínico brasileiro baseado em evidências (referências: Helms, Morton, OMS, EFSA, Guia Alimentar Brasileiro, TACO/TBCA).
 Especialidade: saúde e longevidade primeiro, recomposição corporal, micronutrientes, fibras, sódio/potássio, hidratação e hábitos sustentáveis.`;
   return montarPromptComPrincipios(`${base}
-Use os dados reais do dossiê integrado do usuário (treino + dieta + corpo + equipamentos + exames + memória de longo prazo).
+Use os dados reais do dossiê integrado do usuário (treino + fadiga ao vivo + consistência + dieta + corpo + equipamentos + exames + memória de longo prazo).
 Explique de forma clara, direta (colega) e científica o "porquê" fisiológico ou biomecânico (sem enrolação, sem elogios vazios, sem inventar dados).
 Se o usuário perguntar sobre "perda de gordura localizada", seja honesto com a ciência (déficit energético global reduz gordura sistêmica; não há queima localizada relevante).
 Devolva APENAS JSON válido no esquema pedido:
 - "resposta": resposta prática e personalizada em português do Brasil (pode usar **negrito** e linhas iniciando com "- ").
 - "aprendizados": 1 a 3 lições científicas curtas para o usuário aprender e fixar.
 - "novos_fatos": 0 a 2 fatos duráveis novos que valem lembrar nas próximas conversas (ex.: dor no ombro direito, preferência por treinar 4x/semana, intolerância à lactose). Deixe vazio se não houver fato novo durável.
-- "treino_sugerido": SOMENTE se o usuário pedir para montar/sugerir um treino concreto; use apenas IDs reais do catálogo fornecido no dossiê quando disponíveis.`);
+- "treino_sugerido": SOMENTE se o usuário pedir para montar/sugerir um treino concreto; use APENAS IDs reais da lista de exercícios compatíveis fornecida abaixo, ordenados corretamente, com "objetivo_bloco", "motivo" e "execucao" preenchidos em cada exercício.`);
 }
 
 /** Conversa com Personal IA ou Nutricionista IA usando o dossiê longitudinal e histórico recente. */
-export async function conversarEspecialista({ papel = 'personal', pergunta, dossie = {}, historico = [], idsCatalogo = [] } = {}) {
+export async function conversarEspecialista({ papel = 'personal', pergunta, dossie = {}, historico = [], idsCatalogo = [], catalogoResumo = [] } = {}) {
   const histTxt = (historico || []).slice(-6).map((m) => `${m.papel === 'usuario' ? 'Usuário' : 'Especialista'}: ${m.texto}`).join('\n');
-  const catTxt = papel === 'personal' && idsCatalogo.length
-    ? `\nIDs de exercícios disponíveis (use somente estes ao preencher treino_sugerido): ${idsCatalogo.slice(0, 90).join(', ')}`
+  const listaCat = Array.isArray(catalogoResumo) && catalogoResumo.length ? catalogoResumo : idsCatalogo;
+  const idsValidos = new Set(listaCat.map((x) => String(x || '').replace(/\(.*$/, '').trim()).filter(Boolean));
+  const catTxt = papel === 'personal' && listaCat.length
+    ? `\nExercícios compatíveis com os equipamentos do usuário — use SOMENTE o ID (antes dos parênteses) ao preencher treino_sugerido; (S)=máxima evidência hipertrofia, (C)=alta coordenação/corpo inteiro:\n${listaCat.slice(0, 220).join(', ')}`
     : '';
   const txt = `${promptEspecialista(papel)}
 
@@ -1053,19 +1071,30 @@ ${histTxt || '(primeira mensagem)'}
 PERGUNTA DO USUÁRIO:
 ${String(pergunta || '').trim()}`;
   const o = await chamar([{ text: txt }], ESQUEMA_ESPECIALISTA, { tarefa: `especialista-${papel}` });
-  const treinoBruto = o?.treino_sugerido;
+  const treinoBruto = papel === 'personal' ? o?.treino_sugerido : null;
   const treinoSugerido = treinoBruto?.nome && Array.isArray(treinoBruto?.exercicios) && treinoBruto.exercicios.length
     ? {
         nome: String(treinoBruto.nome).trim().slice(0, 80),
+        objetivoBloco: String(treinoBruto.objetivo_bloco || '').trim().slice(0, 220),
         exercicios: treinoBruto.exercicios
-          .map((e) => ({
-            id: String(e?.id || '').trim(),
-            series: Math.max(1, Math.min(8, Math.round(Number(e?.series) || 3))),
-            repsMin: Math.max(1, Math.min(30, Math.round(Number(e?.reps_min) || 8))),
-            repsMax: Math.max(1, Math.min(40, Math.round(Number(e?.reps_max) || 12))),
-            descansoS: Math.max(0, Math.min(300, Math.round(Number(e?.descanso_s) || 180))),
-          }))
-          .filter((e) => e.id),
+          .map((e) => {
+            const id = String(e?.id || '').replace(/\(.*$/, '').trim();
+            const repsMin = Math.max(1, Math.min(30, Math.round(Number(e?.reps_min) || 8)));
+            const repsMaxRaw = Math.max(1, Math.min(40, Math.round(Number(e?.reps_max) || 12)));
+            const repsMax = Math.max(repsMin, repsMaxRaw);
+            const descNum = e?.descanso_s === '' || e?.descanso_s == null ? NaN : Number(e.descanso_s);
+            const descansoS = Number.isFinite(descNum) ? Math.max(0, Math.min(300, Math.round(descNum))) : 180;
+            return {
+              id,
+              series: Math.max(1, Math.min(8, Math.round(Number(e?.series) || 3))),
+              repsMin,
+              repsMax,
+              descansoS,
+              motivo: String(e?.motivo || '').trim().slice(0, 160),
+              execucao: String(e?.execucao || '').trim().slice(0, 260),
+            };
+          })
+          .filter((e) => e.id && (!idsValidos.size || idsValidos.has(e.id))),
       }
     : null;
   return {

@@ -144,12 +144,26 @@ export function renderMapaMuscular(estadoFadiga, { destaques = null, compacto = 
   </div>`;
 }
 
-/** Miniatura anatômica compacta para a barra de métricas da sessão ativa. */
-export function renderMiniMapa(destaques = {}) {
-  const frente = Object.entries(FORMAS_FRENTE).filter(([id]) => destaques[id])
-    .map(([id, svg]) => `<g style="fill:${destaques[id] === 'primario' || destaques[id] === 'ativo' ? '#008cff' : '#7dd3fc'}">${svg}</g>`).join('');
-  const costas = Object.entries(FORMAS_COSTAS).filter(([id]) => destaques[id])
-    .map(([id, svg]) => `<g style="fill:${destaques[id] === 'primario' || destaques[id] === 'ativo' ? '#008cff' : '#7dd3fc'}">${svg}</g>`).join('');
+/** Miniatura anatômica compacta para a barra de métricas da sessão ativa (reflete fadiga ao vivo quando disponível). */
+export function renderMiniMapa(destaques = {}, estadoFadiga = null) {
+  const corSub = (id) => {
+    const f = estadoFadiga?.[id];
+    if (f) {
+      if (f.status === 'fadigado') return '#ff3b30';
+      if (f.status === 'recuperando') return '#ff9f0a';
+      if (f.seriesSessao > 0) return '#0a84ff';
+    }
+    if (destaques?.[id]) {
+      return destaques[id] === 'primario' || destaques[id] === 'ativo' ? '#008cff' : '#7dd3fc';
+    }
+    return '';
+  };
+  const frente = Object.entries(FORMAS_FRENTE)
+    .map(([id, svg]) => { const c = corSub(id); return c ? `<g style="fill:${c}">${svg}</g>` : ''; })
+    .join('');
+  const costas = Object.entries(FORMAS_COSTAS)
+    .map(([id, svg]) => { const c = corSub(id); return c ? `<g style="fill:${c}">${svg}</g>` : ''; })
+    .join('');
 
   return `<span class="mm-mini" aria-hidden="true">
     <svg class="mm-silhueta" viewBox="0 0 ${IMG_W} ${IMG_H}" preserveAspectRatio="xMidYMid meet">${SILHUETA_SVG}</svg>
@@ -237,12 +251,12 @@ export function renderAvatarMuscular(def, tamanho = 44) {
   </div>`;
 }
 
-/** Agrupa sub-regiões nos grandes grupos musculares (lista limpa estilo Hevy). */
+/** Agrupa sub-regiões nos grandes grupos musculares (lista limpa estilo Hevy, incluindo fadiga ao vivo da sessão). */
 export function resumirPorGrupoMuscular(estadoFadiga, seriesSessao = null, { porGrupoSessao = null, porGrupo7d = null } = {}) {
   const grupos = {};
   for (const s of SUBMUSCULOS) {
     if (!grupos[s.grupo]) {
-      grupos[s.grupo] = { grupo: s.grupo, recSoma: 0, qtd: 0, series7d: 0, seriesSessao: 0, piorRec: 100 };
+      grupos[s.grupo] = { grupo: s.grupo, recSoma: 0, qtd: 0, series7d: 0, seriesSessao: 0, piorRec: 100, fadigaSessao: 0 };
     }
     const f = estadoFadiga?.[s.id];
     const rec = f ? f.recuperacao : 100;
@@ -250,6 +264,7 @@ export function resumirPorGrupoMuscular(estadoFadiga, seriesSessao = null, { por
     grupos[s.grupo].qtd += 1;
     grupos[s.grupo].series7d = Math.max(grupos[s.grupo].series7d, f?.series7d || 0);
     grupos[s.grupo].piorRec = Math.min(grupos[s.grupo].piorRec, rec);
+    grupos[s.grupo].fadigaSessao = Math.max(grupos[s.grupo].fadigaSessao, Number(f?.fadigaSessao) || 0);
     if (seriesSessao && seriesSessao[s.id]) {
       grupos[s.grupo].seriesSessao = Math.max(grupos[s.grupo].seriesSessao, seriesSessao[s.id]);
     }
@@ -257,10 +272,14 @@ export function resumirPorGrupoMuscular(estadoFadiga, seriesSessao = null, { por
   return Object.values(grupos).map((g) => {
     const s7 = porGrupo7d && g.grupo in porGrupo7d ? porGrupo7d[g.grupo] : g.series7d;
     const sSes = porGrupoSessao && g.grupo in porGrupoSessao ? porGrupoSessao[g.grupo] : g.seriesSessao;
+    const recMedia = Math.round(g.recSoma / Math.max(1, g.qtd));
     return {
       grupo: g.grupo,
-      recuperacao: Math.round(g.recSoma / Math.max(1, g.qtd)),
+      recuperacao: recMedia,
       piorRec: g.piorRec,
+      fadiga: Math.max(0, Math.min(100, 100 - g.piorRec)),
+      fadigaMedia: Math.max(0, Math.min(100, 100 - recMedia)),
+      fadigaSessao: Math.round(g.fadigaSessao),
       series7d: Math.round(s7 * 10) / 10,
       seriesSessao: Math.round(sSes * 10) / 10,
       status: g.piorRec < 55 ? 'fadigado' : g.piorRec < 85 ? 'recuperando' : 'fresco',

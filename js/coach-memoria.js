@@ -1,8 +1,8 @@
 // coach-memoria.js — dossiê longitudinal integrado (treino + dieta + corpo + despensa + memória)
 // e funções puras para persistência de fatos e histórico dos especialistas IA. Sem imports de DOM.
 
-import { SUBMUSCULO_POR_ID } from './exercicios.js';
-import { calcular1RM, volumeSessao } from './treino.js';
+import { SUBMUSCULO_POR_ID, compativelComEquipamentos } from './exercicios.js';
+import { calcular1RM, volumeSessao, calcularFadigaAoVivo, analisarConsistenciaExercicios, perfilCientificoExercicio, ordenarSessoes, contarSeriesPorGrupo } from './treino.js';
 import { totalDia, distribuicaoRefeicoes, REFEICOES_PADRAO } from './diary.js';
 import { metaAguaEFSA, ultimosValoresExames, alertasExames } from './nutri-plus.js';
 
@@ -66,7 +66,22 @@ function resumirPesos(pesos = [], pesoPerfil = null) {
 }
 
 /**
- * Monta um dossiê compacto (~1,5–2 KB) juntando Treino + Dieta + Corpo + Despensa + Memória
+ * Monta lista compacta de TODOS os exercícios compatíveis com os equipamentos do usuário para o Personal IA,
+ * indicando evidência científica de hipertrofia (S = Tier S) e coordenação/corpo inteiro (C).
+ */
+export function resumirCatalogoPersonal(catalogo = [], equipamentosUsuario = [], equipOpts = {}) {
+  const compat = (catalogo || []).filter((e) => e && !e.extra && compativelComEquipamentos(e, equipamentosUsuario, equipOpts));
+  return compat.map((e) => {
+    const p = perfilCientificoExercicio(e);
+    const flags = [];
+    if (p.evidenciaHipertrofia === 3) flags.push('S');
+    if (p.coordenacao === 3) flags.push('C');
+    return flags.length ? `${e.id}(${flags.join(',')})` : e.id;
+  });
+}
+
+/**
+ * Monta um dossiê compacto (~2–2,5 KB) juntando Treino + Fadiga ao vivo + Consistência + Dieta + Corpo + Despensa + Memória
  * para enviar ao Personal IA e ao Nutricionista IA com embasamento longitudinal.
  */
 export function montarDossieIntegrado({
@@ -78,6 +93,7 @@ export function montarDossieIntegrado({
   pesos = [],
   despensa = [],
   sessoes = [],
+  sessaoAtiva = null,
   rotinas = [],
   fadiga = {},
   catalogo = [],
@@ -90,8 +106,12 @@ export function montarDossieIntegrado({
   const pesoInfo = resumirPesos(pesos, perfil?.peso);
   const pesoKg = pesoInfo.atualKg || Number(perfil?.peso) || 0;
 
-  // --- Treino (28 dias) ---
-  const ses28 = (sessoes || []).filter((s) => (s.fimMs || s.inicioMs || 0) >= ha28);
+  // --- Treino (28–56 dias) + Fadiga ao vivo + Consistência ---
+  const fadigaEfetiva = (fadiga && Object.keys(fadiga).length)
+    ? fadiga
+    : calcularFadigaAoVivo(sessoes, sessaoAtiva, agoraMs, catalogo.length ? catalogo : undefined);
+  const sesOrdenadas = ordenarSessoes(sessoes || []);
+  const ses28 = sesOrdenadas.filter((s) => (s.fimMs || s.inicioMs || 0) >= ha28);
   const volSemanal = Math.round(ses28.reduce((acc, s) => acc + volumeSessao(s).volumeKg, 0) / 4);
   const melhores1RM = new Map();
   for (const s of ses28) {
@@ -110,16 +130,44 @@ export function montarDossieIntegrado({
     .slice(0, 6)
     .map(([ex, rm]) => ({ exercicio: ex, rm1EstKg: r1(rm) }));
 
-  // Séries 7d por grupo e status de fadiga
-  const seriesGrupo = {};
+  const ultimos5Treinos = sesOrdenadas.slice(0, 5).map((s) => ({
+    data: s.data || null,
+    nome: s.nome || 'Treino',
+    exercicios: (s.exercicios || []).slice(0, 8).map((ex) => {
+      const feitas = (ex.series || []).filter((sr) => sr.tipo !== 'aquec' && sr.feita !== false);
+      const maxKg = feitas.reduce((m, sr) => Math.max(m, Number(sr.kg) || 0), 0);
+      return `${ex.id}:${feitas.length}x${maxKg > 0 ? `${r1(maxKg)}kg` : 'pc'}`;
+    }),
+  }));
+
+  const consistencia = analisarConsistenciaExercicios(sessoes, catalogo.length ? catalogo : undefined, agoraMs);
+
+  const ha7d = agoraMs - 7 * 86400000;
+  const sessoes7d = sesOrdenadas.filter((s) => (s.fimMs || s.inicioMs || 0) >= ha7d);
+  const sesAtivaValida = sessaoAtiva?.exercicios?.length && !(sessaoAtiva.id && sesOrdenadas.some((s) => s?.id === sessaoAtiva.id))
+    ? sessaoAtiva : null;
+  // Contagem científica real por grande grupo (sem somar sub-regiões do mesmo grupo)
+  const seriesGrupo = contarSeriesPorGrupo(
+    sesAtivaValida ? [...sessoes7d, sesAtivaValida] : sessoes7d,
+    catalogo.length ? catalogo : undefined,
+  );
   const fadigados = [];
+  const emRecuperacao = [];
   const negligenciados = [];
-  for (const [id, info] of Object.entries(fadiga || {})) {
+  const trabalhadosHoje = [];
+  for (const [id, info] of Object.entries(fadigaEfetiva || {})) {
     const sub = SUBMUSCULO_POR_ID[id];
-    const g = sub?.grupo || 'Outros';
-    seriesGrupo[g] = r1((seriesGrupo[g] || 0) + (Number(info.series7d) || 0));
-    if (info.status === 'fadigado') fadigados.push(`${sub?.curto || id} (${info.recuperacao}%)`);
-    else if (info.negligenciado) negligenciados.push(`${sub?.curto || id} (${r1(info.series7d)}/${info.mev})`);
+    const nomeC = sub?.curto || id;
+    if (info.status === 'fadigado') {
+      fadigados.push(`${nomeC} (fadiga ${info.fadiga}%, ~${info.horasAteRecuperar || 0}h)`);
+    } else if (info.status === 'recuperando') {
+      emRecuperacao.push(`${nomeC} (fadiga ${info.fadiga}%)`);
+    } else if (info.negligenciado) {
+      negligenciados.push(`${nomeC} (${r1(info.series7d)}/${info.mev})`);
+    }
+    if ((Number(info.seriesSessao) || 0) > 0) {
+      trabalhadosHoje.push(`${nomeC} (${r1(info.seriesSessao)} sér., fadiga ${info.fadiga}%)`);
+    }
   }
 
   // --- Dieta (14 dias) ---
@@ -192,8 +240,16 @@ export function montarDossieIntegrado({
       rotinasAtuais: (rotinas || []).slice(0, 6).map((r) => r.nome),
       seriesSemanaPorGrupo: seriesGrupo,
       metasVolumeSemana: cfgTreino.metasVolume || null,
-      fadigadosAgora: fadigados.slice(0, 6),
-      abaixoDoMinimo: negligenciados.slice(0, 6),
+      fadigadosAgora: fadigados.slice(0, 8),
+      emRecuperacaoAgora: emRecuperacao.slice(0, 8),
+      abaixoDoMinimo: negligenciados.slice(0, 8),
+      ultimos5Treinos,
+      consistenciaExercicios: {
+        emProgressaoManter: consistencia.emProgressao.slice(0, 8).map((x) => `${x.id} (${x.semanasAtivas}sem, ${x.execucoes}x${x.melhor1RM > 0 ? `, 1RM~${x.melhor1RM}kg` : ''})`),
+        prontosParaVariar: consistencia.prontosParaVariar.slice(0, 5).map((x) => `${x.id} (${x.motivo})`),
+        feitosUltimas48h: consistencia.recentes48h.slice(0, 10),
+      },
+      ...(trabalhadosHoje.length ? { treinoEmAndamentoAgora: { nome: sessaoAtiva?.nome || 'Treino ativo', musculosTrabalhados: trabalhadosHoje.slice(0, 8) } } : {}),
       topPRs,
       mesocicloAtivo: cfgTreino.mesociclo ? { nome: cfgTreino.mesociclo.nome, semanasAcumulo: cfgTreino.mesociclo.semanasAcumulo } : null,
       feedbacksRP: Object.keys(cfgTreino.feedbacksRP || {}).slice(0, 8).map((id) => ({ id, acao: cfgTreino.feedbacksRP[id]?.acao })),

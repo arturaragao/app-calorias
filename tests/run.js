@@ -1731,7 +1731,7 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
       throw new Error('graficoExercicioSVG sem pontos/tooltip interativos');
     }
     const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-    if (!sw.includes("const VERSAO = 'v61'")) throw new Error('sw.js não está em v61');
+    if (!sw.includes("const VERSAO = 'v62'")) throw new Error('sw.js não está em v62');
     if (/caches\.open\([^)]*midia/.test(sw) || sw.includes("resp.type === 'opaque'")) {
       throw new Error('sw.js ainda faz cache opaco pesado!');
     }
@@ -3569,6 +3569,151 @@ t('Ponte: com agy pausado o app pede ao Claude; sem pausa mantém a escolha', ()
     // Busca por nome não mistura equipamento incompatível (halter vs barra)
     const porNome = EM61.imagensExercicio('custom-pant-1', 'Panturrilha Unilateral com Halter');
     eq(porNome?.repcountSlug, 'single-leg-calf-raise');
+  });
+}
+
+// ---------- v62: fadiga muscular ao vivo no treino + montagem científica de treinos e Personal IA ----------
+{
+  const TR62 = await import('../js/treino.js');
+  const EX62 = await import('../js/exercicios.js');
+  const MM62 = await import('../js/mapa-muscular.js');
+  const CM62 = await import('../js/coach-memoria.js');
+
+  t('v62: calcularFadigaAoVivo soma apenas séries concluídas da sessão ativa sobre a fadiga prévia', () => {
+    const agora = Date.parse('2026-12-24T12:00:00Z');
+    const sesAnt = [{
+      id: 'w-ant',
+      data: '2026-12-23',
+      fimMs: agora - 24 * 3600000,
+      exercicios: [{
+        id: 'supino-reto-barra',
+        series: [
+          { tipo: 'trabalho', kg: 80, reps: 8, feita: true },
+          { tipo: 'trabalho', kg: 80, reps: 8, feita: true },
+        ],
+      }],
+    }];
+    const sesAtiva = {
+      id: 'w-hoje',
+      nome: 'Treino de Hoje',
+      inicioMs: agora - 1800000,
+      exercicios: [
+        {
+          id: 'supino-inclinado-halter',
+          series: [
+            { tipo: 'aquec', kg: 14, reps: 12, feita: true },
+            { tipo: 'trabalho', kg: 24, reps: 10, feita: true },
+            { tipo: 'trabalho', kg: 24, reps: 10, feita: true },
+            { tipo: 'trabalho', kg: 24, reps: 10, feita: true },
+            { tipo: 'trabalho', kg: 24, reps: 10, feita: false }, // ainda não feita
+          ],
+        },
+      ],
+    };
+    const fSemAtiva = TR62.calcularFadigaAoVivo(sesAnt, null, agora, EX62.EXERCICIOS);
+    const fAoVivo = TR62.calcularFadigaAoVivo(sesAnt, sesAtiva, agora, EX62.EXERCICIOS);
+    if (!(fAoVivo.peito_sup.fadiga > fSemAtiva.peito_sup.fadiga)) {
+      throw new Error(`esperava peito_sup subir fadiga ao vivo: antes=${fSemAtiva.peito_sup.fadiga}, agora=${fAoVivo.peito_sup.fadiga}`);
+    }
+    eq(fAoVivo.peito_sup.seriesSessao, 3);
+    eq(fAoVivo.peito_sup.fadigaAntes, fSemAtiva.peito_sup.fadiga);
+    eq(fAoVivo.peito_sup.fadigaSessao, fAoVivo.peito_sup.fadiga - fSemAtiva.peito_sup.fadiga);
+    // Músculo não trabalhado hoje não ganha fadigaSessao
+    eq(fAoVivo.pant_gastro.fadigaSessao, 0);
+    eq(fAoVivo.pant_gastro.seriesSessao, 0);
+    // Se sessaoAtiva já tiver o mesmo ID de uma sessão salva em sessoes, não duplica fadiga
+    const fDup = TR62.calcularFadigaAoVivo(sesAnt, { ...sesAtiva, id: 'w-ant' }, agora, EX62.EXERCICIOS);
+    eq(fDup.peito_sup.fadiga, fSemAtiva.peito_sup.fadiga);
+    eq(fDup.peito_sup.fadigaSessao, 0);
+
+    // Mini-mapa e resumo por grupo refletem fadiga ao vivo
+    const mini = MM62.renderMiniMapa({}, fAoVivo);
+    if (!mini.includes('#ff3b30') && !mini.includes('#ff9f0a') && !mini.includes('#0a84ff')) {
+      throw new Error('renderMiniMapa não refletiu cores de fadiga ao vivo');
+    }
+    const grps = MM62.resumirPorGrupoMuscular(fAoVivo);
+    const peito = grps.find((g) => g.grupo === 'Peitoral');
+    if (!peito || !(peito.fadiga > 0) || !(peito.fadigaSessao > 0)) {
+      throw new Error('resumirPorGrupoMuscular não propagou fadiga/fadigaSessao: ' + JSON.stringify(peito));
+    }
+  });
+
+  t('v62: perfil científico, consistência/variação e ordem biomecânica em gerarSugestaoTreino', () => {
+    const agora = Date.parse('2026-12-24T12:00:00Z');
+    const pAg = TR62.perfilCientificoExercicio(EX62.buscarExercicio('agachamento-livre'));
+    eq(pAg.evidenciaHipertrofia, 3);
+    eq(pAg.coordenacao, 3);
+    eq(pAg.ordem, 1);
+
+    const pExt = TR62.perfilCientificoExercicio(EX62.buscarExercicio('cadeira-extensora'));
+    eq(pExt.evidenciaHipertrofia, 3);
+    eq(pExt.ordem, 3);
+
+    // Histórico: supino-reto-barra progredindo há 3 semanas (manter); rosca-direta-barra estagnada há 6 semanas (variar); agachamento feito ontem (evitar 48h)
+    const dia = 86400000;
+    const hist = [
+      { id: 's1', fimMs: agora - 42 * dia, exercicios: [{ id: 'rosca-direta-barra', series: [{ tipo: 'trabalho', kg: 30, reps: 10, feita: true }] }] },
+      { id: 's2', fimMs: agora - 35 * dia, exercicios: [{ id: 'rosca-direta-barra', series: [{ tipo: 'trabalho', kg: 30, reps: 10, feita: true }] }] },
+      { id: 's3', fimMs: agora - 28 * dia, exercicios: [{ id: 'rosca-direta-barra', series: [{ tipo: 'trabalho', kg: 30, reps: 10, feita: true }] }] },
+      { id: 's4', fimMs: agora - 21 * dia, exercicios: [{ id: 'rosca-direta-barra', series: [{ tipo: 'trabalho', kg: 30, reps: 10, feita: true }] }, { id: 'supino-reto-barra', series: [{ tipo: 'trabalho', kg: 75, reps: 8, feita: true }] }] },
+      { id: 's5', fimMs: agora - 14 * dia, exercicios: [{ id: 'rosca-direta-barra', series: [{ tipo: 'trabalho', kg: 30, reps: 10, feita: true }] }, { id: 'supino-reto-barra', series: [{ tipo: 'trabalho', kg: 77.5, reps: 8, feita: true }] }] },
+      { id: 's6', fimMs: agora - 5 * dia, exercicios: [{ id: 'supino-reto-barra', series: [{ tipo: 'trabalho', kg: 80, reps: 8, feita: true }] }] },
+      { id: 's7', fimMs: agora - 1 * dia, exercicios: [{ id: 'agachamento-livre', series: [{ tipo: 'trabalho', kg: 100, reps: 6, feita: true }, { tipo: 'trabalho', kg: 100, reps: 6, feita: true }, { tipo: 'trabalho', kg: 100, reps: 6, feita: true }, { tipo: 'trabalho', kg: 100, reps: 6, feita: true }] }] },
+    ];
+    const cons = TR62.analisarConsistenciaExercicios(hist, EX62.EXERCICIOS, agora);
+    eq(cons.porId['supino-reto-barra'].statusBloco, 'manter_progredir');
+    eq(cons.porId['rosca-direta-barra'].statusBloco, 'variar_angulo');
+    eq(cons.porId['agachamento-livre'].statusBloco, 'recente_evitar');
+
+    const sug = TR62.gerarSugestaoTreino(hist, EX62.EQUIPAMENTOS_PADRAO, EX62.EXERCICIOS, { qtdExercicios: 5, agoraMs: agora });
+    eq(sug.length, 5);
+    // Não repete agachamento feito ontem (e músculos fadigados)
+    if (sug.some((e) => e.id === 'agachamento-livre')) throw new Error('não deveria repetir agachamento feito há 24h');
+    // Composto/coordenação vem ordenado antes de isolador
+    const ordens = sug.map((e) => TR62.perfilCientificoExercicio(EX62.buscarExercicio(e.id)).ordem);
+    for (let i = 1; i < ordens.length; i += 1) {
+      if (ordens[i] < ordens[i - 1]) throw new Error('ordem técnica violada (isolador antes de composto): ' + ordens.join(','));
+    }
+    if (!sug.every((e) => e.motivo && e.dicaExecucao)) {
+      throw new Error('exercícios sugeridos devem incluir motivo e dicaExecucao');
+    }
+    // Execução feita há 40h ainda cai em recente_evitar (< 48h exatas)
+    const cons40 = TR62.analisarConsistenciaExercicios(
+      [{ id: 's40', fimMs: agora - 40 * 3600000, exercicios: [{ id: 'supino-reto-barra', series: [{ tipo: 'trabalho', kg: 80, reps: 8, feita: true }] }] }],
+      EX62.EXERCICIOS,
+      agora,
+    );
+    eq(cons40.porId['supino-reto-barra'].statusBloco, 'recente_evitar');
+    // Sem histórico, modo auto não repete 2 exercícios LPO
+    const sugVazio = TR62.gerarSugestaoTreino([], EX62.EQUIPAMENTOS_PADRAO, EX62.EXERCICIOS, { qtdExercicios: 5, agoraMs: agora });
+    const lpos = sugVazio.filter((e) => EX62.buscarExercicio(e.id)?.categoria === 'LPO');
+    if (lpos.length > 1) throw new Error('modo auto sem histórico repetiu LPO demais: ' + sugVazio.map((x) => x.id).join(', '));
+  });
+
+  t('v62: dossiê do Personal IA inclui últimos treinos, consistência, sessão ativa e catálogo completo compatível', () => {
+    const agora = Date.parse('2026-12-24T12:00:00Z');
+    const sesAtiva = {
+      id: 'w-live',
+      nome: 'Superior Live',
+      inicioMs: agora - 1200000,
+      exercicios: [{ id: 'barra-fixa-peso', series: [{ tipo: 'trabalho', kg: 10, reps: 8, feita: true }, { tipo: 'trabalho', kg: 10, reps: 8, feita: true }] }],
+    };
+    const d = CM62.montarDossieIntegrado({
+      perfil: { sexo: 'M', altura: 180, peso: 80, objetivo: 'ganhar' },
+      config: { equipamentosCasa: EX62.EQUIPAMENTOS_PADRAO, projeto: { fase: 'bulking', prioridades: ['delt_lat'] } },
+      sessoes: [{ id: 's-1', data: '2026-12-20', fimMs: agora - 4 * 86400000, exercicios: [{ id: 'supino-reto-barra', series: [{ tipo: 'trabalho', kg: 80, reps: 8, feita: true }] }] }],
+      sessaoAtiva: sesAtiva,
+      catalogo: EX62.EXERCICIOS,
+      agoraMs: agora,
+    });
+    if (!d.treino28d.ultimos5Treinos?.length) throw new Error('faltou ultimos5Treinos no dossiê');
+    if (!d.treino28d.consistenciaExercicios?.emProgressaoManter?.length) throw new Error('faltou consistenciaExercicios');
+    if (!d.treino28d.treinoEmAndamentoAgora?.musculosTrabalhados?.length) throw new Error('faltou treinoEmAndamentoAgora');
+
+    const resumoCat = CM62.resumirCatalogoPersonal(EX62.EXERCICIOS, EX62.EQUIPAMENTOS_PADRAO);
+    if (!resumoCat.some((x) => x.startsWith('puxada-triangulo-polia'))) throw new Error('catálogo do Personal cortou exercícios após índice 90');
+    if (!resumoCat.some((x) => x === 'barra-fixa-peso(S,C)')) throw new Error('faltou marcação (S,C) em barra-fixa-peso');
+    if (resumoCat.some((x) => x.startsWith('leg-press-45'))) throw new Error('catálogo do Personal incluiu máquina incompatível com casa');
   });
 }
 
