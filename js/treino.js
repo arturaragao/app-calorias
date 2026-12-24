@@ -1,7 +1,7 @@
 // treino.js — motor puro de treino: 1RM, anilhas, progressão dupla, fadiga/recuperação por sub-região,
 // detector de musculatura negligenciada, gerador inteligente de sessão e importação de CSV do Hevy.
 
-import { SUBMUSCULOS, SUBMUSCULO_POR_ID, EXERCICIOS, buscarExercicio, compativelComEquipamentos } from './exercicios.js';
+import { SUBMUSCULOS, SUBMUSCULO_POR_ID, EXERCICIOS, buscarExercicio, compativelComEquipamentos, enriquecerExercicio } from './exercicios.js';
 import { chaveData } from './utils.js';
 
 const LN2 = Math.LN2;
@@ -786,39 +786,234 @@ export function gerarSeriesAquecimento(cargaTrabalhoKg, {
   return [...mapa.values()].sort((a, b) => a.kg - b.kg);
 }
 
+const normPadrao = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[-_]+/g, ' ');
+
+const FAMILIA_PADRAO = {
+  empurrar_horiz: 'peito_empurrar',
+  empurrar_inclinado: 'peito_empurrar',
+  aducao_peito: 'peito_empurrar',
+  empurrar_vert: 'ombro_empurrar',
+  flexao_ombro: 'ombro_empurrar',
+  abducao_ombro: 'ombro_lateral',
+  abducao_horiz_post: 'ombro_post',
+  puxar_vert: 'costas_puxar',
+  puxar_horiz: 'costas_puxar',
+  elevacao_escapular: 'trapezio',
+  flexao_cotovelo: 'biceps',
+  extensao_cotovelo: 'triceps',
+  antebraco: 'antebraco',
+  agachar_bilateral: 'perna_quad',
+  agachar_unilateral: 'perna_quad',
+  extensao_joelho: 'perna_quad',
+  dobradica_quadril: 'perna_post',
+  flexao_joelho: 'perna_post',
+  extensao_quadril_gluteo: 'gluteo',
+  abducao_quadril: 'gluteo_med',
+  aducao_quadril: 'adutor',
+  panturrilha_pe: 'panturrilha',
+  panturrilha_sentado: 'panturrilha',
+  core_flexao: 'core',
+  core_estabilidade: 'core',
+  core_rotacao: 'core',
+  lpo: 'lpo',
+};
+
+/** Classifica o padrão de movimento biomecânico do exercício para melhorar a troca por semelhantes. */
+export function padraoMovimentoExercicio(ex) {
+  if (!ex) return 'geral';
+  const ref = normPadrao(`${ex.id || ''} ${ex.nome || ''}`);
+  const subs = ex.submusculos || {};
+  const topSub = Object.entries(subs).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+
+  if (/\b(arranco|snatch|arremesso|clean|jerk|thruster)\b/.test(ref) || ex.categoria === 'LPO') return 'lpo';
+  if (/panturrilha|calf|gemeos|soleo/.test(ref) || topSub === 'pant_gastro' || topSub === 'pant_soleo') {
+    return /sentad|seated|joelho 90/.test(ref) || topSub === 'pant_soleo' ? 'panturrilha_sentado' : 'panturrilha_pe';
+  }
+  if (/encolhimento|shrug/.test(ref)) return 'elevacao_escapular';
+  if (/punho|wrist|farmer|fazendeiro/.test(ref) || topSub === 'antebraco') return 'antebraco';
+  if (/elevacao de pernas|hanging leg raise/.test(ref)) return 'core_flexao';
+  if (/abdutora|abducao|elevacao lateral de perna|side lying leg raise/.test(ref) || topSub === 'gluteo_med') return 'abducao_quadril';
+  if (/adutora|aducao|cossack|cossaco/.test(ref) || topSub === 'adutores') return 'aducao_quadril';
+  if (/elevacao pelvica|hip thrust|ponte de gluteo|glute bridge|coice de gluteo|glute kickback/.test(ref)) return 'extensao_quadril_gluteo';
+  if ((/triceps|testa|frances|mergulho|paralela.*triceps|flexao diamante|skull|pushdown|supino pegada fechada/.test(ref))
+    || (/coice.*halter/.test(ref) && !/gluteo/.test(ref))) {
+    return 'extensao_cotovelo';
+  }
+  if (/mesa flexora|cadeira flexora|flexora|flexao de perna|leg curl|hamstring curl|nordic/.test(ref)) return 'flexao_joelho';
+  if (/rosca|biceps|curl/.test(ref) && !/leg curl|hamstring|nordic|flexora|punho|wrist/.test(ref)) return 'flexao_cotovelo';
+  if (/crucifixo inverso|face pull|y\/t\/w|rear delt|reverse fly/.test(ref) || topSub === 'delt_post') return 'abducao_horiz_post';
+  if (/elevacao lateral|lateral raise|remada alta|upright row/.test(ref) || topSub === 'delt_lat') return 'abducao_ombro';
+  if (/elevacao frontal|front raise/.test(ref)) return 'flexao_ombro';
+  if (/desenvolvimento|militar|arnold|ohp|shoulder press|overhead press/.test(ref)) return 'empurrar_vert';
+  if (/crucifixo|peck deck|voador|crossover|cable fly|chest fly|butterfly/.test(ref)) return 'aducao_peito';
+  if (/supino inclin|flexao declinada|pes elevados|incline.*press/.test(ref)) return 'empurrar_inclinado';
+  if (/supino|floor press|flexao de braco|flexao inclinada|paralela.*peito|chest dip|bench press|chest press/.test(ref)) return 'empurrar_horiz';
+  if (/barra fixa|puxada|pulldown|pullover|pull up|chin up/.test(ref)) return 'puxar_vert';
+  if (/remada|serrote|row/.test(ref)) return 'puxar_horiz';
+  if (/terra|rdl|stiff|bom dia|good morning|rack pull|deadlift/.test(ref)) return 'dobradica_quadril';
+  if (/extensora|sissy|leg extension/.test(ref)) return 'extensao_joelho';
+  if (/bulgaro|afundo|passada|step up|lunge|split squat/.test(ref)) return 'agachar_unilateral';
+  if (/agachamento|leg press|hack|squat/.test(ref)) return 'agachar_bilateral';
+  if (/prancha|plank|side bridge/.test(ref)) return 'core_estabilidade';
+  if (/giro russo|russian twist|woodchop|lenhador/.test(ref)) return 'core_rotacao';
+  if (/abdominal|crunch|sit up|roda abdominal|ab wheel/.test(ref)) return 'core_flexao';
+
+  // Fallback por músculo primário
+  if (topSub === 'peito_sup') return 'empurrar_inclinado';
+  if (topSub === 'peito_med' || topSub === 'peito_inf') return 'empurrar_horiz';
+  if (topSub === 'latissimo') return 'puxar_vert';
+  if (topSub === 'romboides' || topSub === 'trap_med' || topSub === 'trap_inf') return 'puxar_horiz';
+  if (topSub === 'trap_sup') return 'elevacao_escapular';
+  if (topSub === 'eretores' || topSub === 'isquiotibiais') return 'dobradica_quadril';
+  if (topSub === 'delt_ant') return 'empurrar_vert';
+  if (topSub === 'biceps_longa' || topSub === 'biceps_curta' || topSub === 'braquial') return 'flexao_cotovelo';
+  if (topSub === 'triceps_longa' || topSub === 'triceps_lat_med') return 'extensao_cotovelo';
+  if (topSub === 'quad_vastos' || topSub === 'quad_reto') return 'agachar_bilateral';
+  if (topSub === 'gluteo_max') return 'extensao_quadril_gluteo';
+  if (topSub === 'obliquos') return 'core_rotacao';
+  if (topSub === 'reto_abd') return 'core_flexao';
+  return 'geral';
+}
+
+function cossenoSubmusculos(subsA, subsB) {
+  let dot = 0, normA = 0, normB = 0;
+  const todas = new Set([...Object.keys(subsA || {}), ...Object.keys(subsB || {})]);
+  for (const k of todas) {
+    const a = Math.max(0, Number(subsA?.[k]) || 0);
+    const b = Math.max(0, Number(subsB?.[k]) || 0);
+    // Dá mais peso aos motores primários (>= 0.7) sem perder a normalização do cosseno
+    const w = (a >= 0.7 || b >= 0.7) ? 1.5 : 1.0;
+    dot += w * a * b;
+    normA += w * a * a;
+    normB += w * b * b;
+  }
+  if (!(normA > 0) || !(normB > 0)) return 0;
+  return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+}
+
 /**
  * Busca exercícios equivalentes compatíveis com o equipamento disponível,
- * ranqueados pela sobreposição de sub-músculos (peso maior nos primários >= 0,7) e categoria.
+ * combinando similaridade de cosseno nos sub-músculos, exigência de sobreposição no motor primário
+ * e padrão biomecânico de movimento (evitando falsos positivos por categoria genérica).
  */
 export function equivalentesExercicio(exercicioId, equipamentosUsuario, catalogo = EXERCICIOS, {
   maxHalterKg = null,
   qtdHalteres = 2,
   limite = 6,
   excluirIds = new Set(),
+  exercicioAlvo = null,
+  ignorarEquipamentos = false,
 } = {}) {
-  const alvo = buscarExercicio(exercicioId, catalogo);
+  const encontrado = buscarExercicio(exercicioId, catalogo);
+  const alvo = encontrado
+    || (exercicioAlvo ? enriquecerExercicio({ id: exercicioId, ...exercicioAlvo }) : null);
   if (!alvo) return [];
   const excluir = excluirIds instanceof Set ? excluirIds : new Set(excluirIds || []);
   const alvoSubs = alvo.submusculos || {};
-  const entriesAlvo = Object.entries(alvoSubs);
+  const entriesAlvo = Object.entries(alvoSubs)
+    .map(([k, v]) => [k, Number(v) || 0])
+    .filter(([, v]) => v > 0)
+    .sort((a, b) => b[1] - a[1]);
   if (!entriesAlvo.length) return [];
 
+  const maxAlvo = entriesAlvo[0][1];
+  const limiarAlvo = Math.min(maxAlvo, Math.max(0.7, maxAlvo * 0.85));
+  const primariosAlvo = entriesAlvo.filter(([, v]) => v >= limiarAlvo).map(([k]) => k);
+  const topSubAlvo = entriesAlvo[0][0];
+  const padraoAlvo = padraoMovimentoExercicio(alvo);
+  const famAlvo = FAMILIA_PADRAO[padraoAlvo] || padraoAlvo;
+  const nomeAlvoNorm = normPadrao(alvo.nome || alvo.id);
+
   const candidatos = [];
+  const vistosNome = new Set([nomeAlvoNorm]);
+
   for (const c of catalogo || []) {
     if (!c || c.id === alvo.id || excluir.has(c.id)) continue;
-    if (!compativelComEquipamentos(c, equipamentosUsuario, { maxHalterKg, qtdHalteres })) continue;
-    let score = 0;
-    const emComum = [];
-    for (const [subId, pesoAlvo] of entriesAlvo) {
-      const pesoCand = Number(c.submusculos?.[subId]) || 0;
-      if (pesoCand > 0) {
-        score += Math.min(Number(pesoAlvo) || 0, pesoCand) * ((Number(pesoAlvo) || 0) >= 0.7 ? 2.5 : 1);
-        emComum.push(SUBMUSCULO_POR_ID[subId]?.curto || subId);
-      }
-    }
-    if (c.categoria && c.categoria === alvo.categoria) score += 0.6;
-    if (score <= 0.4) continue;
-    candidatos.push({ exercicio: c, score: Math.round(score * 100) / 100, emComum });
+    if (!ignorarEquipamentos && !compativelComEquipamentos(c, equipamentosUsuario, { maxHalterKg, qtdHalteres })) continue;
+
+    const nomeCandNorm = normPadrao(c.nome || c.id);
+    if (vistosNome.has(nomeCandNorm)) continue;
+
+    const candSubs = c.submusculos || {};
+    const entriesCand = Object.entries(candSubs)
+      .map(([k, v]) => [k, Number(v) || 0])
+      .filter(([, v]) => v > 0)
+      .sort((a, b) => b[1] - a[1]);
+    if (!entriesCand.length) continue;
+
+    const cos = cossenoSubmusculos(alvoSubs, candSubs);
+    const padraoCand = padraoMovimentoExercicio(c);
+    const famCand = FAMILIA_PADRAO[padraoCand] || padraoCand;
+    const mesmoPadrao = padraoAlvo !== 'geral' && padraoCand === padraoAlvo;
+    const mesmaFamilia = famAlvo !== 'geral' && famCand === famAlvo;
+
+    // Exige sobreposição real em pelo menos um músculo primário do alvo (evita panturrilha sugerir agachamento ou bíceps sugerir tríceps)
+    const pesoTopNoCand = Number(candSubs[topSubAlvo]) || 0;
+    const maxPrimCompartilhado = Math.max(0, ...primariosAlvo.map((id) => Number(candSubs[id]) || 0));
+    const maxCand = entriesCand[0][1];
+    const limiarCand = Math.min(maxCand, Math.max(0.7, maxCand * 0.85));
+    const primariosCand = entriesCand.filter(([, v]) => v >= limiarCand).map(([k]) => k);
+    const primCandNoAlvo = Math.max(0, ...primariosCand.map((id) => Number(alvoSubs[id]) || 0));
+
+    if (maxPrimCompartilhado < 0.45 && !(mesmaFamilia && cos >= 0.45)) continue;
+    // Se o músculo principal do candidato nem é trabalhado de forma relevante no alvo, rejeita (ex.: barra fixa como equivalente de rosca isolada)
+    if (primCandNoAlvo < 0.35 && !mesmoPadrao && !mesmaFamilia) continue;
+    if (cos < 0.42 && !mesmoPadrao && !mesmaFamilia) continue;
+
+    let score = cos * 2.0;
+    if (mesmoPadrao) score += 0.95;
+    else if (mesmaFamilia) score += 0.42;
+
+    if (pesoTopNoCand >= 0.7) score += 0.35;
+    else if (maxPrimCompartilhado >= 0.7) score += 0.2;
+
+    if (Boolean(c.composto) === Boolean(alvo.composto)) score += 0.18;
+    // Exercícios curados do catálogo base têm perfil muscular mais completo que extras genéricos
+    if (!c.extra) score += 0.08;
+
+    const emComum = entriesAlvo
+      .filter(([subId]) => (Number(candSubs[subId]) || 0) > 0)
+      .map(([subId]) => SUBMUSCULO_POR_ID[subId]?.curto || subId);
+
+    const afinidadePct = Math.max(50, Math.min(99, Math.round((cos * 0.65 + (mesmoPadrao ? 0.3 : mesmaFamilia ? 0.18 : 0) + (Boolean(c.composto) === Boolean(alvo.composto) ? 0.05 : 0)) * 100)));
+    const motivo = mesmoPadrao
+      ? 'Mesmo padrão de movimento'
+      : (mesmaFamilia ? 'Mesma família muscular' : 'Mesmo músculo principal');
+
+    vistosNome.add(nomeCandNorm);
+    candidatos.push({
+      exercicio: c,
+      score: Math.round(score * 100) / 100,
+      afinidadePct,
+      mesmoPadrao,
+      motivo,
+      emComum,
+    });
   }
-  return candidatos.sort((a, b) => b.score - a.score).slice(0, Math.max(1, limite));
+
+  return candidatos
+    .sort((a, b) => b.score - a.score || (a.exercicio.nome || '').localeCompare(b.exercicio.nome || '', 'pt-BR'))
+    .slice(0, Math.max(1, limite));
+}
+
+/**
+ * Reordena a lista de exercícios de um treino/rotina a partir da nova ordem de índices (ex.: ['2', '0', '1']).
+ * Retorna nova lista sem mutar o array original; índices inválidos ou faltantes preservam todos os itens sem perda.
+ */
+export function reordenarExerciciosSessao(exercicios, ordemIndices) {
+  if (!Array.isArray(exercicios)) return [];
+  if (!Array.isArray(ordemIndices) || !ordemIndices.length) return exercicios.slice();
+  const n = exercicios.length;
+  const vistos = new Set();
+  const nova = [];
+  for (const raw of ordemIndices) {
+    const idx = Math.trunc(Number(raw));
+    if (!Number.isFinite(idx) || idx < 0 || idx >= n || vistos.has(idx)) continue;
+    vistos.add(idx);
+    nova.push(exercicios[idx]);
+  }
+  for (let i = 0; i < n; i += 1) {
+    if (!vistos.has(i)) nova.push(exercicios[i]);
+  }
+  return nova;
 }

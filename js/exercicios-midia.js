@@ -26,13 +26,12 @@ export const MIDIA_EXERCICIOS = {
   'hang-power-snatch': 'Hang_Snatch',
   'arremesso-clean-jerk': 'Clean_and_Jerk',
   'power-clean': 'Clean',
-  'hang-clean': 'Alternating_Hang_Clean',
+  'hang-clean': 'Hang_Clean',
   'clean-pull': 'Clean_Pull',
   'snatch-pull': 'Snatch_Pull',
   'push-press': 'Push_Press',
   'split-jerk': 'Split_Jerk',
   'overhead-squat': 'Overhead_Squat',
-  'thruster-barra': 'Kettlebell_Thruster',
   // Costas
   'barra-fixa-pronada': 'Pullups',
   'barra-fixa-supinada': 'Chin-Up',
@@ -41,7 +40,7 @@ export const MIDIA_EXERCICIOS = {
   'remada-pendlay': 'Bent_Over_Barbell_Row',
   'remada-yates': 'Bent_Over_Barbell_Row',
   'remada-unilateral-halter': 'One-Arm_Dumbbell_Row',
-  'remada-apoiada-halter': 'Lying_T-Bar_Row',
+  'remada-apoiada-halter': 'Dumbbell_Incline_Row',
   'remada-curvada-halter': 'Bent_Over_Two-Dumbbell_Row',
   'encolhimento-barra': 'Barbell_Shrug',
   'encolhimento-halter': 'Dumbbell_Shrug',
@@ -81,23 +80,17 @@ export const MIDIA_EXERCICIOS = {
   // Pernas
   'agachamento-livre': 'Barbell_Squat',
   'agachamento-frontal': 'Front_Barbell_Squat',
-  'agachamento-pausa': 'Barbell_Squat_To_A_Bench',
+  'agachamento-pausa': 'Barbell_Squat',
   'agachamento-goblet': 'Goblet_Squat',
   'agachamento-bulgaro-halter': 'Split_Squat_with_Dumbbells',
-  'agachamento-bulgaro-barra': 'Barbell_Side_Split_Squat',
   'afundo-barra': 'Barbell_Lunge',
   'afundo-halter': 'Dumbbell_Lunges',
   'step-up-halter': 'Dumbbell_Step_Ups',
   'stiff-barra': 'Stiff-Legged_Barbell_Deadlift',
-  'stiff-unilateral-halter': 'Stiff-Legged_Dumbbell_Deadlift',
-  'flexora-halter': 'Lying_Leg_Curls',
-  'sissy-squat-livre': 'Weighted_Sissy_Squat',
   'elevacao-pelvica-barra': 'Barbell_Hip_Thrust',
   'ponte-gluteo-unilateral': 'Single_Leg_Glute_Bridge',
   'abducao-quadril-lateral': 'Side_Leg_Raises',
-  'cossack-squat': 'Barbell_Side_Split_Squat',
   'panturrilha-pe-barra': 'Standing_Barbell_Calf_Raise',
-  'panturrilha-pe-halter': 'Rocking_Standing_Calf_Raise',
   'panturrilha-sentado-halter': 'Dumbbell_Seated_One-Leg_Calf_Raise',
   // Core & Carregamento
   'elevacao-pernas-barra': 'Hanging_Leg_Raise',
@@ -213,12 +206,14 @@ export const REPCOUNT_SLUGS = {
   'abdominal-remador': ['crunch', 1],
   'abducao-quadril-lateral': ['side-lying-leg-raise', 0],
   'afundo-barra': ['barbell-lunge', 1],
-  'afundo-halter': ['dumbbell-reverse-lunge', 1],
+  'afundo-halter': ['lunge', 1],
+  'agachamento-bulgaro-barra': ['barbell-split-squat', 1],
   'agachamento-bulgaro-halter': ['bulgarian-split-squat', 0],
   'agachamento-frontal': ['front-squat', 1],
   'agachamento-goblet': ['goblet-squat', 1],
   'agachamento-hack': ['hack-squat', 1],
   'agachamento-livre': ['squat', 1],
+  'agachamento-pausa': ['squat', 1],
   'agachamento-smith': ['smith-machine-squat', 1],
   'arranco-completo': ['snatch', 0],
   'barra-fixa-neutra': ['neutral-grip-pull-up', 1],
@@ -230,10 +225,11 @@ export const REPCOUNT_SLUGS = {
   'cadeira-adutora': ['hip-adduction', 1],
   'cadeira-extensora': ['leg-extension', 1],
   'cadeira-flexora': ['seated-leg-curl', 1],
+  'cossack-squat': ['lateral-lunge', 0],
   'crossover-polia': ['cable-crossover', 1],
   'crucifixo-inclinado-halter': ['incline-dumbbell-fly', 1],
-  'crucifixo-inverso-banco': ['cable-y-raise', 0],
   'crucifixo-inverso-halter': ['rear-delt-fly', 1],
+  'crucifixo-inverso-peito-apoiado': ['rear-delt-fly', 1],
   'crucifixo-inverso-polia': ['cable-rear-delt-fly', 1],
   'crucifixo-reto-halter': ['dumbbell-fly', 1],
   'desenvolvimento-arnold': ['arnold-press', 1],
@@ -245,6 +241,7 @@ export const REPCOUNT_SLUGS = {
   'elevacao-lateral-sentado': ['seated-dumbbell-lateral-raise', 1],
   'elevacao-pelvica-barra': ['hip-thrust', 1],
   'elevacao-pernas-barra': ['hanging-leg-raise', 1],
+  'encolhimento-barra': ['shrugs', 1],
   'encolhimento-cabo': ['cable-shrug', 1],
   'encolhimento-halter': ['dumbbell-shrug', 1],
   'face-pull-cabo': ['face-pulls', 0],
@@ -253,6 +250,8 @@ export const REPCOUNT_SLUGS = {
   'flexao-diamante': ['diamond-push-up', 1],
   'flexao-inclinada-maos': ['incline-push-up', 1],
   'flexao-inclinada-pes': ['decline-push-up', 1],
+  'flexora-halter': ['dumbbell-hamstring-curl', 0],
+  'gluteo-polia-coice': ['glute-kickback', 1],
   'hang-clean': ['hang-clean', 0],
   'hang-power-snatch': ['hang-snatch', 0],
   'leg-press-45': ['leg-press', 1],
@@ -263,23 +262,23 @@ export const REPCOUNT_SLUGS = {
   'mesa-flexora': ['lying-leg-curl', 1],
   'overhead-squat': ['overhead-squat', 0],
   'panturrilha-leg-press': ['calf-press', 1],
-  'panturrilha-pe-barra': ['standing-calf-raise', 1],
   'panturrilha-pe-halter': ['single-leg-calf-raise', 0],
-  'panturrilha-sentado-halter': ['seated-calf-raise', 1],
+  'panturrilha-sentado-halter': ['seated-dumbbell-calf-raise', 0],
   'paralelas-peito': ['chest-dip', 1],
   'paralelas-triceps': ['triceps-dip', 1],
-  'passada-caminhando-barra': ['walking-lunges', 1],
   'peck-deck': ['machine-chest-fly', 1],
   'ponte-gluteo-unilateral': ['single-leg-glute-bridge', 0],
   'power-clean': ['power-clean', 1],
   'power-snatch': ['power-snatch', 0],
-  'prancha-abdominal': ['bear-plank', 0],
+  'prancha-abdominal': ['front-plank', 1],
   'prancha-lateral': ['side-plank', 0],
   'pullover-halter': ['dumbbell-pullover', 1],
   'push-press': ['push-press', 1],
   'puxada-frente-polia': ['lat-pulldown', 1],
+  'puxada-triangulo-polia': ['close-grip-pulldown', 1],
   'rack-pull': ['rack-pulls', 0],
   'rdl-halter': ['dumbbell-romanian-deadlift', 1],
+  'remada-alta-barra': ['upright-row', 1],
   'remada-alta-halter': ['dumbbell-upright-row', 1],
   'remada-apoiada-halter': ['chest-supported-row', 1],
   'remada-baixa-cabo': ['seated-cable-row', 1],
@@ -296,7 +295,7 @@ export const REPCOUNT_SLUGS = {
   'rosca-inversa-barra': ['reverse-curl', 1],
   'rosca-martelo': ['hammer-curl', 1],
   'rosca-polia-baixa': ['cable-curl', 1],
-  'rosca-punho-halter': ['wrist-curl', 0],
+  'rosca-punho-halter': ['dumbbell-wrist-curl', 1],
   'rosca-scott-barra': ['preacher-curl', 1],
   'rosca-spider-halter': ['spider-curl', 1],
   'russian-twist-halter': ['russian-twist', 0],
@@ -309,30 +308,59 @@ export const REPCOUNT_SLUGS = {
   'supino-declinado-halter': ['decline-dumbbell-press', 1],
   'supino-inclinado-barra': ['incline-bench-press', 1],
   'supino-inclinado-halter': ['incline-dumbbell-press', 1],
-  'supino-maquina': ['smith-machine-bench-press', 1],
+  'supino-maquina': ['chest-press', 1],
   'supino-pegada-fechada': ['close-grip-bench-press', 1],
   'supino-reto-barra': ['bench-press', 1],
   'supino-reto-halter': ['dumbbell-bench-press', 1],
   'thruster-barra': ['thruster', 0],
   'triceps-coice-halter': ['tricep-kickback', 1],
-  'triceps-frances-halter': ['overhead-triceps-extension', 1],
+  'triceps-frances-halter': ['overhead-dumbbell-triceps-extension', 1],
   'triceps-frances-polia-corda': ['overhead-cable-triceps-extension', 1],
   'triceps-polia-barra': ['triceps-pushdown', 1],
-  'triceps-testa-barra': ['dumbbell-skull-crusher', 1],
+  'triceps-testa-barra': ['triceps-extension', 1],
+  'triceps-testa-halter': ['dumbbell-skull-crusher', 1],
 };
 
 const normSlugKey = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+const EQUIP_TAGS_MIDIA = [
+  ['barra', /(^|-)barra($|-)|barbell/],
+  ['halter', /halter|dumbbell/],
+  ['cabo', /polia|cabo|cable|corda/],
+  ['maquina', /maquina|machine|leg-press|peck-deck|hack|extensora|flexora|abdutora|adutora/],
+  ['smith', /smith/],
+];
+
+function tagsEquipMidia(slug) {
+  const s = new Set();
+  for (const [tag, rx] of EQUIP_TAGS_MIDIA) {
+    if (rx.test(slug)) s.add(tag);
+  }
+  return s;
+}
 
 function acharPorNome(nome) {
   const k = normSlugKey(nome);
   if (!k) return null;
   if (REPCOUNT_SLUGS[k] || MIDIA_EXERCICIOS[k]) return k;
-  const tok = k.split('-').filter((w) => w.length >= 4 && !['com', 'para', 'sem', 'uma'].includes(w));
+  const tok = k.split('-').filter((w) => w.length >= 3 && !['com', 'para', 'sem', 'uma', 'por', 'dos', 'das'].includes(w));
   if (!tok.length) return null;
+  const eqAlvo = tagsEquipMidia(k);
+  const todasChaves = new Set([...Object.keys(REPCOUNT_SLUGS), ...Object.keys(MIDIA_EXERCICIOS)]);
   let melhor = null, melhorPts = 0;
-  for (const id of Object.keys(REPCOUNT_SLUGS)) {
-    const pts = tok.filter((w) => id.includes(w)).length;
-    if (pts > melhorPts && pts >= Math.min(2, tok.length)) { melhorPts = pts; melhor = id; }
+  for (const id of todasChaves) {
+    const eqId = tagsEquipMidia(id);
+    // Evita casar mídia de equipamento incompatível (ex.: exercício com halter puxar foto de barra)
+    if (eqAlvo.size && eqId.size && ![...eqAlvo].some((t) => eqId.has(t))) continue;
+    const idTok = id.split('-');
+    let pts = 0;
+    for (const w of tok) {
+      if (idTok.includes(w)) pts += 1.2;
+      else if (w.length >= 4 && id.includes(w)) pts += 0.9;
+    }
+    if (eqAlvo.size && eqId.size && [...eqAlvo].some((t) => eqId.has(t))) pts += 0.6;
+    const minimo = tok.length >= 2 ? 2.0 : 1.0;
+    if (pts > melhorPts && pts >= minimo) { melhorPts = pts; melhor = id; }
   }
   return melhor;
 }

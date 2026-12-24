@@ -1471,10 +1471,11 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
     eq(AU.exigeLogin('abc.apps.googleusercontent.com', { autorizado: true, hash: '0'.repeat(64) }), true);
   });
 
-  t('Mídia: todos os exercícios têm fotos 0.jpg/1.jpg e instruções em português', () => {
+  t('Mídia: todos os exercícios têm imagem/vídeo verificado e instruções em português', () => {
     const semFoto = EX.EXERCICIOS.filter((e) => {
       const m = EM.imagensExercicio(e.id);
-      return !m || m.frames.length !== 2 || !m.thumb.startsWith('https://');
+      const temMidia = m && m.thumb && m.thumb.startsWith('https://') && (m.video || m.repcountSlug || m.frames.length === 2);
+      return !temMidia;
     });
     if (semFoto.length) throw new Error('sem mídia: ' + semFoto.map((e) => e.id).join(', '));
     const passos = EM.instrucoesExercicio(EX.EXERCICIOS[0]);
@@ -1730,7 +1731,7 @@ t('Estado vazio: ilustração SVG decorativa + título + texto', () => {
       throw new Error('graficoExercicioSVG sem pontos/tooltip interativos');
     }
     const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-    if (!sw.includes("const VERSAO = 'v60'")) throw new Error('sw.js não está em v60');
+    if (!sw.includes("const VERSAO = 'v61'")) throw new Error('sw.js não está em v61');
     if (/caches\.open\([^)]*midia/.test(sw) || sw.includes("resp.type === 'opaque'")) {
       throw new Error('sw.js ainda faz cache opaco pesado!');
     }
@@ -3465,6 +3466,111 @@ t('Ponte: com agy pausado o app pede ao Claude; sem pausa mantém a escolha', ()
   eq(m('claude', null), 'claude');
   eq([['agy', 'claude'], ['agy', 'agy'], ['claude', 'claude'], ['auto', 'claude']].map((p) => !!IAponte.avisoTrocaMotor(...p)).join(), 'true,false,false,false');
 });
+
+// ---------- v61: semelhantes biomecânicos, reordenação no treino ativo e mídias auditadas ----------
+{
+  const TR61 = await import('../js/treino.js');
+  const EX61 = await import('../js/exercicios.js');
+  const EM61 = await import('../js/exercicios-midia.js');
+
+  t('v61: semelhantes respeitam músculo principal e padrão biomecânico (sem falsos positivos por categoria)', () => {
+    const eqCasa = EX61.EQUIPAMENTOS_PADRAO;
+    // Panturrilha nunca pode sugerir agachamento, glúteo ou abdutora
+    const pant = TR61.equivalentesExercicio('panturrilha-pe-halter', eqCasa, EX61.EXERCICIOS, { limite: 8 });
+    if (!pant.length) throw new Error('panturrilha deveria achar equivalentes');
+    if (pant.some((x) => !/panturrilha/i.test(x.exercicio.nome))) {
+      throw new Error('panturrilha sugeriu exercício não relacionado: ' + pant.map((x) => x.exercicio.nome).join(', '));
+    }
+    // Rosca bíceps não pode sugerir tríceps nem colocar barra fixa na frente de outras roscas
+    const rosca = TR61.equivalentesExercicio('rosca-direta-barra', eqCasa, EX61.EXERCICIOS, { limite: 6 });
+    if (!rosca.length || rosca.some((x) => /tríceps|barra fixa/i.test(x.exercicio.nome))) {
+      throw new Error('rosca sugeriu exercício errado: ' + rosca.map((x) => x.exercicio.nome).join(', '));
+    }
+    // Tríceps testa não pode sugerir bíceps
+    const tric = TR61.equivalentesExercicio('triceps-testa-barra', eqCasa, EX61.EXERCICIOS, { limite: 6 });
+    if (!tric.length || tric.some((x) => /rosca|bíceps/i.test(x.exercicio.nome))) {
+      throw new Error('tríceps sugeriu exercício errado: ' + tric.map((x) => x.exercicio.nome).join(', '));
+    }
+    if (tric[0].exercicio.id !== 'triceps-testa-halter') {
+      throw new Error('1º equivalente de tríceps testa barra deveria ser com halteres, veio: ' + tric[0].exercicio.id);
+    }
+    // Exercício customizado sem ID no catálogo ainda encontra semelhantes pelo nome
+    const customEq = TR61.equivalentesExercicio('custom-999', eqCasa, EX61.EXERCICIOS, {
+      exercicioAlvo: { nome: 'Supino inclinado no banco' },
+      limite: 4,
+    });
+    if (!customEq.length || !/supino|flexão|crucifixo/i.test(customEq[0].exercicio.nome)) {
+      throw new Error('fallback customizado falhou: ' + customEq.map((x) => x.exercicio.nome).join(', '));
+    }
+    // ignorarEquipamentos: true inclui máquinas mesmo quando o usuário só tem equipamentos de casa
+    const todosPant = TR61.equivalentesExercicio('panturrilha-pe-halter', ['halteres'], EX61.EXERCICIOS, {
+      ignorarEquipamentos: true,
+      limite: 6,
+    });
+    if (!todosPant.some((x) => x.exercicio.id === 'panturrilha-leg-press')) {
+      throw new Error('ignorarEquipamentos deveria incluir panturrilha-leg-press');
+    }
+    // Padrões biomecânicos de casos de borda (abdução de quadril, elevação de pernas na barra, leg-curl com hífen)
+    eq(TR61.padraoMovimentoExercicio(EX61.buscarExercicio('abducao-quadril-lateral')), 'abducao_quadril');
+    eq(TR61.padraoMovimentoExercicio(EX61.buscarExercicio('elevacao-pernas-barra')), 'core_flexao');
+    eq(TR61.padraoMovimentoExercicio({ id: 'rc-kneeling-machine-leg-curl', nome: 'Flexora ajoelhada', submusculos: { isquiotibiais: 1.0 } }), 'flexao_joelho');
+    eq(TR61.padraoMovimentoExercicio({ id: 'rc-reverse-nordic-curl', nome: 'Nordic curl', submusculos: { isquiotibiais: 1.0 } }), 'flexao_joelho');
+    // Exercício com pesos de submusculos < 0.7 não retorna lista vazia
+    const baixoPeso = TR61.equivalentesExercicio('custom-low', eqCasa, EX61.EXERCICIOS, {
+      exercicioAlvo: { nome: 'Supino leve', categoria: 'Peitoral', submusculos: { peito_med: 0.6 } },
+      limite: 4,
+    });
+    if (!baixoPeso.length) throw new Error('alvo com peso < 0.7 deveria ainda achar semelhantes');
+  });
+
+  t('v61: reordenarExerciciosSessao reordena sem mutar e sem perder itens', () => {
+    const orig = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }];
+    const r1 = TR61.reordenarExerciciosSessao(orig, ['2', '0', '3', '1']);
+    eq(r1.map((x) => x.id).join(','), 'c,a,d,b');
+    eq(orig.map((x) => x.id).join(','), 'a,b,c,d');
+    // Ordem parcial/inválida preserva itens restantes sem perder nenhum
+    const r2 = TR61.reordenarExerciciosSessao(orig, ['3', '99', '3', '1']);
+    eq(r2.map((x) => x.id).join(','), 'd,b,a,c');
+  });
+
+  t('v61: mídias auditadas correspondem ao exercício correto (incl. panturrilha unilateral com halter)', () => {
+    const pantH = EM61.imagensExercicio('panturrilha-pe-halter');
+    eq(pantH?.repcountSlug, 'single-leg-calf-raise');
+    eq(pantH?.frames?.length, 0);
+
+    const pantB = EM61.imagensExercicio('panturrilha-pe-barra');
+    eq(pantB?.repcountSlug, null);
+    if (!pantB?.thumb?.includes('Standing_Barbell_Calf_Raise')) throw new Error('panturrilha-pe-barra deve usar barra em pé');
+
+    const pantS = EM61.imagensExercicio('panturrilha-sentado-halter');
+    eq(pantS?.repcountSlug, 'seated-dumbbell-calf-raise');
+
+    const tricB = EM61.imagensExercicio('triceps-testa-barra');
+    eq(tricB?.repcountSlug, 'triceps-extension');
+    const tricH = EM61.imagensExercicio('triceps-testa-halter');
+    eq(tricH?.repcountSlug, 'dumbbell-skull-crusher');
+    const tricF = EM61.imagensExercicio('triceps-frances-halter');
+    eq(tricF?.repcountSlug, 'overhead-dumbbell-triceps-extension');
+
+    const prancha = EM61.imagensExercicio('prancha-abdominal');
+    eq(prancha?.repcountSlug, 'front-plank');
+    if (!prancha?.video?.endsWith('front-plank.mp4')) throw new Error('prancha deve ter vídeo front-plank');
+
+    const supMaq = EM61.imagensExercicio('supino-maquina');
+    eq(supMaq?.repcountSlug, 'chest-press');
+
+    const flexH = EM61.imagensExercicio('flexora-halter');
+    eq(flexH?.repcountSlug, 'dumbbell-hamstring-curl');
+    eq(flexH?.frames?.length, 0);
+
+    const passB = EM61.imagensExercicio('passada-caminhando-barra');
+    if (!passB?.thumb?.includes('Barbell_Walking_Lunge')) throw new Error('passada-caminhando-barra deve usar barra');
+
+    // Busca por nome não mistura equipamento incompatível (halter vs barra)
+    const porNome = EM61.imagensExercicio('custom-pant-1', 'Panturrilha Unilateral com Halter');
+    eq(porNome?.repcountSlug, 'single-leg-calf-raise');
+  });
+}
 
 // ---------- Resultado ----------
 await Promise.all(pendentes);

@@ -17,7 +17,7 @@ import {
   sugerirProximaCarga, calcularFadigaSubmusculos, detectarNegligenciados,
   gerarSugestaoTreino, resumoSessao, importarHevyCSV, extrairRotinasDoHistorico,
   decodificarCsvBytes, limparTextoCorrompido, contarSeriesPorGrupo,
-  calcularFimSugerido, gerarSeriesAquecimento, equivalentesExercicio,
+  calcularFimSugerido, gerarSeriesAquecimento, equivalentesExercicio, reordenarExerciciosSessao,
 } from '../treino.js';
 import { lerSessaoAuth } from '../auth.js';
 import { renderMapaMuscular, renderMiniMapa, renderAvatarMuscular, resumirPorGrupoMuscular, ligarFallbackMapa } from '../mapa-muscular.js';
@@ -31,7 +31,7 @@ import {
   recordesPorRepeticao, historicoDetalhadoExercicio,
   graficoExercicioSVG, avaliarForcaRelativa, gradeConsistenciaTreino,
 } from '../treino-pro.js';
-import { imagensExercicio, instrucoesExercicio } from '../exercicios-midia.js';
+import { imagensExercicio, instrucoesExercicio, REPCOUNT_SLUGS } from '../exercicios-midia.js';
 import { renderEspecialista } from './especialista-ui.js';
 
 const CHAVE_ATIVO = 'treinoAtivo';
@@ -322,13 +322,24 @@ export async function render(tela) {
 
 // ---------- Home do Treino (3 sub-abas: Rotinas | Corpo | Histórico) ----------
 
+function desligarArrastaveis(raiz) {
+  if (!raiz) return;
+  raiz._desligarArrastar?.();
+  raiz.querySelectorAll?.('#hv-ex-lista, #tr-subtabs, #tr-treinos-cards, #rt-ex-lista').forEach((el) => el._desligarArrastar?.());
+}
+
 function desenharHome() {
   pararRelogios();
+  desligarArrastaveis(telaEl);
   hojeRenderSeq += 1;
   const seqAtual = hojeRenderSeq;
   const topoEl = $('#topo');
   if (topoEl) topoEl.onclick = null;
   telaEl.oninput = null;
+  telaEl.onpointerdown = null;
+  telaEl.onpointermove = null;
+  telaEl.onpointerup = null;
+  telaEl.onpointercancel = null;
   topo('<h1 class="esq">Treino</h1>');
 
   const abasOrd = ordemAbasAtual();
@@ -929,6 +940,7 @@ async function iniciarSessao({ nome, exercicios, rotinaId = null }) {
 
 function desenharSessao() {
   pararRelogios();
+  desligarArrastaveis(telaEl);
   const cat = catalogoAtual();
   const { seriesEfetivas } = volumeSessao(sessaoAtiva);
   const seriesTotal = sessaoAtiva.exercicios.reduce((s, e) => s + (e.series || []).filter((x) => x.tipo !== 'aquec').length, 0);
@@ -979,6 +991,9 @@ function desenharSessao() {
 
     ${mesoSt ? `<div style="display:flex;gap:6px;align-items:center"><span class="tp-badge ${mesoSt.ehDeload ? 'warn' : ''}">${mesoSt.ehDeload ? 'Deload · −50% séries / −25% carga' : `${mesoSt.faseLabel} · RIR ${mesoSt.rirAlvo}`}</span></div>` : ''}
 
+    ${sessaoAtiva.exercicios.length > 1 ? '<p class="tr-dica-arraste">Segure e arraste o cabeçalho de um exercício para mudar a posição.</p>' : ''}
+
+    <div class="hv-ex-lista" id="hv-ex-lista">
     ${sessaoAtiva.exercicios.map((ex, ei) => {
       const def = buscarExercicio(ex.id, cat);
       const ult = ultimaExecucao(ex.id, sessoesCache);
@@ -989,11 +1004,15 @@ function desenharSessao() {
       const fbAtual = fbMap[ex.id];
       let numTrab = 0;
       const descansoTxt = fmtDescanso(ex.descansoS ?? cfgTreino().cicloPadraoS ?? 180);
+      const totalSerEx = (ex.series || []).filter((x) => x.tipo !== 'aquec').length;
+      const feitasSerEx = (ex.series || []).filter((x) => x.tipo !== 'aquec' && x.feita).length;
 
-      return `<section class="hv-ex${ss ? ` ss-${ss}` : ''}" data-ex="${ei}">
+      return `<section class="hv-ex${ss ? ` ss-${ss}` : ''}" data-ex="${ei}" data-ex-idx="${ei}">
         <div class="hv-ex-h">
+          ${sessaoAtiva.exercicios.length > 1 ? `<span class="hv-ex-alca" aria-hidden="true">${ic('arrow-up-down', 'p')}</span>` : ''}
           ${avatarExHtml(def, ex.id, ex.nome)}
           <button type="button" class="hv-ex-tit" data-det-ex="${esc(ex.id)}">${esc(formatarNomeExercicio(def?.nome || ex.nome))}</button>
+          <span class="hv-ex-resumo-drag" aria-hidden="true">${feitasSerEx}/${totalSerEx} séries</span>
           <button type="button" class="hv-ex-more" data-menu-ex="${ei}" aria-label="Opções do exercício">${ic('ellipsis')}</button>
         </div>
 
@@ -1041,6 +1060,7 @@ function desenharSessao() {
         <button type="button" class="hv-add-set" data-add-ser="${ei}">${ic('plus', 'p')} Adicionar série</button>
       </section>`;
     }).join('')}
+    </div>
 
     ${!sessaoAtiva.exercicios.length ? `<div class="tr-vazio">Toque em "Adicionar exercício" para montar este treino.</div>` : ''}
 
@@ -1296,6 +1316,39 @@ function ligarEventosSessao() {
   };
   telaEl.onpointerup = (e) => { if (drag && e.pointerId === drag.pid) finalizarDrag(false); };
   telaEl.onpointercancel = () => finalizarDrag(true);
+
+  const listaExEl = telaEl.querySelector('#hv-ex-lista');
+  if (listaExEl && sessaoAtiva.exercicios.length > 1) {
+    ligarArrastar(listaExEl, {
+      seletor: '.hv-ex[data-ex-idx]',
+      idDe: (el) => el.dataset.exIdx || '',
+      eixo: 'y',
+      atrasoMs: 360,
+      apenasFilhos: true,
+      compactarAoArrastar: true,
+      permitirBotoes: '.hv-ex-tit',
+      ignorar: '.hv-table, .hv-row, .hv-row-wrap, .hv-pills, .hv-add-set, .hv-ex-more, .tp-nota-fixa, .tr-ex-sug',
+      aoReordenar: (novaOrdem, info) => {
+        if (!sessaoAtiva) return;
+        const antes = sessaoAtiva.exercicios.slice();
+        sessaoAtiva.exercicios = reordenarExerciciosSessao(sessaoAtiva.exercicios, novaOrdem);
+        gravarAtivo(sessaoAtiva, { tocarAtividade: true });
+        desenharSessao();
+        if (info?.para >= 0) {
+          const alvo = telaEl.querySelector(`.hv-ex[data-ex="${info.para}"]`);
+          alvo?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+        }
+        aviso('Posição do exercício atualizada.', {
+          acao: () => {
+            if (!sessaoAtiva) return;
+            sessaoAtiva.exercicios = antes;
+            gravarAtivo(sessaoAtiva, { tocarAtividade: true });
+            desenharSessao();
+          },
+        });
+      },
+    });
+  }
 }
 
 function folhaEditarInicioSessao() {
@@ -1442,7 +1495,7 @@ function folhaMenuExercicio(ei) {
       </button>
       <button type="button" class="tr-cel" data-m-equiv>
         <span class="tr-cel-ic">${ic('rotate-ccw', 'p')}</span>
-        <span class="tr-cel-txt"><b>Trocar por equivalente</b><small>Mesmo músculo com seus equipamentos</small></span>
+        <span class="tr-cel-txt"><b>Substituir por semelhante</b><small>Mesmo padrão de movimento e músculo principal</small></span>
       </button>
       <button type="button" class="tr-cel" data-m-ss>
         <span class="tr-cel-ic">${ic('layers', 'p')}</span>
@@ -1516,46 +1569,93 @@ function folhaTrocarEquivalente(ei) {
   if (!ex) return;
   const excluir = new Set(sessaoAtiva.exercicios.map((x) => x.id));
   const opts = equipOptsUsuario();
-  const equivs = equivalentesExercicio(ex.id, equipsUsuario(), catalogoAtual(), {
-    maxHalterKg: opts.maxHalterKg,
-    qtdHalteres: opts.qtdHalteres,
-    limite: 8,
-    excluirIds: excluir,
-  });
-  const p = abrirFolha('Trocar por equivalente', equivs.length
-    ? `<p class="mudo" style="margin-top:0">Mesmo grupo muscular com os equipamentos disponíveis em casa.</p>
-       <div class="tr-grupo">${equivs.map(({ exercicio: c, emComum }, i) => {
-         const sug = sugerirProximaCarga(c.id, sessoesCache, c.faixaReps || [8, 12], { equipamentos: c.equipamentos || [], maxHalterKg: opts.maxHalterKg });
-         const cargaTxt = sug?.kg > 0 ? ` · sug. ${fmtKg(sug.kg)} kg` : '';
-         return `<button type="button" class="tr-cel" data-pick-eq="${i}">
-           <span class="tr-cel-ic">${renderAvatarMuscular(c, 38)}</span>
-           <span class="tr-cel-txt"><b>${esc(c.nome)}</b><small>${esc(emComum.slice(0, 3).join(', '))}${esc(cargaTxt)}</small></span>
-         </button>`;
-       }).join('')}</div>`
-    : `<p class="mudo" style="margin-top:0">Nenhum outro exercício equivalente encontrado para seus equipamentos atuais.</p>`);
-  p.onclick = (e) => {
-    const b = e.target.closest('[data-pick-eq]');
-    if (!b) return;
-    const chosen = equivs[Number(b.dataset.pickEq)]?.exercicio;
+  const equips = equipsUsuario();
+  const eqCurtoMap = Object.fromEntries(EQUIPAMENTOS.map((e) => [e.id, e.curto]));
+  let cat = catalogoAtual();
+  let soMeusEq = true;
+  let equivsAtuais = [];
+
+  const aplicarTroca = (chosen) => {
     if (!chosen || !sessaoAtiva?.exercicios?.[ei]) return;
     const anterior = structuredClone(sessaoAtiva.exercicios[ei]);
     const qtdSeries = Math.max(1, (anterior.series || []).filter((s) => s.tipo !== 'aquec').length || 3);
     const sug = sugerirProximaCarga(chosen.id, sessoesCache, chosen.faixaReps || [8, 12], { equipamentos: chosen.equipamentos || [], maxHalterKg: opts.maxHalterKg });
     const kgIni = sug?.kg > 0 ? sug.kg : '';
-    const repsIni = Array.isArray(chosen.faixaReps) ? chosen.faixaReps[0] : 10;
+    const repsIni = sug?.reps ?? (Array.isArray(chosen.faixaReps) ? chosen.faixaReps[0] : 10);
     sessaoAtiva.exercicios[ei] = {
       id: chosen.id,
       nome: chosen.nome,
       faixaReps: chosen.faixaReps || [8, 12],
+      descansoS: anterior.descansoS ?? chosen.descansoS ?? cfgTreino().cicloPadraoS ?? 180,
       superserie: anterior.superserie || '',
       series: Array.from({ length: qtdSeries }, () => ({ kg: kgIni, reps: repsIni, feita: false, tipo: 'trabalho' })),
     };
-    gravarAtivo(sessaoAtiva);
+    gravarAtivo(sessaoAtiva, { tocarAtividade: true });
     fecharFolha();
     desenharSessao();
-    aviso(`Trocado para ${chosen.nome}`, {
-      acao: () => { if (!sessaoAtiva) return; sessaoAtiva.exercicios[ei] = anterior; gravarAtivo(sessaoAtiva); desenharSessao(); },
+    aviso(`Substituído por ${chosen.nome}`, {
+      acao: () => { if (!sessaoAtiva || ei >= sessaoAtiva.exercicios.length) return; sessaoAtiva.exercicios[ei] = anterior; gravarAtivo(sessaoAtiva, { tocarAtividade: true }); desenharSessao(); },
     });
+  };
+
+  const p = abrirFolha('Substituir por semelhante', `
+    <p class="mudo" style="margin:0 0 8px">Selecionados pelo mesmo padrão de movimento e músculo principal (${esc(rotuloModalidadeAtual())}).</p>
+    <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--txt2);margin-bottom:10px">
+      <input type="checkbox" id="eq-so-meus" checked style="width:18px;height:18px;accent-color:var(--acento)"> Só compatíveis com meus equipamentos
+    </label>
+    <div id="eq-lista-box"></div>
+    <button type="button" class="tr-btn-largo" style="margin-top:10px" data-eq-outro>${ic('search', 'p')} Escolher outro exercício</button>`);
+
+  const pintar = () => {
+    equivsAtuais = equivalentesExercicio(ex.id, equips, cat, {
+      maxHalterKg: opts.maxHalterKg,
+      qtdHalteres: opts.qtdHalteres,
+      limite: 10,
+      excluirIds: excluir,
+      exercicioAlvo: { nome: ex.nome },
+      ignorarEquipamentos: !soMeusEq,
+    });
+    const box = $('#eq-lista-box', p);
+    if (!box) return;
+    if (!equivsAtuais.length) {
+      box.innerHTML = `<div class="tr-vazio">${soMeusEq
+        ? 'Nenhum semelhante compatível com seus equipamentos atuais. Desmarque o filtro acima ou escolha outro exercício.'
+        : 'Nenhum exercício semelhante encontrado. Use o botão abaixo para buscar no catálogo.'}</div>`;
+      return;
+    }
+    box.innerHTML = `<div class="tr-grupo">${equivsAtuais.map(({ exercicio: c, emComum, afinidadePct, motivo, mesmoPadrao }, i) => {
+      const sug = sugerirProximaCarga(c.id, sessoesCache, c.faixaReps || [8, 12], { equipamentos: c.equipamentos || [], maxHalterKg: opts.maxHalterKg });
+      const eqTxt = (c.equipamentos || []).map((id) => eqCurtoMap[id] || id).slice(0, 2).join('/');
+      const cargaTxt = sug?.kg > 0 ? ` · sug. ${fmtKg(sug.kg)} kg` : '';
+      const muscTxt = emComum.slice(0, 2).join(', ');
+      const subLinha = [motivo, muscTxt, eqTxt].filter(Boolean).join(' · ') + cargaTxt;
+      return `<button type="button" class="tr-cel" data-pick-eq="${i}" style="gap:10px">
+        ${avatarExHtml(c, c.id, c.nome, 40)}
+        <span class="tr-cel-txt"><b>${esc(formatarNomeExercicio(c.nome))}</b><small>${esc(subLinha)}</small></span>
+        <span class="hv-eq-pct${mesmoPadrao ? ' alta' : ''}">${afinidadePct}%</span>
+      </button>`;
+    }).join('')}</div>`;
+    ligarFallbackAvatares(box);
+  };
+
+  pintar();
+  // Carrega biblioteca extra RepCount (sem duplicar slugs já cobertos pelo catálogo curado)
+  const slugsBase = new Set(Object.values(REPCOUNT_SLUGS).map(([s]) => s));
+  carregarExtrasRepcount().then((extras) => {
+    if (!extras?.length || !document.body.contains(p)) return;
+    const ids = new Set(cat.map((e) => e.id));
+    const novos = extras.filter((e) => !ids.has(e.id) && (e.id === ex.id || !slugsBase.has(e.repcountSlug)));
+    if (!novos.length) return;
+    cat = [...cat, ...novos];
+    pintar();
+  }).catch(() => {});
+  $('#eq-so-meus', p).onchange = (e) => { soMeusEq = e.target.checked; pintar(); };
+  p.onclick = (e) => {
+    const b = e.target.closest('[data-pick-eq]');
+    if (b) return aplicarTroca(equivsAtuais[Number(b.dataset.pickEq)]?.exercicio);
+    if (e.target.closest('[data-eq-outro]')) {
+      folhaSeletorExercicio({ modo: 'rotina', aoEscolher: (def) => aplicarTroca(def) });
+    }
   };
 }
 
@@ -1731,10 +1831,12 @@ function folhaDetalheExercicio(exId) {
         </div>
       </div>`;
     }
-    const imgSrc = midia.frames?.length ? midia.frames[quadro] : midia.thumb;
-    return `<div class="hv-media-stage${midia.repcountSlug ? ' rc-stage' : ''}">
-      <img class="hv-demo-img" id="hv-demo-img" src="${esc(imgSrc)}" alt="Demonstração de ${esc(def?.nome || 'exercício')}" decoding="async"${midia.repcountSlug ? ' style="object-fit:contain;background:#fff"' : ''}>
-      ${midia.frames?.length > 1 ? `<button type="button" class="hv-media-toggle" data-toggle-anim aria-label="${animando ? 'Pausar demonstração' : 'Retomar demonstração'}">${ic(animando ? 'pause' : 'play', 'p')}</button>` : ''}
+    const usaRepcountImg = !!(midia.repcountSlug && midia.thumb);
+    const imgSrc = usaRepcountImg ? midia.thumb : (midia.frames?.length ? midia.frames[quadro] : midia.thumb);
+    const temFramesAnim = !usaRepcountImg && (midia.frames?.length > 1);
+    return `<div class="hv-media-stage${usaRepcountImg ? ' rc-stage' : ''}">
+      <img class="hv-demo-img" id="hv-demo-img" src="${esc(imgSrc)}" alt="Demonstração de ${esc(def?.nome || 'exercício')}" decoding="async"${usaRepcountImg ? ' style="object-fit:contain;background:#fff"' : ''}>
+      ${temFramesAnim ? `<button type="button" class="hv-media-toggle" data-toggle-anim aria-label="${animando ? 'Pausar demonstração' : 'Retomar demonstração'}">${ic(animando ? 'pause' : 'play', 'p')}</button>` : ''}
       <div class="hv-media-mode">
         <button type="button" data-mv="demo" aria-pressed="true">Demonstração</button>
         <button type="button" data-mv="musculos" aria-pressed="false">Músculos</button>
@@ -1744,7 +1846,8 @@ function folhaDetalheExercicio(exId) {
 
   const iniciarAnim = () => {
     pararDemo();
-    if (!midia || midia.video || modoVisual !== 'demo' || !animando || !midia.frames || midia.frames.length < 2) return;
+    const usaRepcountImg = !!(midia?.repcountSlug && midia?.thumb);
+    if (!midia || midia.video || usaRepcountImg || modoVisual !== 'demo' || !animando || !midia.frames || midia.frames.length < 2) return;
     intervaloDemo = setInterval(() => {
       const img = $('#hv-demo-img', p);
       if (!img || !document.body.contains(p)) { pararDemo(); return; }
@@ -1778,9 +1881,15 @@ function folhaDetalheExercicio(exId) {
         pintar();
       }
     };
-    if (vid) vid.onerror = () => { modoVisual = 'musculos'; pintar(); };
+    if (vid) vid.onerror = () => {
+      if (midia?.thumb) { midia.video = null; pintar(); }
+      else { modoVisual = 'musculos'; pintar(); }
+    };
     const img = $('#hv-demo-img', box);
-    if (img) img.onerror = () => { modoVisual = 'musculos'; pintar(); };
+    if (img) img.onerror = () => {
+      if (midia?.repcountSlug && midia?.frames?.length) { midia.repcountSlug = null; pintar(); }
+      else { modoVisual = 'musculos'; pintar(); }
+    };
     iniciarAnim();
   };
 
@@ -2208,10 +2317,12 @@ function folhaEditarRotina(rotinaId) {
   const abrir = () => {
     const p = abrirFolha(existente ? 'Editar treino' : 'Novo treino', `
       <div class="tr-campo-linha"><label>Nome do treino</label><input id="rt-nome" type="text" value="${esc(limparTextoCorrompido(r.nome))}" placeholder="Ex.: Peito e Tríceps"></div>
-      <div class="tr-grupo" style="margin-bottom:10px">
+      ${r.exercicios.length > 1 ? '<p class="tr-dica-arraste" style="margin:0 0 6px">Segure e arraste um exercício para mudar a ordem.</p>' : ''}
+      <div class="tr-grupo" id="rt-ex-lista" style="margin-bottom:10px">
         ${r.exercicios.length ? r.exercicios.map((ex, i) => {
           const def = buscarExercicio(ex.id, cat);
-          return `<div class="tr-cel" style="gap:10px">
+          return `<div class="tr-cel rt-ed-item" data-rot-idx="${i}" style="gap:10px">
+            ${r.exercicios.length > 1 ? `<span class="hv-ex-alca" aria-hidden="true">${ic('arrow-up-down', 'p')}</span>` : ''}
             ${avatarExHtml(def, ex.id, ex.nome, 36)}
             <span class="tr-cel-txt"><b>${esc(formatarNomeExercicio(def?.nome || limparTextoCorrompido(ex.nome) || ex.id))}</b><small>${ex.series} séries · ${ex.faixaReps?.[0] || 6}–${ex.faixaReps?.[1] || 10} reps</small></span>
             <button type="button" class="tr-btn-peq ico-so" data-rem="${i}" aria-label="Remover">${ic('x', 'p')}</button>
@@ -2222,6 +2333,21 @@ function folhaEditarRotina(rotinaId) {
       <button type="button" class="tr-btn-largo forte" data-salvar>Salvar treino</button>
       ${existente ? '<button type="button" class="tr-btn-largo perigo" style="margin-top:8px" data-apagar>Excluir treino</button>' : ''}`);
     ligarFallbackAvatares(p);
+    const rtLista = $('#rt-ex-lista', p);
+    if (rtLista && r.exercicios.length > 1) {
+      ligarArrastar(rtLista, {
+        seletor: '.rt-ed-item[data-rot-idx]',
+        idDe: (el) => el.dataset.rotIdx || '',
+        eixo: 'y',
+        atrasoMs: 320,
+        apenasFilhos: true,
+        aoReordenar: (novaOrdem) => {
+          r.nome = $('#rt-nome', p).value;
+          r.exercicios = reordenarExerciciosSessao(r.exercicios, novaOrdem);
+          abrir();
+        },
+      });
+    }
     p.querySelectorAll('[data-rem]').forEach((b) => { b.onclick = () => { r.nome = $('#rt-nome', p).value; r.exercicios.splice(Number(b.dataset.rem), 1); abrir(); }; });
     $('[data-add]', p).onclick = () => {
       r.nome = $('#rt-nome', p).value;

@@ -242,6 +242,7 @@
 .hv-met-item.dur b { color: var(--acento); }
 
 /* Card de exercício ativo limpo (Hevy Print 1) */
+.hv-ex-lista { display: flex; flex-direction: column; }
 .hv-ex {
   padding: 12px 0 18px; border-bottom: 1px solid var(--borda);
   display: flex; flex-direction: column; gap: 10px;
@@ -250,7 +251,40 @@
 .hv-ex.ss-B { border-left: 3px solid #f59e0b; padding-left: 12px; }
 .hv-ex.ss-C { border-left: 3px solid #a855f7; padding-left: 12px; }
 
-.hv-ex-h { display: flex; align-items: center; gap: 12px; }
+.hv-ex-h { display: flex; align-items: center; gap: 10px; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.hv-ex-alca {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 34px; margin-left: -4px; flex: none;
+  color: var(--txt2); opacity: .65; cursor: grab;
+}
+.hv-ex-alca svg { width: 15px; height: 15px; }
+.hv-ex-resumo-drag {
+  display: none; flex: none; padding: 3px 9px; border-radius: 999px;
+  background: var(--sup2); color: var(--txt2); font-size: 12px; font-weight: 600;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+/* Durante segurar-e-arrastar no treino ativo, compacta os exercícios para enxergar todas as posições */
+.hv-ex-lista.arrastar-ativo { gap: 8px; padding: 4px 0; }
+.hv-ex-lista.arrastar-ativo .hv-ex {
+  background: var(--sup); border: 1px solid var(--borda); border-radius: 12px;
+  padding: 10px 12px; gap: 0;
+}
+.hv-ex-lista.arrastar-ativo .hv-ex > :not(.hv-ex-h) { display: none; }
+.hv-ex-lista.arrastar-ativo .hv-ex-more { display: none; }
+.hv-ex-lista.arrastar-ativo .hv-ex-resumo-drag { display: inline-flex; }
+.hv-ex-lista.arrastar-ativo .hv-ex-alca { opacity: 1; color: var(--acento); }
+.hv-ex-lista.arrastar-ativo .hv-ex.arrastando-item {
+  border-color: var(--acento); background: var(--sup-alto);
+}
+
+/* Badge de afinidade na folha de semelhantes */
+.hv-eq-pct {
+  flex: none; padding: 3px 8px; border-radius: 999px;
+  background: var(--acento-suave); color: var(--acento);
+  font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.hv-eq-pct.alta { background: var(--ok-suave); color: var(--ok); }
+.rt-ed-item { cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .hv-ex-ava {
   position: relative; width: 44px; height: 44px; border-radius: 50%; flex: none; overflow: hidden;
   background: #000000; color: #ffffff; border: 1px solid var(--borda);

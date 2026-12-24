@@ -60,12 +60,14 @@ export function ligarArrastar(container, opts = {}) {
     idDe = (el) => el?.dataset?.bloco || el?.dataset?.aba || el?.dataset?.corpoAba || el?.dataset?.rota || el?.dataset?.id || '',
     ignorar = '',
     ignorarBotoesInternos = true,
+    permitirBotoes = '',
     permitirEm = (el) => !el.matches?.('[data-rota="adicionar"]'),
     eixo: eixoOpt = 'auto',
     atrasoMs = 400,
     toleranciaPx = 10,
     aoReordenar = null,
     apenasFilhos = false,
+    compactarAoArrastar = false,
   } = opts;
 
   const selIgnorar = ignorar ? `${IGNORAR_PADRAO}, ${ignorar}` : IGNORAR_PADRAO;
@@ -90,41 +92,46 @@ export function ligarArrastar(container, opts = {}) {
     if (rafScroll) { cancelAnimationFrame(rafScroll); rafScroll = 0; }
   };
 
-  const atualizarPosicao = () => {
+  const atualizarPosicao = (permitirTroca = true) => {
     if (!item || !ativo) return;
+    if (!container.isConnected) { finalizar(true); return; }
     const dx = xAtual - x0;
     const dy = yAtual - y0;
     item.style.transform = eixo === 'x'
       ? `translate3d(${dx}px, 0, 0) scale(1.02)`
       : `translate3d(0, ${dy}px, 0) scale(1.02)`;
 
-    // Compara o centro do ponteiro com o ponto médio dos outros irmãos para trocar de lugar
+    if (!permitirTroca) return;
+
+    // Compara o centro visual do item arrastado com o ponto médio dos irmãos para trocar de lugar
     const lista = listarIrmaos(pai);
     const idxAtual = lista.indexOf(item);
     if (idxAtual < 0) return;
 
     let novoIdx = idxAtual;
     if (eixo === 'x') {
+      const centroX = itemBase.left + item.offsetWidth / 2 + dx;
       const ant = lista[idxAtual - 1];
       const prox = lista[idxAtual + 1];
       if (ant) {
         const r = ant.getBoundingClientRect();
-        if (xAtual < r.left + r.width / 2) novoIdx = idxAtual - 1;
+        if (centroX < r.left + r.width / 2) novoIdx = idxAtual - 1;
       }
       if (prox && novoIdx === idxAtual) {
         const r = prox.getBoundingClientRect();
-        if (xAtual > r.left + r.width / 2) novoIdx = idxAtual + 1;
+        if (centroX > r.left + r.width / 2) novoIdx = idxAtual + 1;
       }
     } else {
+      const centroY = itemBase.top + item.offsetHeight / 2 + dy;
       const ant = lista[idxAtual - 1];
       const prox = lista[idxAtual + 1];
       if (ant) {
         const r = ant.getBoundingClientRect();
-        if (yAtual < r.top + r.height / 2) novoIdx = idxAtual - 1;
+        if (centroY < r.top + r.height / 2) novoIdx = idxAtual - 1;
       }
       if (prox && novoIdx === idxAtual) {
         const r = prox.getBoundingClientRect();
-        if (yAtual > r.top + r.height / 2) novoIdx = idxAtual + 1;
+        if (centroY > r.top + r.height / 2) novoIdx = idxAtual + 1;
       }
     }
 
@@ -149,7 +156,11 @@ export function ligarArrastar(container, opts = {}) {
   };
 
   const passoScroll = () => {
-    if (!ativo) { rafScroll = 0; return; }
+    if (!ativo || !container.isConnected) {
+      rafScroll = 0;
+      if (ativo) finalizar(true);
+      return;
+    }
     const margem = 64;
     const velMax = 12;
     let delta = 0;
@@ -159,17 +170,29 @@ export function ligarArrastar(container, opts = {}) {
       if (yAtual < topLim + margem) delta = -Math.ceil(((topLim + margem - yAtual) / margem) * velMax);
       else if (yAtual > botLim - margem) delta = Math.ceil(((yAtual - (botLim - margem)) / margem) * velMax);
       if (delta !== 0) {
+        const antes = scrollEl ? scrollEl.scrollTop : window.scrollY;
         if (scrollEl) scrollEl.scrollTop += delta;
         else window.scrollBy(0, delta);
-        atualizarPosicao();
+        const aplicado = (scrollEl ? scrollEl.scrollTop : window.scrollY) - antes;
+        if (aplicado !== 0) {
+          y0 -= aplicado;
+          itemBase.top -= aplicado;
+          atualizarPosicao();
+        }
       }
     } else if (scrollEl) {
       const r = scrollEl.getBoundingClientRect();
       if (xAtual < r.left + margem) delta = -Math.ceil(((r.left + margem - xAtual) / margem) * velMax);
       else if (xAtual > r.right - margem) delta = Math.ceil(((xAtual - (r.right - margem)) / margem) * velMax);
       if (delta !== 0) {
+        const antes = scrollEl.scrollLeft;
         scrollEl.scrollLeft += delta;
-        atualizarPosicao();
+        const aplicado = scrollEl.scrollLeft - antes;
+        if (aplicado !== 0) {
+          x0 -= aplicado;
+          itemBase.left -= aplicado;
+          atualizarPosicao();
+        }
       }
     }
     rafScroll = requestAnimationFrame(passoScroll);
@@ -177,6 +200,7 @@ export function ligarArrastar(container, opts = {}) {
 
   const comecar = () => {
     if (!item || ativo) return;
+    if (!container.isConnected || !item.isConnected) { finalizar(true); return; }
     pai = item.parentElement;
     if (!pai) return;
     irmaos = listarIrmaos(pai);
@@ -185,13 +209,26 @@ export function ligarArrastar(container, opts = {}) {
     ativo = true;
     eixo = eixoOpt === 'auto' ? detectarEixo(irmaos, pai) : eixoOpt;
     scrollEl = ancestralRolavel(pai, eixo);
-    const r = item.getBoundingClientRect();
-    itemBase = { left: r.left, top: r.top };
     item.classList.add('arrastando-item');
     container.classList.add('arrastar-ativo');
+    if (compactarAoArrastar && eixo === 'y') {
+      const rComp = item.getBoundingClientRect();
+      const deltaCentro = (rComp.top + rComp.height / 2) - yAtual;
+      if (Math.abs(deltaCentro) > 4) {
+        if (scrollEl) scrollEl.scrollTop += deltaCentro;
+        else window.scrollBy(0, deltaCentro);
+      }
+      const rPos = item.getBoundingClientRect();
+      itemBase = { left: rPos.left, top: rPos.top };
+      // Ancora em yAtual para impedir qualquer troca espontânea antes do usuário mover o dedo
+      y0 = yAtual;
+    } else {
+      const r = item.getBoundingClientRect();
+      itemBase = { left: r.left, top: r.top };
+    }
     try { if (pid != null) container.setPointerCapture(pid); } catch {}
     vibrar(14);
-    atualizarPosicao();
+    atualizarPosicao(false);
     pararScroll();
     rafScroll = requestAnimationFrame(passoScroll);
   };
@@ -210,10 +247,11 @@ export function ligarArrastar(container, opts = {}) {
     if (ig && ig !== candidato && candidato.contains(ig)) return;
     if (ig === candidato) return;
 
-    // Em cartões/blocos, não inicia arraste a partir de botões/links internos (toque normal)
+    // Em cartões/blocos, não inicia arraste a partir de botões/links internos (salvo exceções como o título do exercício)
     if (ignorarBotoesInternos) {
       const btnInt = alvoEl.closest?.('button, a, label, summary');
-      if (btnInt && btnInt !== candidato && candidato.contains(btnInt)) return;
+      const btnPermitido = btnInt && permitirBotoes && btnInt.matches?.(permitirBotoes);
+      if (btnInt && !btnPermitido && btnInt !== candidato && candidato.contains(btnInt)) return;
     }
 
     const irmaosPot = candidato.parentElement ? listarIrmaos(candidato.parentElement) : [];
